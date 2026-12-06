@@ -7,6 +7,8 @@ Funcionalidades:
 - Auto-linka menções em texto puro a outras resoluções GPGJ da base no corpo dos artigos.
 - Mantém como links externos apenas a fonte oficial no topo e legislações externas (CF, LCE, Leis
   Federais/Estaduais, CNMP, Resoluções Conjuntas, etc.) que não pertencem à base GPGJ.
+- Renderiza pílulas coloridas de status normativo em tabelas e no cabeçalho de cada resolução,
+  callout de aviso legal na Home e callout de destaque (título + objeto/ementa) no início de cada norma.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from urllib.parse import urlparse
 import yaml
 
 from common import (
+    COLLECTIONS,
     RELACOES_PATH,
     RESOLUCOES_DIR,
     ROOT_DIR,
@@ -36,12 +39,20 @@ from common import (
 
 WIKI_CONTENT_DIR = ROOT_DIR / "site" / "content"
 
-STATUS_LABELS = {
+STATUS_LABELS_LONG = {
     "vigente": "Vigente",
     "alterada": "Vigente (alterada)",
     "revogada": "Revogada / Eficácia exaurida",
     "parcial": "Revogada parcialmente",
     "inexistente": "Ato inexistente",
+}
+
+STATUS_LABELS_SHORT = {
+    "vigente": "Vigente",
+    "alterada": "Alterada",
+    "revogada": "Revogada",
+    "parcial": "Parcial",
+    "inexistente": "Inexistente",
 }
 
 # Link Markdown [texto](url) ou código inline `...`
@@ -78,8 +89,16 @@ EXTERNAL_ORG_AFTER_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-# Qualificador que indica norma de outro tipo logo antes do match
 CONJUNTA_BEFORE_RE = re.compile(r"conjunta\s*$", flags=re.IGNORECASE)
+
+# Detecta o início efetivo do texto normativo (preâmbulo / artigos)
+BODY_START_RE = re.compile(
+    r"^(?:~~)?(?:O|A)\s+(?:~~)?\*\*PROCURADOR|"
+    r"^(?:~~)?\*\*CONSIDERANDO\*\*|"
+    r"^(?:~~)?\*\*R\s*E\s*S\s*O\s*L\s*V\s*E|"
+    r"^(?:~~)?\*\*Art\.\s*1",
+    flags=re.IGNORECASE,
+)
 
 
 def slugify_tag(text: str) -> str:
@@ -91,6 +110,18 @@ def slugify_tag(text: str) -> str:
 
 def escape_cell(val: str) -> str:
     return re.sub(r"\s+", " ", (val or "")).strip().replace("|", "\\|")
+
+
+def status_pill_html(status: str, short: bool = False, count: int | None = None) -> str:
+    """Gera pílula HTML com cor semântica MGP Pro para o status normativo."""
+    key = (status or "vigente").strip().lower()
+    if key not in STATUS_LABELS_SHORT:
+        key = "vigente"
+    label = STATUS_LABELS_SHORT[key] if short else STATUS_LABELS_LONG[key]
+    if count is not None:
+        formatted = f"{count:,}".replace(",", ".")
+        return f'<span class="res-status-badge res-status-{key}">{label} <span class="res-status-count">{formatted}</span></span>'
+    return f'<span class="res-status-badge res-status-{key}">{label}</span>'
 
 
 def url_path_key(url: str) -> str:
@@ -120,12 +151,10 @@ def resolve_mprj_pdf_url(
     if "mprj.mp.br/documents/" not in low:
         return None
 
-    # 1. Correspondência exata via state.json (textoConsolidado / normaOriginal)
     pkey = url_path_key(url)
     if pkey in url_to_ref:
         return url_to_ref[pkey]
 
-    # 2. Correspondência pelo padrão de nome de arquivo PDF GPGJ
     fname = pkey.rsplit("/", 1)[-1]
     m = MPRJ_GPGJ_PDF_RE.match(fname)
     if not m:
@@ -151,19 +180,16 @@ def rewrite_body_links_to_internal(
     """Reescreve links internos e auto-linka menções a resoluções GPGJ da base no corpo."""
     rel_local_re = re.compile(r"^\./(res-[^)]+)\.md$")
 
-    # Passo 1: reescreve links Markdown existentes [label](url)
     def _replace_existing_link(m: re.Match[str]) -> str:
         label = m.group(1)
         url = m.group(2).strip()
 
-        # Link relativo gerado pelo 3_link_graph.py (./res-XXXX.md)
         m_local = rel_local_re.match(url)
         if m_local:
             target_slug = m_local.group(1)
             target_year = slug_to_year.get(target_slug, current_year)
             return f"[{label}](../{target_year}/{target_slug}.md)"
 
-        # Link externo de PDF do MPRJ que corresponde a uma resolução da nossa base
         resolved = resolve_mprj_pdf_url(url, url_to_ref, num_to_ref)
         if resolved:
             target_slug, target_year, target_num = resolved
@@ -173,28 +199,23 @@ def rewrite_body_links_to_internal(
             stats["pdf_links_converted"] += 1
             return f"[{label}](../{target_year}/{target_slug}.md)"
 
-        # Qualquer outro link externo (CF, LCE, Leis, CNMP, Resoluções Conjuntas, etc.) permanece intacto
         return m.group(0)
 
     step1 = MD_LINK_RE.sub(_replace_existing_link, body)
 
-    # Passo 2: auto-linka menções em texto puro (apenas fora de links Markdown e código inline)
     def _autolink_plain_segment(segment: str) -> str:
         def _replace_span(sm: re.Match[str]) -> str:
             full = sm.group(0)
             before_ctx = segment[max(0, sm.start() - 30) : sm.start()]
             after_ctx = segment[sm.end() : sm.end() + 50]
 
-            # Evita "Resolução Conjunta nº ..." ou "Resolução nº ... do CNMP/CNJ/etc."
             if CONJUNTA_BEFORE_RE.search(before_ctx):
                 return full
-            # Se não houver "GPGJ"/"PGJ" explícito no cabeçalho, checa se é órgão externo logo depois
             head = sm.group("head")
             if not re.search(r"\b(?:GPGJ|PGJ)\b", head, flags=re.IGNORECASE):
                 if EXTERNAL_ORG_AFTER_RE.match(after_ctx):
                     return full
 
-            # Linka a primeira menção (head)
             num1 = normalize_numero(sm.group("num1"))
             ref1 = num_to_ref.get(num1)
             if ref1 and ref1[0] != current_slug and num1 != current_num:
@@ -203,7 +224,6 @@ def rewrite_body_links_to_internal(
             else:
                 linked_head = head
 
-            # Linka eventuais menções encadeadas no tail ("e nº 1.658")
             tail = sm.group("tail") or ""
             if tail:
                 def _replace_chained(cm: re.Match[str]) -> str:
@@ -225,12 +245,114 @@ def rewrite_body_links_to_internal(
     rebuilt_parts: list[str] = []
     for idx, tok in enumerate(tokens):
         if idx % 2 == 1:
-            # Já é um link Markdown ou trecho de código inline — não mexer
             rebuilt_parts.append(tok)
         else:
             rebuilt_parts.append(_autolink_plain_segment(tok))
 
     return "".join(rebuilt_parts)
+
+
+def clean_inline_italic_paragraph(para: str) -> str:
+    """Limpa itálicos/tachados fragmentados por linha do PDF mantendo links Markdown intactos."""
+    # Preserva links [texto](url) enquanto limpa _ e ~~ ao redor das palavras
+    parts = MD_TOKEN_RE.split(para)
+    cleaned: list[str] = []
+    for idx, tok in enumerate(parts):
+        if idx % 2 == 1:
+            cleaned.append(tok)
+        else:
+            t = tok.replace("~~", "").replace("_", "").replace("**", "")
+            cleaned.append(t)
+    joined = re.sub(r"\s+", " ", "".join(cleaned)).strip()
+    # Corrige espaços antes de pontuação e ponto duplicado ". ."
+    joined = re.sub(r"\s+([,.;:])", r"\1", joined)
+    joined = re.sub(r"\.\s*\.$", ".", joined)
+    return joined
+
+
+def extract_situacao_and_opening_callout(
+    clean_body: str,
+    fallback_title: str,
+    fallback_ementa: str,
+    status: str,
+) -> tuple[str, str, str, str]:
+    """Extrai:
+    - situacao_detail: texto descritivo da situação normativa (já com links internos)
+    - callout_title: título oficial da resolução para o callout
+    - callout_lines: conteúdo (notas de vigência + objeto/ementa) para o callout
+    - remaining_body: restante do texto normativo sem repetir cabeçalho/ementa
+    """
+    # 1. Extrai e remove '> **Situação normativa:** ...'
+    situacao_detail = ""
+    sit_re = re.compile(r"^>\s*\*\*Situação normativa:\*\*\s*(.+)$", flags=re.MULTILINE)
+    m_sit = sit_re.search(clean_body)
+    if m_sit:
+        raw_detail = m_sit.group(1).strip()
+        # Remove prefixo redundante pois a pílula colorida já indica o status principal
+        cleaned_detail = re.sub(
+            r"^(?:Vigente(?:\s*\(com alterações\))?\.?|Revogada\s*/\s*Eficácia exaurida\s*\(conforme portal oficial do MPRJ\)\.?)\s*",
+            "",
+            raw_detail,
+            flags=re.IGNORECASE,
+        ).strip()
+        situacao_detail = cleaned_detail
+        clean_body = sit_re.sub("", clean_body, count=1).lstrip("\n")
+
+    # 2. Analisa os parágrafos de abertura (antes do preâmbulo 'O PROCURADOR-GERAL...')
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", clean_body.strip()) if p.strip()]
+
+    callout_title = fallback_title
+    status_notes: list[str] = []
+    ementa_parts: list[str] = []
+    consumed = 0
+
+    if paragraphs:
+        p0_plain = clean_inline_italic_paragraph(paragraphs[0])
+        if re.match(r"^RESOLU[ÇC][ÃA]O\b", p0_plain, flags=re.IGNORECASE):
+            # Normaliza espaçamento duplo entre número e data ("RESOLUÇÃO GPGJ nº 2.814 DE 01...")
+            callout_title = re.sub(r"\s+", " ", p0_plain).strip()
+            consumed = 1
+
+            # Analisa até 4 parágrafos seguintes antes do preâmbulo/artigos
+            while consumed < len(paragraphs) and consumed < 5:
+                p = paragraphs[consumed]
+                if BODY_START_RE.match(p):
+                    break
+                p_clean = clean_inline_italic_paragraph(p)
+                if not p_clean:
+                    consumed += 1
+                    continue
+
+                # Anotação curta de situação no cabeçalho do PDF (ex.: "Revogada pela ...", "Eficácia Exaurida")
+                if re.match(
+                    r"^(?:(?:Tacitamente\s+)?Revogada|Alterada|Efic[áa]cia\s+Exaurida|Vide\s+Res)",
+                    p_clean,
+                    flags=re.IGNORECASE,
+                ) and len(p_clean) < 220:
+                    status_notes.append(p_clean)
+                    consumed += 1
+                    continue
+
+                # Parágrafo em itálico (ementa / objeto da resolução no PDF)
+                is_italic_block = p.startswith("_") or p.startswith("~~_")
+                if is_italic_block and len(p_clean) < 900:
+                    ementa_parts.append(p_clean)
+                    consumed += 1
+                    continue
+
+                break
+
+    callout_body_lines: list[str] = []
+    if ementa_parts:
+        callout_body_lines.append("*" + " ".join(ementa_parts) + "*")
+    elif fallback_ementa:
+        callout_body_lines.append(f"*{fallback_ementa}*")
+
+    for note in status_notes:
+        callout_body_lines.append(f"**Nota do texto consolidado:** {note}")
+
+    remaining_body = "\n\n".join(paragraphs[consumed:]) if consumed < len(paragraphs) else ""
+    return situacao_detail, callout_title, "\n>\n> ".join(callout_body_lines), remaining_body
 
 
 def build_wiki_content() -> int:
@@ -242,7 +364,6 @@ def build_wiki_content() -> int:
     relacoes = load_json(RELACOES_PATH, {})
     state = load_json(STATE_PATH, {})
 
-    # Limpa site/content/ antes de gerar
     if WIKI_CONTENT_DIR.exists():
         shutil.rmtree(WIKI_CONTENT_DIR)
     WIKI_CONTENT_DIR.mkdir(parents=True, exist_ok=True)
@@ -263,13 +384,11 @@ def build_wiki_content() -> int:
         if num and num not in num_to_ref:
             num_to_ref[num] = (slug, ano)
 
-        # Registra URLs oficiais da resolução (consolidado e norma original) para reescrita exata
         st = state.get(slug, {})
         for url_field in ("url_texto_consolidado", "url_norma_original", "fonte_url"):
             u = st.get(url_field) or ""
             if u and "mprj.mp.br/documents/" in u.lower():
                 pkey = url_path_key(u)
-                # Não inclui DOe-MPRJ (publicacao_oficial) pois um diário contém vários atos
                 if pkey and not re.search(r"/\d{2}\.\d{2}\.\d{4}\.pdf$", pkey):
                     url_to_ref.setdefault(pkey, (slug, ano, num))
 
@@ -341,9 +460,24 @@ def build_wiki_content() -> int:
             stats=link_stats,
         )
 
-        # Bloco de metadados no topo (link externo apenas para o PDF oficial/consolidado)
+        # Extrai situação normativa e cabeçalho/objeto para o callout de destaque
+        situacao_detail, callout_title, callout_content, remaining_body = extract_situacao_and_opening_callout(
+            clean_body=clean_body,
+            fallback_title=title.upper(),
+            fallback_ementa=ementa,
+            status=status,
+        )
+
+        # Barra de situação normativa com pílula colorida + detalhes com links internos
+        # Renderizada em Markdown (com span inline) para o Quartz parsear todos os links internos
+        pill = status_pill_html(status, short=False)
+        if situacao_detail:
+            situacao_md = f"{pill} &nbsp; {situacao_detail}"
+        else:
+            situacao_md = f"{pill}"
+
         meta_lines = [
-            f"- **Status:** {STATUS_LABELS.get(status, status)}",
+            f"- **Situação normativa:** {situacao_md}",
             f"- **Publicação:** {data_pub or '-'}",
             f"- **Classificação:** {' / '.join(x for x in (area, tema, assunto) if x) or '-'}",
         ]
@@ -370,16 +504,27 @@ def build_wiki_content() -> int:
             meta_lines.append(f"- **Revoga:** {', '.join(links)}")
 
         header_box = "\n".join(meta_lines)
-        page_body = f"{header_box}\n\n---\n\n{clean_body}"
 
-        out_path = WIKI_CONTENT_DIR / "anos" / ano / f"{slug}.md"
+        # Callout de destaque com título oficial e objeto/ementa da resolução
+        callout_type = "danger" if status == "revogada" else ("warning" if status == "alterada" else "note")
+        if callout_content:
+            opening_callout = f"> [!{callout_type}] {callout_title}\n> {callout_content}"
+        else:
+            opening_callout = f"> [!{callout_type}] {callout_title}"
+
+        parts = [header_box, opening_callout]
+        if remaining_body:
+            parts.append(remaining_body)
+        page_body = "\n\n".join(parts)
+
+        out_path = WIKI_CONTENT_DIR / "resolucoes" / ano / f"{slug}.md"
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(render_md_with_frontmatter(quartz_fm, page_body), encoding="utf-8", newline="\n")
 
-    # 3. Gera índices por ano
+    # 3. Gera índices por ano dentro de site/content/resolucoes/
     sorted_years = sorted(by_year.keys(), key=lambda y: (0, -int(y)) if y.isdigit() else (1, y))
     anos_overview_lines = [
-        "Navegue pelas resoluções da Procuradoria-Geral de Justiça agrupadas por ano de edição.",
+        "Navegue pelas Resoluções da Procuradoria-Geral de Justiça (GPGJ) agrupadas por ano de edição.",
         "",
         "| Ano | Total | Vigentes | Alteradas | Revogadas |",
         "|---|---:|---:|---:|---:|",
@@ -404,10 +549,11 @@ def build_wiki_content() -> int:
             tema_assunto = " / ".join(x for x in (str(fm.get("tema") or ""), str(fm.get("assunto") or "")) if x) or "-"
             year_lines.append(
                 f"| [Res. nº {num_lbl}](./{d['slug']}.md) | {escape_cell(str(fm.get('data_publicacao') or ''))} | "
-                f"{escape_cell(str(fm.get('status') or ''))} | {escape_cell(tema_assunto)} | {escape_cell(str(fm.get('ementa') or ''))} |"
+                f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
+                f"{escape_cell(tema_assunto)} | {escape_cell(str(fm.get('ementa') or ''))} |"
             )
 
-        (WIKI_CONTENT_DIR / "anos" / ano / "index.md").write_text(
+        (WIKI_CONTENT_DIR / "resolucoes" / ano / "index.md").write_text(
             render_md_with_frontmatter(
                 {"title": f"Resoluções de {ano}", "description": f"Resoluções GPGJ do MPRJ editadas em {ano}."},
                 "\n".join(year_lines),
@@ -416,14 +562,26 @@ def build_wiki_content() -> int:
             newline="\n",
         )
 
-    (WIKI_CONTENT_DIR / "anos" / "index.md").write_text(
+    (WIKI_CONTENT_DIR / "resolucoes" / "index.md").write_text(
         render_md_with_frontmatter(
-            {"title": "Resoluções por Ano", "description": "Índice cronológico anual das Resoluções GPGJ do MPRJ."},
+            {"title": "Resoluções GPGJ (por Ano)", "description": "Índice cronológico anual das Resoluções GPGJ do MPRJ."},
             "\n".join(anos_overview_lines),
         ),
         encoding="utf-8",
         newline="\n",
     )
+
+    # 3b. Copia/mapeia coleções futuras (conjuntas/, cnmp/, referencia-base/) para site/content/
+    for col_key, col_cfg in COLLECTIONS.items():
+        if col_key == "gpgj":
+            continue
+        src_col_dir = ROOT_DIR / col_cfg["dir"]
+        if not src_col_dir.exists():
+            continue
+        dst_col_dir = WIKI_CONTENT_DIR / col_cfg["dir"]
+        dst_col_dir.mkdir(parents=True, exist_ok=True)
+        for src_md in sorted(src_col_dir.glob("*.md")):
+            shutil.copy2(src_md, dst_col_dir / src_md.name)
 
     # 4. Gera páginas por Área Temática
     areas_dir = WIKI_CONTENT_DIR / "areas"
@@ -462,9 +620,10 @@ def build_wiki_content() -> int:
                 fm = d["fm"]
                 num_lbl = f"{format_numero_br(d['numero'])}/{d['ano']}" if d["ano"].isdigit() else format_numero_br(d["numero"])
                 area_lines.append(
-                    f"| [Res. nº {num_lbl}](../anos/{d['ano']}/{d['slug']}.md) | "
+                    f"| [Res. nº {num_lbl}](../resolucoes/{d['ano']}/{d['slug']}.md) | "
                     f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
-                    f"{escape_cell(str(fm.get('status') or ''))} | {escape_cell(str(fm.get('ementa') or ''))} |"
+                    f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
+                    f"{escape_cell(str(fm.get('ementa') or ''))} |"
                 )
             area_lines.append("")
 
@@ -497,9 +656,9 @@ def build_wiki_content() -> int:
         fm = d["fm"]
         num_lbl = f"{format_numero_br(d['numero'])}/{d['ano']}" if d["ano"].isdigit() else format_numero_br(d["numero"])
         indice_lines.append(
-            f"| [Res. nº {num_lbl}](./anos/{d['ano']}/{d['slug']}.md) | "
+            f"| [Res. nº {num_lbl}](./resolucoes/{d['ano']}/{d['slug']}.md) | "
             f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
-            f"{escape_cell(str(fm.get('status') or ''))} | "
+            f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
             f"{escape_cell(str(fm.get('area') or '-'))} | "
             f"{escape_cell(str(fm.get('tema') or '-'))} | "
             f"{escape_cell(str(fm.get('ementa') or ''))} |"
@@ -513,7 +672,7 @@ def build_wiki_content() -> int:
         newline="\n",
     )
 
-    # 6. Gera Página Inicial
+    # 6. Gera Página Inicial (com aviso legal em callout e badges de status na tabela)
     total_alt = relacoes.get("total_relacoes_altera", 0)
     total_rev = relacoes.get("total_relacoes_revoga", 0)
     recent_rows = []
@@ -521,9 +680,9 @@ def build_wiki_content() -> int:
         fm = d["fm"]
         num_lbl = f"{format_numero_br(d['numero'])}/{d['ano']}" if d["ano"].isdigit() else format_numero_br(d["numero"])
         recent_rows.append(
-            f"| [Res. nº {num_lbl}](./anos/{d['ano']}/{d['slug']}.md) | "
+            f"| [Res. nº {num_lbl}](./resolucoes/{d['ano']}/{d['slug']}.md) | "
             f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
-            f"{escape_cell(str(fm.get('status') or ''))} | "
+            f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
             f"{escape_cell(str(fm.get('ementa') or ''))} |"
         )
 
@@ -531,28 +690,34 @@ def build_wiki_content() -> int:
         f"- [{area_name}](./areas/{slugify_tag(area_name) or 'sem-classificacao'}.md) ({len(by_area[area_name])} resoluções)"
         for area_name in sorted(by_area.keys())
     ]
-    year_quick = " · ".join(f"[{y}](./anos/{y}/index.md)" for y in sorted_years[:12])
+    year_quick = " · ".join(f"[{y}](./resolucoes/{y}/index.md)" for y in sorted_years[:12])
 
     home_body = "\n".join(
         [
             "# Resoluções GPGJ do MPRJ",
             "",
-            "> **Aviso legal:** Esta wiki é um **projeto independente** de organização de dados públicos em formato aberto, **sem vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ)**, desenvolvido por **Gustavo C. Simão**. O texto com validade jurídica é sempre o publicado no [portal institucional do MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes) e no DOe-MPRJ.",
+            "> [!warning] Aviso legal — Projeto independente",
+            "> Esta wiki é uma **iniciativa independente** de organização de dados públicos em formato aberto, **sem vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ)**, desenvolvida por **Gustavo C. Simão**. O texto com validade jurídica é sempre o publicado no [portal institucional do MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes) e no DOe-MPRJ.",
             "",
             "## Panorama do Acervo",
             "",
             f"- **Total de resoluções:** **{len(docs)}** (1975–2026)",
-            f"- **Situação:** **{status_counter['vigente']}** vigentes · **{status_counter['alterada']}** vigentes com alterações · **{status_counter['revogada']}** revogadas / eficácia exaurida",
+            f"- **Situação:** {status_pill_html('vigente', short=True, count=status_counter['vigente'])}"
+            f'<span class="res-status-sep" aria-hidden="true">|</span>'
+            f"{status_pill_html('alterada', short=True, count=status_counter['alterada'])}"
+            f'<span class="res-status-sep" aria-hidden="true">|</span>'
+            f"{status_pill_html('revogada', short=True, count=status_counter['revogada'])}",
             f"- **Grafo normativo:** **{total_alt}** alterações e **{total_rev}** revogações mapeadas bidirecionalmente (+ **{link_stats['pdf_links_converted'] + link_stats['plaintext_autolinked']}** remissões internas navegáveis no texto)",
-            "- **Busca instantânea:** use a barra de pesquisa na lateral esquerda (`Ctrl+K`) para pesquisar no texto integral de todas as resoluções.",
+            "- **Busca e Assistente IA:** use a busca na lateral esquerda (`Ctrl+K`) ou o botão **Assistente IA** no canto inferior direito (com sua própria chave de API).",
             "",
             "## Navegação Rápida",
             "",
             "- [Índice Completo (todas as resoluções)](./indice.md)",
             "- [Navegar por Área Temática](./areas/index.md)",
-            "- [Navegar por Ano (1975–2026)](./anos/index.md)",
+            "- [Resoluções GPGJ por Ano (1975–2026)](./resolucoes/index.md)",
+            "- **Acervos em preparação:** [Resoluções Conjuntas](./conjuntas/index.md) · [Resoluções CNMP](./cnmp/index.md) · [Legislação Estruturante](./referencia-base/index.md)",
             "",
-            f"**Anos recentes:** {year_quick} · [ver todos](./anos/index.md)",
+            f"**Anos recentes:** {year_quick} · [ver todos](./resolucoes/index.md)",
             "",
             "## Áreas Temáticas",
             "",

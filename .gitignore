@@ -19,8 +19,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Wiki Quartz (artefatos de build e conteúdo gerado)
+# Wiki Quartz (artefatos de build, conteúdo e índice IA gerados em tempo de build)
 site/node_modules/
 site/public/
 site/content/
+site/quartz/static/ai-index.json
 **/.quartz-cache/

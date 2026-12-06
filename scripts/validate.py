@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    COLLECTIONS,
     ERROS_PATH,
     INDICE_PATH,
     RELACOES_PATH,
@@ -25,6 +26,7 @@ from common import (
     RESOLUCOES_DIR,
     ROOT_DIR,
     STATE_PATH,
+    iter_collection_md_files,
     load_json,
     normalize_numero,
     parse_frontmatter,
@@ -45,9 +47,10 @@ def snapshot_hashes() -> dict[str, str]:
 
 def validate_repo() -> list[str]:
     errors: list[str] = []
-    md_files = sorted(RESOLUCOES_DIR.glob("*.md"))
+    collection_files = iter_collection_md_files()
+    md_files = [p for _, _, p in collection_files]
     if not md_files:
-        return ["Nenhum arquivo .md encontrado em resolucoes/."]
+        return ["Nenhum arquivo .md encontrado nas coleções configuradas."]
 
     docs_by_num: dict[str, dict[str, Any]] = {}
     slugs_set: set[str] = set()

@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repositório
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configurar Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -32,27 +32,49 @@ jobs:
           pip install -r requirements.txt
 
       - name: Sincronização incremental (API JSONWS + PDFs novos/atualizados)
+        id: sync_step
         env:
           MPRJ_PROXY_URL: ${{ secrets.MPRJ_PROXY_URL }}
-        run: python scripts/1_sync.py --incremental
+        run: |
+          set +e
+          python scripts/1_sync.py --incremental 2>&1 | tee /tmp/sync.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            if grep -qE "ConnectTimeout|timed out" /tmp/sync.log; then
+              echo "::warning::Timeout de conexão ao portal www.mprj.mp.br a partir do runner do GitHub (bloqueio provável de GeoIP/firewall para IPs de nuvem fora do Brasil). O site já publicado permanece intacto. Use sincronizar.bat localmente ou configure o secret MPRJ_PROXY_URL."
+              echo "skipped_network=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit "$rc"
+          fi
+          echo "skipped_network=false" >> "$GITHUB_OUTPUT"
 
       - name: Converter documentos novos ou alterados para Markdown
+        if: steps.sync_step.outputs.skipped_network != 'true'
         run: python scripts/2_build_md.py
 
       - name: Atualizar grafo bidirecional e índice
+        if: steps.sync_step.outputs.skipped_network != 'true'
         run: python scripts/3_link_graph.py
 
+      - name: Gerar índice IA (validação)
+        if: steps.sync_step.outputs.skipped_network != 'true'
+        run: python scripts/4_build_ai_index.py
+
       - name: Validar integridade do repositório
+        if: steps.sync_step.outputs.skipped_network != 'true'
         run: python scripts/validate.py
 
       - name: Commit e push se houver alterações reais
+        if: steps.sync_step.outputs.skipped_network != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet resolucoes/ graph/ data/state.json data/erros.json && [ -z "$(git ls-files --others --exclude-standard resolucoes/ graph/ data/state.json data/erros.json)" ]; then
+          if git diff --quiet resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json && [ -z "$(git ls-files --others --exclude-standard resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json)" ]; then
             echo "Nenhuma alteração detectada."
             exit 0
           fi
-          git add resolucoes/ graph/ data/state.json data/erros.json
+          git add resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json
           git commit -m "chore(sync): atualiza resoluções GPGJ do MPRJ ($(TZ=America/Sao_Paulo date +%Y-%m-%d))"
           git push

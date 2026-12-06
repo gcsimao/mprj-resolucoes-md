@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from common import (
+    COLLECTIONS,
     INDICE_PATH,
     RELACOES_PATH,
     RESOLUCOES_DIR,
@@ -15,6 +16,7 @@ from common import (
     dump_frontmatter,
     ensure_dirs,
     format_numero_br,
+    iter_collection_md_files,
     load_json,
     map_portal_situacao,
     normalize_numero,
@@ -246,28 +248,30 @@ def run_link_graph() -> int:
     ensure_dirs()
     state: dict[str, dict[str, Any]] = load_json(STATE_PATH, {})
 
-    md_files = sorted(RESOLUCOES_DIR.glob("*.md"))
-    if not md_files:
-        print("Nenhum arquivo .md encontrado em resolucoes/. Execute scripts/2_build_md.py primeiro.", flush=True)
+    collection_files = iter_collection_md_files()
+    if not collection_files:
+        print("Nenhum arquivo .md encontrado nas coleções configuradas. Execute scripts/2_build_md.py primeiro.", flush=True)
         return 1
 
-    # Carrega todos os arquivos .md
+    # Carrega todos os arquivos .md de todas as coleções (resolucoes/, conjuntas/, cnmp/, referencia-base/)
     docs: dict[str, dict[str, Any]] = {}
     num_to_slug: dict[str, str] = {}
 
-    for path in md_files:
+    for col_key, col_cfg, path in collection_files:
         slug = path.stem
         fm, body = parse_frontmatter(path.read_text(encoding="utf-8"))
         num = normalize_numero(str(fm.get("numero") or ""))
         docs[slug] = {
             "path": path,
             "slug": slug,
+            "colecao": col_key,
+            "colecao_dir": col_cfg["dir"],
             "numero": num,
             "fm": fm,
             "body": body,
             "situacao_portal": (state.get(slug, {}).get("situacao_portal") or "").strip(),
         }
-        if num and num not in num_to_slug:
+        if col_key == "gpgj" and num and num not in num_to_slug:
             num_to_slug[num] = slug
 
     # 1. Detecta arestas diretas (altera / revoga) a partir do texto de cada resolução

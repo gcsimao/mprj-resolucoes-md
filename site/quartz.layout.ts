@@ -37,17 +37,55 @@ const HomeButton: any = (props: any) => {
   )
 }
 
-// Ordenação do Explorer: pastas de anos do mais recente para o mais antigo; demais em ordem alfabética
+// Identifica se a página atual é uma norma individual (evita exibir o Grafo em super-nós/índices)
+const isNormativePage = (page: any): boolean => {
+  const s = ((page?.fileData?.slug as string) ?? "").replace(/^\//, "").replace(/\/$/, "")
+  if (
+    !s ||
+    s === "index" ||
+    s === "indice" ||
+    s === "404" ||
+    s.startsWith("tags/") ||
+    s.startsWith("areas/") ||
+    s === "areas" ||
+    s.endsWith("/index") ||
+    s === "resolucoes" ||
+    s === "conjuntas" ||
+    s === "cnmp" ||
+    s === "referencia-base" ||
+    /^resolucoes\/\d{4}$/.test(s)
+  ) {
+    return false
+  }
+  return true
+}
+
+// Ordenação do Explorer: coleções principais organizadas, anos do mais recente ao mais antigo
+const COLLECTION_ORDER: Record<string, number> = {
+  resolucoes: 1,
+  areas: 2,
+  conjuntas: 3,
+  cnmp: 4,
+  "referencia-base": 5,
+  indice: 6,
+}
+
 const explorerSortFn = (a: any, b: any) => {
   const segA = (a?.slugSegment ?? a?.displayName ?? "") as string
   const segB = (b?.slugSegment ?? b?.displayName ?? "") as string
+  const ordA = COLLECTION_ORDER[segA]
+  const ordB = COLLECTION_ORDER[segB]
+  if (ordA !== undefined && ordB !== undefined) return ordA - ordB
+  if (ordA !== undefined) return -1
+  if (ordB !== undefined) return 1
+
   const isYearA = /^\d{4}$/.test(segA)
   const isYearB = /^\d{4}$/.test(segB)
   if (isYearA && isYearB) {
     return Number(segB) - Number(segA)
   }
-  const isResA = /^res-\d+/.test(segA)
-  const isResB = /^res-\d+/.test(segB)
+  const isResA = /^(?:res|conj|cnmp)-\d+/.test(segA)
+  const isResB = /^(?:res|conj|cnmp)-\d+/.test(segB)
   if (isResA && isResB) {
     return segB.localeCompare(segA, undefined, { numeric: true, sensitivity: "base" })
   }
@@ -60,7 +98,7 @@ const explorerSortFn = (a: any, b: any) => {
 export const sharedPageComponents: SharedLayout = {
   head: Component.Head(),
   header: [],
-  afterBody: [],
+  afterBody: [Component.AiChat()],
   footer: Component.Footer({
     links: {
       "Portal Oficial MPRJ": "https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes",
@@ -98,41 +136,38 @@ export const defaultContentPageLayout: PageLayout = {
       ],
     }),
     Component.Explorer({
-      title: "Acervo de Resoluções",
+      title: "Acervo Normativo",
       folderDefaultState: "collapsed",
       folderClickBehavior: "link",
       sortFn: explorerSortFn,
     }),
   ],
   right: [
-    Component.Graph({
-      localGraph: {
-        drag: true,
-        zoom: true,
-        depth: 1,
-        scale: 1.1,
-        repelForce: 0.5,
-        centerForce: 0.3,
-        linkDistance: 30,
-        fontSize: 0.6,
-        opacityScale: 1,
-        showTags: false,
-      },
-      globalGraph: {
-        drag: true,
-        zoom: true,
-        depth: -1,
-        scale: 0.9,
-        repelForce: 0.5,
-        centerForce: 0.3,
-        linkDistance: 30,
-        fontSize: 0.6,
-        opacityScale: 1,
-        showTags: false,
-      },
+    Component.ConditionalRender({
+      component: Component.Graph({
+        enableGlobalGraph: false,
+        localGraph: {
+          drag: true,
+          zoom: true,
+          depth: 1,
+          scale: 1.15,
+          repelForce: 0.5,
+          centerForce: 0.3,
+          linkDistance: 32,
+          fontSize: 0.62,
+          opacityScale: 1,
+          showTags: false,
+          removeTags: ["status/vigente", "status/alterada", "status/revogada"],
+          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*"],
+        },
+      }),
+      condition: isNormativePage,
     }),
     Component.DesktopOnly(Component.TableOfContents()),
-    Component.Backlinks(),
+    Component.ConditionalRender({
+      component: Component.Backlinks({ hideWhenEmpty: true, excludeIndexPages: true }),
+      condition: isNormativePage,
+    }),
   ],
 }
 
@@ -155,7 +190,7 @@ export const defaultListPageLayout: PageLayout = {
       ],
     }),
     Component.Explorer({
-      title: "Acervo de Resoluções",
+      title: "Acervo Normativo",
       folderDefaultState: "collapsed",
       folderClickBehavior: "link",
       sortFn: explorerSortFn,

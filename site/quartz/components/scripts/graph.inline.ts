@@ -68,6 +68,35 @@ type TweenNode = {
   stop: () => void
 }
 
+function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): boolean {
+  const s = rawSlug.replace(/^\//, "").replace(/\/$/, "")
+  if (
+    s === "" ||
+    s === "index" ||
+    s === "indice" ||
+    s === "graph/INDICE" ||
+    s === "areas" ||
+    s === "resolucoes" ||
+    s === "conjuntas" ||
+    s === "cnmp" ||
+    s === "referencia-base" ||
+    s.endsWith("/index") ||
+    /^areas\/.+/.test(s) ||
+    /^resolucoes\/\d{4}(?:\/index)?$/.test(s) ||
+    /^anos(?:\/\d{4})?(?:\/index)?$/.test(s)
+  ) {
+    return true
+  }
+  for (const pat of excludePatterns) {
+    if (pat.endsWith("/*")) {
+      if (s.startsWith(pat.slice(0, -1))) return true
+    } else if (s === pat) {
+      return true
+    }
+  }
+  return false
+}
+
 async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
   const slug = simplifySlug(fullSlug)
   const visited = getVisited()
@@ -87,13 +116,13 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     showTags,
     focusOnHover,
     enableRadial,
+    excludePatterns = [],
   } = JSON.parse(graph.dataset["cfg"]!) as D3Config
 
   const data: Map<SimpleSlug, ContentDetails> = new Map(
-    Object.entries<ContentDetails>(await fetchData).map(([k, v]) => [
-      simplifySlug(k as FullSlug),
-      v,
-    ]),
+    Object.entries<ContentDetails>(await fetchData)
+      .map(([k, v]) => [simplifySlug(k as FullSlug), v] as [SimpleSlug, ContentDetails])
+      .filter(([s]) => !isExcludedGraphSlug(s, excludePatterns)),
   )
   const links: SimpleLinkData[] = []
   const tags: SimpleSlug[] = []
@@ -596,54 +625,59 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
   })
 
   const containers = [...document.getElementsByClassName("global-graph-outer")] as HTMLElement[]
-  async function renderGlobalGraph() {
-    const slug = getFullSlug(window)
-    for (const container of containers) {
-      container.classList.add("active")
-      const sidebar = container.closest(".sidebar") as HTMLElement
-      if (sidebar) {
-        sidebar.style.zIndex = "1"
-      }
+  if (containers.length > 0) {
+    async function renderGlobalGraph() {
+      const slug = getFullSlug(window)
+      for (const container of containers) {
+        container.classList.add("active")
+        const sidebar = container.closest(".sidebar") as HTMLElement
+        if (sidebar) {
+          sidebar.style.zIndex = "1"
+        }
 
-      const graphContainer = container.querySelector(".global-graph-container") as HTMLElement
-      registerEscapeHandler(container, hideGlobalGraph)
-      if (graphContainer) {
-        globalGraphCleanups.push(await renderGraph(graphContainer, slug))
-      }
-    }
-  }
-
-  function hideGlobalGraph() {
-    cleanupGlobalGraphs()
-    for (const container of containers) {
-      container.classList.remove("active")
-      const sidebar = container.closest(".sidebar") as HTMLElement
-      if (sidebar) {
-        sidebar.style.zIndex = ""
+        const graphContainer = container.querySelector(".global-graph-container") as HTMLElement
+        registerEscapeHandler(container, hideGlobalGraph)
+        if (graphContainer) {
+          globalGraphCleanups.push(await renderGraph(graphContainer, slug))
+        }
       }
     }
-  }
 
-  async function shortcutHandler(e: HTMLElementEventMap["keydown"]) {
-    if (e.key === "g" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
-      e.preventDefault()
-      const anyGlobalGraphOpen = containers.some((container) =>
-        container.classList.contains("active"),
-      )
-      anyGlobalGraphOpen ? hideGlobalGraph() : renderGlobalGraph()
+    function hideGlobalGraph() {
+      cleanupGlobalGraphs()
+      for (const container of containers) {
+        container.classList.remove("active")
+        const sidebar = container.closest(".sidebar") as HTMLElement
+        if (sidebar) {
+          sidebar.style.zIndex = ""
+        }
+      }
     }
+
+    async function shortcutHandler(e: HTMLElementEventMap["keydown"]) {
+      if (e.key === "g" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.preventDefault()
+        const anyGlobalGraphOpen = containers.some((container) =>
+          container.classList.contains("active"),
+        )
+        anyGlobalGraphOpen ? hideGlobalGraph() : renderGlobalGraph()
+      }
+    }
+
+    const containerIcons = document.getElementsByClassName("global-graph-icon")
+    Array.from(containerIcons).forEach((icon) => {
+      icon.addEventListener("click", renderGlobalGraph)
+      window.addCleanup(() => icon.removeEventListener("click", renderGlobalGraph))
+    })
+
+    document.addEventListener("keydown", shortcutHandler)
+    window.addCleanup(() => {
+      document.removeEventListener("keydown", shortcutHandler)
+      cleanupGlobalGraphs()
+    })
   }
 
-  const containerIcons = document.getElementsByClassName("global-graph-icon")
-  Array.from(containerIcons).forEach((icon) => {
-    icon.addEventListener("click", renderGlobalGraph)
-    window.addCleanup(() => icon.removeEventListener("click", renderGlobalGraph))
-  })
-
-  document.addEventListener("keydown", shortcutHandler)
   window.addCleanup(() => {
-    document.removeEventListener("keydown", shortcutHandler)
     cleanupLocalGraphs()
-    cleanupGlobalGraphs()
   })
 })

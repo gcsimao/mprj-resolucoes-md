@@ -18,6 +18,52 @@ RAW_DIR = DATA_DIR / "raw"
 RESOLUCOES_DIR = ROOT_DIR / "resolucoes"
 GRAPH_DIR = ROOT_DIR / "graph"
 
+# Registro central de coleções normativas (usado por sync, link_graph, wiki, ai_index e validate)
+COLLECTIONS: dict[str, dict[str, Any]] = {
+    "gpgj": {
+        "dir": "resolucoes",
+        "slug_prefix": "res",
+        "label": "Resoluções GPGJ",
+        "origem_api": ["gpgj"],
+        "group_by_year": True,
+    },
+    "conjuntas": {
+        "dir": "conjuntas",
+        "slug_prefix": "conj",
+        "label": "Resoluções Conjuntas",
+        "origem_api": ["gpgjCgmp", "gpgjPre"],
+        "group_by_year": True,
+    },
+    "cnmp": {
+        "dir": "cnmp",
+        "slug_prefix": "cnmp",
+        "label": "Resoluções CNMP",
+        "origem_api": None,
+        "group_by_year": False,
+    },
+    "referencia": {
+        "dir": "referencia-base",
+        "slug_prefix": "ref",
+        "label": "Legislação Estruturante",
+        "origem_api": None,
+        "group_by_year": False,
+    },
+}
+
+
+def iter_collection_md_files() -> list[tuple[str, dict[str, Any], Path]]:
+    """Itera sobre todos os arquivos normativos .md de todas as coleções (ignorando index.md)."""
+    results: list[tuple[str, dict[str, Any], Path]] = []
+    for col_key, col_cfg in COLLECTIONS.items():
+        col_dir = ROOT_DIR / col_cfg["dir"]
+        if not col_dir.exists():
+            continue
+        for path in sorted(col_dir.glob("*.md")):
+            if path.name.lower() == "index.md":
+                continue
+            results.append((col_key, col_cfg, path))
+    return results
+
 STATE_PATH = DATA_DIR / "state.json"
 ERROS_PATH = DATA_DIR / "erros.json"
 RELACOES_PATH = GRAPH_DIR / "relacoes.json"
@@ -80,17 +126,17 @@ def normalize_numero(raw_num: str) -> str:
     return f"{int(digits)}{suffix}"
 
 
-def slug_for_numero(numero: str, fallback_id: Any = None) -> str:
-    """Gera slug com zero-padding de 4 dígitos (ex.: res-0001, res-2814)."""
+def slug_for_numero(numero: str, fallback_id: Any = None, prefix: str = "res") -> str:
+    """Gera slug com zero-padding de 4 dígitos (ex.: res-0001, res-2814, conj-0056)."""
     if numero:
         norm = normalize_numero(numero)
         m = re.match(r"^(\d+)(.*)$", norm)
         if m:
             digits = int(m.group(1))
             suffix = re.sub(r"[^a-z0-9-]+", "-", m.group(2).lower()).strip("-")
-            base = f"res-{digits:04d}"
+            base = f"{prefix}-{digits:04d}"
             return f"{base}-{suffix}" if suffix else base
-    return f"res-id-{fallback_id}"
+    return f"{prefix}-id-{fallback_id}"
 
 
 def format_numero_br(numero: str) -> str:

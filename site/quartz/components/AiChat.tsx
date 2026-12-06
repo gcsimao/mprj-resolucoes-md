@@ -1,0 +1,203 @@
+import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
+import { pathToRoot } from "../util/path"
+// @ts-ignore
+import script from "./scripts/ai-chat.inline"
+import style from "./styles/ai-chat.scss"
+
+export default (() => {
+  const AiChat: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
+    const slug = fileData.slug ?? "index"
+    const baseDir = pathToRoot(slug)
+
+    return (
+      <div
+        id="ai-chat-root"
+        class="ai-chat-root"
+        data-base-url={baseDir}
+        data-current-slug={slug}
+      >
+        <button
+          type="button"
+          id="ai-chat-fab"
+          class="ai-chat-fab"
+          aria-label="Abrir Assistente IA"
+          aria-expanded="false"
+          aria-controls="ai-chat-drawer"
+          title="Assistente IA (use sua própria chave de API)"
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+          </svg>
+          <span>Assistente IA</span>
+        </button>
+
+        <div id="ai-chat-backdrop" class="ai-chat-backdrop" hidden />
+
+        <aside
+          id="ai-chat-drawer"
+          class="ai-chat-drawer"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Assistente IA do Acervo MPRJ"
+          hidden
+        >
+          <header class="ai-chat-header">
+            <div class="ai-chat-title-wrap">
+              <strong>Assistente IA (BYOK)</strong>
+              <span id="ai-chat-status-pill" class="ai-chat-status-pill">
+                Configure sua chave
+              </span>
+            </div>
+            <div class="ai-chat-header-actions">
+              <button
+                type="button"
+                id="ai-chat-toggle-config"
+                class="ai-chat-icon-btn"
+                title="Configurar provedor, modelo e chave"
+                aria-label="Configurar provedor, modelo e chave"
+              >
+                ⚙
+              </button>
+              <button
+                type="button"
+                id="ai-chat-clear-history"
+                class="ai-chat-icon-btn"
+                title="Limpar conversa"
+                aria-label="Limpar conversa"
+              >
+                ↺
+              </button>
+              <button
+                type="button"
+                id="ai-chat-close"
+                class="ai-chat-icon-btn"
+                title="Fechar (Esc)"
+                aria-label="Fechar Assistente IA"
+              >
+                ✕
+              </button>
+            </div>
+          </header>
+
+          <section id="ai-chat-config" class="ai-chat-config">
+            <div class="ai-field">
+              <label for="ai-provider">Provedor de IA</label>
+              <select id="ai-provider">
+                <option value="gemini">Google Gemini (Recomendado — cota gratuita fácil)</option>
+                <option value="openai">OpenAI (ChatGPT API)</option>
+                <option value="groq">Groq (Modelos abertos ultrarrápidos — cota gratuita)</option>
+                <option value="custom">OpenAI-Compatível / IA Local (Avançado)</option>
+              </select>
+            </div>
+
+            <div class="ai-field" id="ai-baseurl-wrap" hidden>
+              <label for="ai-base-url">Base URL da API</label>
+              <input
+                id="ai-base-url"
+                type="url"
+                placeholder="https://openrouter.ai/api/v1 ou http://localhost:11434/v1"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="ai-field">
+              <label for="ai-model-select">Modelo</label>
+              <select id="ai-model-select"></select>
+              <input
+                id="ai-model-custom"
+                type="text"
+                placeholder="Digite o ID exato do modelo (ex.: gemini-2.5-flash)"
+                autocomplete="off"
+                hidden
+              />
+            </div>
+
+            <div id="ai-provider-help" class="ai-provider-help"></div>
+
+            <div class="ai-field">
+              <label for="ai-api-key">Chave de API (API Key)</label>
+              <div class="ai-key-row">
+                <input
+                  id="ai-api-key"
+                  type="password"
+                  placeholder="Cole sua chave de API aqui"
+                  autocomplete="off"
+                  spellcheck={false}
+                />
+                <button
+                  type="button"
+                  id="ai-key-visibility"
+                  class="ai-btn-secondary"
+                  title="Mostrar ou ocultar chave"
+                >
+                  Mostrar
+                </button>
+              </div>
+            </div>
+
+            <label class="ai-checkbox-row">
+              <input type="checkbox" id="ai-remember-key" />
+              <span>
+                Lembrar chave neste navegador (<code>localStorage</code>) — por padrão fica apenas na aba atual (<code>sessionStorage</code>).
+              </span>
+            </label>
+            <p class="ai-privacy-note">
+              Sua chave permanece exclusivamente neste dispositivo e é enviada diretamente ao provedor escolhido — nunca ao repositório ou a terceiros.
+            </p>
+
+            <div class="ai-config-actions">
+              <button type="button" id="ai-test-btn" class="ai-btn-primary">
+                Testar conexão
+              </button>
+              <button type="button" id="ai-forget-btn" class="ai-btn-danger">
+                Esquecer chave
+              </button>
+            </div>
+            <div id="ai-test-result" class="ai-test-result" role="status" aria-live="polite" hidden></div>
+          </section>
+
+          <div class="ai-chat-toolbar">
+            <label class="ai-checkbox-row ai-checkbox-compact">
+              <input type="checkbox" id="ai-include-revoked" />
+              <span>Incluir resoluções revogadas na busca</span>
+            </label>
+            <span id="ai-index-status" class="ai-index-status"></span>
+          </div>
+
+          <div id="ai-chat-messages" class="ai-chat-messages" aria-live="polite"></div>
+
+          <form id="ai-chat-form" class="ai-chat-form">
+            <textarea
+              id="ai-chat-input"
+              rows={2}
+              placeholder="Pergunte sobre resoluções do MPRJ (ex.: afastamento maternidade estágio, auxílio periódico, plantão forense)..."
+            ></textarea>
+            <button type="submit" id="ai-chat-send" class="ai-btn-primary">
+              Enviar
+            </button>
+          </form>
+
+          <footer class="ai-chat-disclaimer">
+            As respostas são geradas pela API configurada pelo usuário com base no acervo público e não substituem a consulta ao texto oficial no portal/DOe-MPRJ.
+          </footer>
+        </aside>
+      </div>
+    )
+  }
+
+  AiChat.css = style
+  AiChat.afterDOMLoaded = script
+
+  return AiChat
+}) satisfies QuartzComponentConstructor

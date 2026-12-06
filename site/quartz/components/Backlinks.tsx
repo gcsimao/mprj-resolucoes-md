@@ -7,10 +7,31 @@ import OverflowListFactory from "./OverflowList"
 
 interface BacklinksOptions {
   hideWhenEmpty: boolean
+  excludeIndexPages?: boolean
 }
 
 const defaultOptions: BacklinksOptions = {
   hideWhenEmpty: true,
+  excludeIndexPages: true,
+}
+
+function isHubOrIndexSlug(rawSlug: string): boolean {
+  const s = rawSlug.replace(/^\//, "").replace(/\/$/, "")
+  return (
+    s === "" ||
+    s === "index" ||
+    s === "indice" ||
+    s === "graph/INDICE" ||
+    s === "areas" ||
+    s === "resolucoes" ||
+    s === "conjuntas" ||
+    s === "cnmp" ||
+    s === "referencia-base" ||
+    s.endsWith("/index") ||
+    /^areas\/.+/.test(s) ||
+    /^resolucoes\/\d{4}(?:\/index)?$/.test(s) ||
+    /^anos(?:\/\d{4})?(?:\/index)?$/.test(s)
+  )
 }
 
 export default ((opts?: Partial<BacklinksOptions>) => {
@@ -24,7 +45,14 @@ export default ((opts?: Partial<BacklinksOptions>) => {
     cfg,
   }: QuartzComponentProps) => {
     const slug = simplifySlug(fileData.slug!)
-    const backlinkFiles = allFiles.filter((file) => file.links?.includes(slug))
+    const backlinkFiles = allFiles.filter((file) => {
+      if (!file.links?.includes(slug)) return false
+      if (options.excludeIndexPages) {
+        const srcSlug = simplifySlug(file.slug!)
+        if (isHubOrIndexSlug(srcSlug)) return false
+      }
+      return true
+    })
     if (options.hideWhenEmpty && backlinkFiles.length == 0) {
       return null
     }

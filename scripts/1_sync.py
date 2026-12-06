@@ -24,6 +24,7 @@ import httpx
 
 from common import (
     BASE_URL,
+    COLLECTIONS,
     ERROS_PATH,
     PORTAL_URL,
     RAW_DIR,
@@ -212,11 +213,11 @@ def save_erros(erros_map: dict[str, dict[str, Any]]) -> bool:
     return write_json_if_changed(ERROS_PATH, ordered)
 
 
-def fetch_catalog(client: MPRJClient, mode: str) -> list[dict[str, Any]]:
+def fetch_catalog(client: MPRJClient, mode: str, origem: list[str]) -> list[dict[str, Any]]:
     if mode == "pilot":
-        print("Consultando amostra piloto (10 mais recentes + 5 históricas/espaçadas)...", flush=True)
-        total, recent = client.fetch_page(0, 10)
-        print(f"  Total reportado pela API (origem=gpgj): {total}", flush=True)
+        print(f"Consultando amostra piloto (10 mais recentes + 5 históricas/espaçadas, origem={origem})...", flush=True)
+        total, recent = client.fetch_page(0, 10, origem=origem)
+        print(f"  Total reportado pela API (origem={origem}): {total}", flush=True)
         if total <= 15:
             return recent
         # 5 resoluções antigas/espaçadas: duas mais antigas (1975) + 3 intermediárias
@@ -230,7 +231,7 @@ def fetch_catalog(client: MPRJClient, mode: str) -> list[dict[str, Any]]:
         seen_ids = {it.get("id") for it in recent}
         sampled = list(recent)
         for off in offsets:
-            _, chunk = client.fetch_page(off, off + 1)
+            _, chunk = client.fetch_page(off, off + 1, origem=origem)
             for it in chunk:
                 if it.get("id") not in seen_ids:
                     seen_ids.add(it.get("id"))
@@ -238,12 +239,12 @@ def fetch_catalog(client: MPRJClient, mode: str) -> list[dict[str, Any]]:
         return sampled
 
     # --full e --incremental varrem todo o índice leve (~29 páginas de 100)
-    print(f"Consultando índice completo da API JSONWS (modo={mode}, delta={DEFAULT_DELTA})...", flush=True)
+    print(f"Consultando índice completo da API JSONWS (modo={mode}, origem={origem}, delta={DEFAULT_DELTA})...", flush=True)
     all_items: list[dict[str, Any]] = []
     start = 0
     total = None
     while total is None or start < total:
-        page_total, chunk = client.fetch_page(start, start + DEFAULT_DELTA)
+        page_total, chunk = client.fetch_page(start, start + DEFAULT_DELTA, origem=origem)
         if total is None:
             total = page_total
             print(f"  Total de registros na API: {total}", flush=True)
@@ -279,8 +280,16 @@ def build_base_record(item: dict[str, Any], slug: str, meta: dict[str, Any], pri
     }
 
 
-def sync(mode: str, delay: float) -> int:
+def sync(mode: str, delay: float, collection: str = "gpgj") -> int:
     ensure_dirs()
+    col_cfg = COLLECTIONS.get(collection)
+    if not col_cfg or not col_cfg.get("origem_api"):
+        print(f"Coleção '{collection}' não possui origem_api configurada no portal JSONWS do MPRJ.", flush=True)
+        return 1
+
+    origem_api = list(col_cfg["origem_api"])
+    slug_prefix = str(col_cfg["slug_prefix"])
+
     state = load_state()
     erros = load_erros()
 
@@ -292,13 +301,13 @@ def sync(mode: str, delay: float) -> int:
 
     try:
         client.init_session()
-        catalog = fetch_catalog(client, mode)
-        print(f"Total de itens a processar ({mode}): {len(catalog)}", flush=True)
+        catalog = fetch_catalog(client, mode, origem=origem_api)
+        print(f"Total de itens a processar ({mode}, collection={collection}): {len(catalog)}", flush=True)
 
         seen_slugs: set[str] = set()
         for idx, item in enumerate(catalog, start=1):
             meta = parse_titulo_metadata(item.get("titulo", ""), item.get("dataDaPublicacao"))
-            slug = slug_for_numero(meta["numero"], fallback_id=item.get("id"))
+            slug = slug_for_numero(meta["numero"], fallback_id=item.get("id"), prefix=slug_prefix)
 
             # Garante unicidade caso existam dois registros com o mesmo número
             if slug in seen_slugs:
@@ -468,10 +477,16 @@ def main() -> int:
         help="Varre o índice completo leve e baixa apenas resoluções novas ou atualizadas.",
     )
     parser.add_argument("--delay", type=float, default=0.7, help="Intervalo fixo entre requisições em segundos (padrão: 0.7).")
+    parser.add_argument(
+        "--collection",
+        choices=[k for k, v in COLLECTIONS.items() if v.get("origem_api")],
+        default="gpgj",
+        help="Coleção do portal JSONWS a sincronizar (padrão: gpgj).",
+    )
     args = parser.parse_args()
 
     mode = "pilot" if args.pilot else ("full" if args.full else "incremental")
-    return sync(mode=mode, delay=args.delay)
+    return sync(mode=mode, delay=args.delay, collection=args.collection)
 
 
 if __name__ == "__main__":
