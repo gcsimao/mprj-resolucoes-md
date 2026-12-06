@@ -1,5 +1,41 @@
 import { PageLayout, SharedLayout } from "./quartz/cfg"
 import * as Component from "./quartz/components"
+import { pathToRoot } from "./quartz/util/path"
+import { h } from "preact"
+
+// Botão de Home (no lugar do modo escuro, ao lado da busca — mesmo padrão do Design System MGP Pro / Integra)
+const HomeButton: any = (props: any) => {
+  const baseDir = pathToRoot(props?.fileData?.slug ?? "index")
+  const isHome = props?.fileData?.slug === "index"
+  return h(
+    "a",
+    {
+      href: baseDir,
+      class: "home-btn" + (isHome ? " is-home" : ""),
+      title: "Página inicial",
+      "aria-label": "Ir para a página inicial",
+    },
+    h(
+      "svg",
+      {
+        xmlns: "http://www.w3.org/2000/svg",
+        width: "17",
+        height: "17",
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "2",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true",
+      },
+      h("path", { d: "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" }),
+      h("path", {
+        d: "M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+      }),
+    ),
+  )
+}
 
 // Ordenação do Explorer: pastas de anos do mais recente para o mais antigo; demais em ordem alfabética
 const explorerSortFn = (a: any, b: any) => {
@@ -29,7 +65,6 @@ export const sharedPageComponents: SharedLayout = {
     links: {
       "Portal Oficial MPRJ": "https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes",
       "Repositório GitHub": "https://github.com/gcsimao/mprj-resolucoes-md",
-      "Índice Completo": "/mprj-resolucoes-md/indice",
     },
   }),
 }
@@ -59,7 +94,7 @@ export const defaultContentPageLayout: PageLayout = {
           Component: Component.Search(),
           grow: true,
         },
-        { Component: Component.Darkmode() },
+        { Component: HomeButton },
       ],
     }),
     Component.Explorer({
@@ -116,7 +151,7 @@ export const defaultListPageLayout: PageLayout = {
           Component: Component.Search(),
           grow: true,
         },
-        { Component: Component.Darkmode() },
+        { Component: HomeButton },
       ],
     }),
     Component.Explorer({

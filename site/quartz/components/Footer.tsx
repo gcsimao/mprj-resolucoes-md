@@ -1,4 +1,5 @@
 import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
+import { pathToRoot } from "../util/path"
 import style from "./styles/footer.scss"
 
 interface Options {
@@ -6,9 +7,11 @@ interface Options {
 }
 
 export default ((opts?: Options) => {
-  const Footer: QuartzComponent = ({ displayClass }: QuartzComponentProps) => {
+  const Footer: QuartzComponent = ({ displayClass, fileData }: QuartzComponentProps) => {
     const year = new Date().getFullYear()
     const links = opts?.links ?? {}
+    const baseDir = pathToRoot(fileData.slug ?? "index")
+    const indiceHref = baseDir === "." ? "./indice" : `${baseDir}/indice`
     return (
       <footer class={`${displayClass ?? ""}`}>
         <p>
@@ -20,9 +23,14 @@ export default ((opts?: Options) => {
           sempre o publicado no portal institucional do MPRJ e no DOe-MPRJ).
         </p>
         <ul>
+          <li>
+            <a href={indiceHref}>Índice Completo</a>
+          </li>
           {Object.entries(links).map(([text, link]) => (
             <li>
-              <a href={link}>{text}</a>
+              <a href={link} target="_blank" rel="noopener noreferrer">
+                {text}
+              </a>
             </li>
           ))}
         </ul>
