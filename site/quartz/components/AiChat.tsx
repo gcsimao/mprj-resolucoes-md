@@ -111,18 +111,6 @@ export default (() => {
               />
             </div>
 
-            <div class="ai-field">
-              <label for="ai-model-select">Modelo</label>
-              <select id="ai-model-select"></select>
-              <input
-                id="ai-model-custom"
-                type="text"
-                placeholder="Digite o ID exato do modelo (ex.: gemini-2.5-flash)"
-                autocomplete="off"
-                hidden
-              />
-            </div>
-
             <div id="ai-provider-help" class="ai-provider-help"></div>
 
             <div class="ai-field">
@@ -144,6 +132,31 @@ export default (() => {
                   Mostrar
                 </button>
               </div>
+            </div>
+
+            <div class="ai-field">
+              <label for="ai-model-select">Modelo</label>
+              <div class="ai-model-row">
+                <select id="ai-model-select"></select>
+                <button
+                  type="button"
+                  id="ai-load-models-btn"
+                  class="ai-btn-secondary"
+                  title="Consultar modelos disponíveis na sua conta/chave"
+                >
+                  Carregar modelos da chave
+                </button>
+              </div>
+              <small id="ai-models-hint" class="ai-models-hint">
+                Cole sua chave e clique em "Carregar modelos da chave" para listar os modelos disponíveis na sua conta.
+              </small>
+              <input
+                id="ai-model-custom"
+                type="text"
+                placeholder="Digite o ID exato do modelo (ex.: gemini-2.5-flash)"
+                autocomplete="off"
+                hidden
+              />
             </div>
 
             <label class="ai-checkbox-row">

@@ -29,9 +29,14 @@ interface ChatMessage {
   sources?: { titulo: string; slug: string; status: string }[]
 }
 
+interface ModelOption {
+  id: string
+  label: string
+}
+
 interface ProviderPreset {
   label: string
-  models: { id: string; label: string }[]
+  models: ModelOption[]
   keyUrl?: string
   keyLinkText?: string
   steps?: string[]
@@ -42,16 +47,16 @@ const PROVIDERS: Record<string, ProviderPreset> = {
   gemini: {
     label: "Google Gemini",
     models: [
-      { id: "gemini-2.5-flash", label: "gemini-2.5-flash — Rápido e econômico (Recomendado)" },
-      { id: "gemini-2.5-pro", label: "gemini-2.5-pro — Análise jurídica mais profunda" },
-      { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite — Ultrarrápido / menor consumo" },
+      { id: "gemini-2.5-flash", label: "gemini-2.5-flash — Rápido e econômico (fallback)" },
+      { id: "gemini-2.5-pro", label: "gemini-2.5-pro — Análise jurídica mais profunda (fallback)" },
+      { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite — Ultrarrápido (fallback)" },
     ],
     keyUrl: "https://aistudio.google.com/apikey",
     keyLinkText: "Como gerar sua chave gratuita no Google AI Studio",
     steps: [
       "Entre com sua conta Google no link acima.",
       'Clique em "Create API key" (Criar chave de API).',
-      "Copie a chave gerada e cole no campo abaixo.",
+      "Copie a chave gerada e cole no campo abaixo para carregar automaticamente os modelos da sua conta.",
     ],
   },
   openai: {
@@ -90,8 +95,8 @@ const PROVIDERS: Record<string, ProviderPreset> = {
     models: [],
     steps: [
       "Informe a Base URL compatível com OpenAI (ex.: https://openrouter.ai/api/v1 ou http://localhost:11434/v1 para Ollama).",
-      "Digite exatamente o ID do modelo disponível nesse servidor.",
-      "Informe a API key (para Ollama local, pode preencher qualquer texto como 'ollama').",
+      'Clique em "Carregar modelos da chave" ou digite manualmente o ID do modelo.',
+      "Informe a API key (para Ollama local, pode deixar em branco ou digitar 'ollama').",
     ],
   },
 }
@@ -106,6 +111,7 @@ const STORAGE_KEYS = {
   history: "mprj_ai_chat_history_v1",
   isOpen: "mprj_ai_chat_open_v1",
   includeRevoked: "mprj_ai_include_revoked",
+  modelsCache: "mprj_ai_models_cache_v1",
 }
 
 const PT_STOPWORDS = new Set([
@@ -115,9 +121,9 @@ const PT_STOPWORDS = new Set([
   "que", "qual", "quais", "quem", "onde", "como", "quando", "porque", "se", "ou",
   "e", "mas", "nem", "tambem", "ja", "nao", "sim", "muito", "mais", "menos", "bem",
   "ser", "estar", "ter", "haver", "fazer", "pode", "podem", "deve", "devem", "ha",
-  "foi", "sao", "era", "esta", "este", "esta", "isto", "esse", "essa", "isso",
+  "foi", "sao", "era", "esta", "este", "isto", "esse", "essa", "isso",
   "aquele", "aquela", "aquilo", "meu", "minha", "seu", "sua", "nosso", "nossa",
-  "art", "artigo", "resolucao", "resolucoes", "gpgj", "mprj", "sobre", "dispoe",
+  "art", "artigo", "resolucao", "resolucoes", "gpgj", "mprj", "dispoe",
 ])
 
 let cachedIndex: AiIndexPayload | null = null
@@ -129,6 +135,10 @@ function resolveSiteUrl(baseDir: string, relPath: string): string {
     return `./${cleanRel}`
   }
   return `${baseDir.replace(/\/+$/, "")}/${cleanRel}`
+}
+
+function normalizeGeminiModelId(raw: string): string {
+  return (raw || "").trim().replace(/^models\//i, "")
 }
 
 function normalizeText(str: string): string {
@@ -152,7 +162,6 @@ function extractQueryNumbers(query: string): Set<string> {
     const cleaned = m[1].replace(/\./g, "").replace(/^0+/, "")
     if (cleaned) {
       const n = parseInt(cleaned, 10)
-      // Ignora anos isolados 1975..2030 como número de resolução, a menos que haja contexto explícito
       if (n >= 1 && n <= 9999 && !(n >= 1975 && n <= 2035)) {
         nums.add(String(n))
       }
@@ -179,7 +188,6 @@ function sanitizeHref(rawHref: string, baseDir: string): { href: string; externa
     return { href: trimmed, external: true }
   }
 
-  // Aceita apenas links relativos internos da wiki
   if (
     trimmed.startsWith("./") ||
     trimmed.startsWith("../") ||
@@ -197,10 +205,8 @@ function sanitizeHref(rawHref: string, baseDir: string): { href: string; externa
 }
 
 function formatSafeMarkdown(rawText: string, baseDir: string): string {
-  // 1. Escapa 100% do HTML bruto antes de aplicar qualquer formatação
   let safe = escapeHtml(rawText)
 
-  // 2. Formata links Markdown [label](url) com validação rigorosa de protocolo/caminho
   safe = safe.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {
     const decodedUrl = rawUrl.replace(/&amp;/g, "&")
     const checked = sanitizeHref(decodedUrl, baseDir)
@@ -211,12 +217,10 @@ function formatSafeMarkdown(rawText: string, baseDir: string): string {
     return `<a href="${escapeHtml(checked.href)}" class="internal" data-slug="${escapeHtml(checked.slug ?? "")}">${label}</a>`
   })
 
-  // 3. Negrito, itálico e código inline
   safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>")
   safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
   safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>")
 
-  // 4. Parágrafos e listas simples
   const blocks = safe.split(/\n{2,}/)
   return blocks
     .map((block) => {
@@ -229,6 +233,224 @@ function formatSafeMarkdown(rawText: string, baseDir: string): string {
       return `<p>${lines.join("<br>")}</p>`
     })
     .join("")
+}
+
+function extractApiErrorMessage(bodyText: string): string {
+  const trimmed = (bodyText || "").trim()
+  if (!trimmed) return "sem detalhes retornados pela API."
+  try {
+    const parsed = JSON.parse(trimmed)
+    const msg =
+      parsed?.error?.message ||
+      parsed?.message ||
+      parsed?.detail ||
+      (Array.isArray(parsed) ? parsed[0]?.error?.message : "")
+    if (msg && typeof msg === "string") {
+      return msg.trim()
+    }
+  } catch {
+    // Corpo não é JSON
+  }
+  return trimmed.slice(0, 260)
+}
+
+function mapApiError(status: number, bodyText: string): string {
+  const detail = extractApiErrorMessage(bodyText)
+  if (status === 401 || status === 403) {
+    return `Erro ${status} (chave inválida ou sem permissão): ${detail}`
+  }
+  if (status === 404) {
+    return `Erro 404 (modelo ou endpoint não encontrado): ${detail}`
+  }
+  if (status === 429) {
+    return `Erro 429 (cota ou limite de requisições excedido): ${detail}`
+  }
+  return `Erro HTTP ${status}: ${detail}`
+}
+
+function parseGeminiVersionScore(id: string): number {
+  const m = id.match(/^gemini-(\d+)(?:\.(\d+))?/i)
+  if (!m) return 0
+  return parseInt(m[1], 10) * 100 + parseInt(m[2] || "0", 10)
+}
+
+function pickBestDefaultModel(provider: string, models: ModelOption[]): string {
+  if (models.length === 0) return ""
+  if (provider === "gemini") {
+    const flashCandidates = models.filter((m) => /flash/i.test(m.id))
+    if (flashCandidates.length > 0) {
+      // Prefere a versão mais recente de flash (estável antes de preview/exp, flash padrão antes de flash-lite)
+      const ranked = [...flashCandidates].sort((a, b) => {
+        const va = parseGeminiVersionScore(a.id)
+        const vb = parseGeminiVersionScore(b.id)
+        if (vb !== va) return vb - va
+        const liteA = /lite/i.test(a.id) ? 1 : 0
+        const liteB = /lite/i.test(b.id) ? 1 : 0
+        if (liteA !== liteB) return liteA - liteB
+        const expA = /(?:exp|preview|latest)/i.test(a.id) ? 1 : 0
+        const expB = /(?:exp|preview|latest)/i.test(b.id) ? 1 : 0
+        if (expA !== expB) return expA - expB
+        return a.id.localeCompare(b.id)
+      })
+      return ranked[0].id
+    }
+  }
+  return models[0].id
+}
+
+function getProviderBaseUrl(provider: string, customBaseUrl: string): string {
+  if (provider === "openai") return "https://api.openai.com/v1"
+  if (provider === "groq") return "https://api.groq.com/openai/v1"
+  return (customBaseUrl || "").trim().replace(/\/+$/, "")
+}
+
+async function fetchModelsFromApi(
+  provider: string,
+  apiKey: string,
+  customBaseUrl: string,
+): Promise<ModelOption[]> {
+  if (provider === "gemini") {
+    if (!apiKey) {
+      throw new Error("Cole sua chave do Google AI Studio antes de carregar os modelos.")
+    }
+    const url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    const resp = await fetch(url, {
+      method: "GET",
+      headers: {
+        "x-goog-api-key": apiKey,
+      },
+    })
+    if (!resp.ok) {
+      throw new Error(mapApiError(resp.status, await resp.text()))
+    }
+    const data = await resp.json()
+    const rawModels: any[] = Array.isArray(data?.models) ? data.models : []
+    const excludedRe = /(?:audio|tts|image|imagen|embedding|embed|aqa|veo|robotics|computer-use|transcribe|speech|live|native-audio)/i
+
+    const filtered: ModelOption[] = rawModels
+      .filter((m) => {
+        const methods: string[] = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : []
+        if (!methods.includes("generateContent")) return false
+        const id = normalizeGeminiModelId(String(m?.name || ""))
+        if (!id.toLowerCase().startsWith("gemini-")) return false
+        if (excludedRe.test(id)) return false
+        return true
+      })
+      .map((m) => {
+        const id = normalizeGeminiModelId(String(m.name))
+        const displayName = typeof m.displayName === "string" ? m.displayName.trim() : ""
+        return {
+          id,
+          label: displayName && displayName.toLowerCase() !== id.toLowerCase() ? `${displayName} (${id})` : id,
+        }
+      })
+
+    // Ordena por versão decrescente (mais recentes primeiro) e flash antes de pro
+    filtered.sort((a, b) => {
+      const va = parseGeminiVersionScore(a.id)
+      const vb = parseGeminiVersionScore(b.id)
+      if (vb !== va) return vb - va
+      const fa = /flash/i.test(a.id) ? 0 : 1
+      const fb = /flash/i.test(b.id) ? 0 : 1
+      if (fa !== fb) return fa - fb
+      return a.id.localeCompare(b.id)
+    })
+
+    if (filtered.length === 0) {
+      throw new Error("Nenhum modelo Gemini compatível com generateContent foi retornado para esta chave.")
+    }
+    return filtered
+  }
+
+  // OpenAI, Groq e OpenAI-Compatível (inclui Ollama /v1/models)
+  const rootUrl = getProviderBaseUrl(provider, customBaseUrl)
+  if (!rootUrl) {
+    throw new Error("Informe a Base URL antes de carregar os modelos.")
+  }
+  if (!apiKey && provider !== "custom") {
+    throw new Error(`Cole sua chave de API (${PROVIDERS[provider]?.label ?? provider}) antes de carregar os modelos.`)
+  }
+
+  const resp = await fetch(`${rootUrl}/models`, {
+    method: "GET",
+    headers: {
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+    },
+  })
+  if (!resp.ok) {
+    throw new Error(mapApiError(resp.status, await resp.text()))
+  }
+  const data = await resp.json()
+  const rawList: any[] = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : []
+  const excludedRe = /(?:embedding|embed|whisper|tts|dall-e|moderation|babbage|davinci|audio|realtime|transcribe|image|sora|guard|playai)/i
+
+  const filtered: ModelOption[] = rawList
+    .map((m) => String(m?.id || m?.name || "").trim())
+    .filter((id) => id.length > 0 && !excludedRe.test(id))
+    .map((id) => ({ id, label: id }))
+
+  // Deduplica e ordena priorizando modelos de chat principais
+  const seen = new Set<string>()
+  const unique = filtered.filter((m) => {
+    if (seen.has(m.id)) return false
+    seen.add(m.id)
+    return true
+  })
+
+  if (provider === "openai") {
+    unique.sort((a, b) => {
+      const chatA = /^(?:gpt-|o[1-9]|chatgpt-)/i.test(a.id) ? 0 : 1
+      const chatB = /^(?:gpt-|o[1-9]|chatgpt-)/i.test(b.id) ? 0 : 1
+      if (chatA !== chatB) return chatA - chatB
+      return b.id.localeCompare(a.id)
+    })
+  } else {
+    unique.sort((a, b) => a.id.localeCompare(b.id))
+  }
+
+  if (unique.length === 0) {
+    throw new Error("Nenhum modelo de chat foi retornado pelo endpoint /models.")
+  }
+  return unique
+}
+
+function loadCachedModels(provider: string): ModelOption[] | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
+    if (!raw) return null
+    const all = JSON.parse(raw)
+    const list = all?.[provider]
+    return Array.isArray(list) && list.length > 0 ? list : null
+  } catch {
+    return null
+  }
+}
+
+function saveCachedModels(provider: string, models: ModelOption[]): void {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
+    const all = raw ? JSON.parse(raw) : {}
+    all[provider] = models
+    sessionStorage.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
+  } catch {
+    // Ignora cota de sessionStorage
+  }
+}
+
+function clearCachedModels(provider?: string): void {
+  try {
+    if (!provider) {
+      sessionStorage.removeItem(STORAGE_KEYS.modelsCache)
+      return
+    }
+    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
+    if (!raw) return
+    const all = JSON.parse(raw)
+    delete all[provider]
+    sessionStorage.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
+  } catch {
+    // Ignora
+  }
 }
 
 async function loadAiIndex(baseDir: string, statusEl: HTMLElement | null): Promise<AiIndexPayload> {
@@ -299,14 +521,12 @@ function searchIndex(
           score += tokenScore
         }
       }
-      // Bônus de cobertura quando vários termos da pergunta aparecem na mesma norma
       if (matchedTokens > 1) {
         score *= 1 + (matchedTokens / qTokens.length) * 0.6
       }
     }
 
     if (score > 0) {
-      // Leve preferência para normas vigentes/alteradas e mais recentes em caso de empate
       if (item.status === "vigente" || item.status === "alterada") {
         score += 0.6
       }
@@ -320,7 +540,6 @@ function searchIndex(
   scored.sort((a, b) => b.score - a.score)
   const primary = scored.slice(0, topK).map((s) => s.item)
 
-  // Expansão consciente de vigência: inclui normas em alterada_por / revogada_por das selecionadas
   const seenSlugs = new Set(primary.map((i) => i.slug))
   const related: AiIndexItem[] = []
   for (const item of primary) {
@@ -377,6 +596,7 @@ function forgetApiKey(): void {
   sessionStorage.removeItem(STORAGE_KEYS.apiKey)
   localStorage.removeItem(STORAGE_KEYS.apiKey)
   localStorage.removeItem(STORAGE_KEYS.remember)
+  clearCachedModels()
 }
 
 function loadHistory(): ChatMessage[] {
@@ -398,19 +618,6 @@ function saveHistory(messages: ChatMessage[]): void {
   }
 }
 
-function mapApiError(status: number, bodyText: string): string {
-  if (status === 401 || status === 403) {
-    return `Erro ${status}: chave de API inválida ou sem permissão. Confira a chave copiada.`
-  }
-  if (status === 404) {
-    return `Erro 404: modelo ou endpoint não encontrado. Verifique o ID do modelo selecionado.`
-  }
-  if (status === 429) {
-    return `Erro 429: limite de requisições ou cota excedida neste provedor. Aguarde um instante ou troque o modelo.`
-  }
-  return `Erro HTTP ${status}: ${bodyText.slice(0, 220)}`
-}
-
 async function callLlmApi(params: {
   provider: string
   apiKey: string
@@ -423,7 +630,8 @@ async function callLlmApi(params: {
   const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400 } = params
 
   if (provider === "gemini") {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    const modelId = normalizeGeminiModelId(model)
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`
     const contents = messages.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
@@ -453,14 +661,7 @@ async function callLlmApi(params: {
     return text
   }
 
-  // OpenAI, Groq e OpenAI-Compatível (OpenRouter, Ollama local etc.)
-  const rootUrl =
-    provider === "openai"
-      ? "https://api.openai.com/v1"
-      : provider === "groq"
-        ? "https://api.groq.com/openai/v1"
-        : baseUrl.replace(/\/+$/, "")
-
+  const rootUrl = getProviderBaseUrl(provider, baseUrl)
   if (!rootUrl) {
     throw new Error("Informe a Base URL do provedor OpenAI-Compatível.")
   }
@@ -472,7 +673,7 @@ async function callLlmApi(params: {
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
     body: JSON.stringify({
-      model,
+      model: model.trim(),
       temperature: 0.2,
       max_tokens: maxTokens,
       messages: [{ role: "system", content: systemPrompt }, ...messages],
@@ -485,6 +686,14 @@ async function callLlmApi(params: {
   const text = data?.choices?.[0]?.message?.content
   if (!text) throw new Error("A API retornou uma resposta vazia.")
   return String(text)
+}
+
+function looksLikePlausibleApiKey(provider: string, key: string): boolean {
+  const k = key.trim()
+  if (provider === "gemini") return k.startsWith("AIza") && k.length >= 30
+  if (provider === "openai") return k.startsWith("sk-") && k.length >= 25
+  if (provider === "groq") return k.startsWith("gsk_") && k.length >= 25
+  return false
 }
 
 function initAiChat() {
@@ -509,6 +718,8 @@ function initAiChat() {
   const baseUrlWrap = document.getElementById("ai-baseurl-wrap") as HTMLElement | null
   const baseUrlInput = document.getElementById("ai-base-url") as HTMLInputElement | null
   const modelSel = document.getElementById("ai-model-select") as HTMLSelectElement | null
+  const loadModelsBtn = document.getElementById("ai-load-models-btn") as HTMLButtonElement | null
+  const modelsHint = document.getElementById("ai-models-hint") as HTMLElement | null
   const modelCustomInput = document.getElementById("ai-model-custom") as HTMLInputElement | null
   const providerHelp = document.getElementById("ai-provider-help") as HTMLElement | null
   const apiKeyInput = document.getElementById("ai-api-key") as HTMLInputElement | null
@@ -540,12 +751,27 @@ function initAiChat() {
   }
 
   let history: ChatMessage[] = loadHistory()
+  let keyDebounceTimer: number | null = null
+  window.addCleanup(() => {
+    if (keyDebounceTimer !== null) {
+      window.clearTimeout(keyDebounceTimer)
+      keyDebounceTimer = null
+    }
+  })
 
   function getActiveModel(): string {
-    if (providerSel!.value === "custom" || modelSel!.value === "__custom__") {
+    if (modelSel!.value === "__custom__" || modelSel!.hidden) {
       return modelCustomInput!.value.trim()
     }
     return modelSel!.value
+  }
+
+  function setModelsHint(text: string, state: "default" | "synced" | "error" = "default") {
+    if (!modelsHint) return
+    modelsHint.textContent = text
+    modelsHint.classList.remove("is-synced", "is-error")
+    if (state === "synced") modelsHint.classList.add("is-synced")
+    if (state === "error") modelsHint.classList.add("is-error")
   }
 
   function updateStatusBadge() {
@@ -562,45 +788,120 @@ function initAiChat() {
     }
   }
 
-  function renderProviderOptions(providerKey: string, preserveModel = false) {
-    const preset = PROVIDERS[providerKey] || PROVIDERS.gemini
-    const prevSel = preserveModel ? localStorage.getItem(STORAGE_KEYS.modelSelect) || "" : ""
-
-    if (baseUrlWrap) baseUrlWrap.hidden = providerKey !== "custom"
-
+  function populateModelSelect(
+    providerKey: string,
+    models: ModelOption[],
+    options: { preferredId?: string; isSynced?: boolean } = {},
+  ) {
+    const { preferredId, isSynced = false } = options
     modelSel!.innerHTML = ""
-    if (providerKey === "custom") {
+
+    if (models.length === 0 && providerKey === "custom") {
       modelSel!.hidden = true
       modelCustomInput!.hidden = false
-    } else {
-      modelSel!.hidden = false
-      for (const m of preset.models) {
-        const opt = document.createElement("option")
-        opt.value = m.id
-        opt.textContent = m.label
-        modelSel!.appendChild(opt)
-      }
-      const customOpt = document.createElement("option")
-      customOpt.value = "__custom__"
-      customOpt.textContent = "Outro modelo (digitar manualmente)"
-      modelSel!.appendChild(customOpt)
-
-      if (prevSel && Array.from(modelSel!.options).some((o) => o.value === prevSel)) {
-        modelSel!.value = prevSel
-      }
-      modelCustomInput!.hidden = modelSel!.value !== "__custom__"
+      setModelsHint(
+        'Informe a Base URL e clique em "Carregar modelos da chave" ou digite o modelo manualmente.',
+        "default",
+      )
+      updateStatusBadge()
+      return
     }
 
+    modelSel!.hidden = false
+    for (const m of models) {
+      const opt = document.createElement("option")
+      opt.value = m.id
+      opt.textContent = m.label
+      modelSel!.appendChild(opt)
+    }
+
+    const customOpt = document.createElement("option")
+    customOpt.value = "__custom__"
+    customOpt.textContent = "Outro modelo (digitar manualmente)"
+    modelSel!.appendChild(customOpt)
+
+    if (preferredId && Array.from(modelSel!.options).some((o) => o.value === preferredId)) {
+      modelSel!.value = preferredId
+    } else if (models.length > 0) {
+      modelSel!.value = pickBestDefaultModel(providerKey, models)
+    } else {
+      modelSel!.value = "__custom__"
+    }
+
+    localStorage.setItem(STORAGE_KEYS.modelSelect, modelSel!.value)
+    modelCustomInput!.hidden = modelSel!.value !== "__custom__"
+
+    if (isSynced) {
+      setModelsHint(
+        `✓ ${models.length} modelos carregados diretamente da sua conta (${PROVIDERS[providerKey]?.label ?? providerKey}).`,
+        "synced",
+      )
+    } else {
+      setModelsHint(
+        'Cole sua chave e clique em "Carregar modelos da chave" para listar os modelos disponíveis na sua conta.',
+        "default",
+      )
+    }
+    updateStatusBadge()
+  }
+
+  function renderProviderOptions(providerKey: string, preserveSaved = false) {
+    const preset = PROVIDERS[providerKey] || PROVIDERS.gemini
+    if (baseUrlWrap) baseUrlWrap.hidden = providerKey !== "custom"
+
     if (providerHelp) {
-      const stepsHtml = (preset.steps || [])
-        .map((s) => `<li>${escapeHtml(s)}</li>`)
-        .join("")
+      const stepsHtml = (preset.steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("")
       const linkHtml = preset.keyUrl
         ? `<a href="${escapeHtml(preset.keyUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(preset.keyLinkText || "Gerar chave de API")} ↗</a>`
         : `<strong>Configuração avançada (OpenAI-Compatível)</strong>`
       providerHelp.innerHTML = `${linkHtml}<details><summary>Passo a passo rápido (3 passos)</summary><ol>${stepsHtml}</ol></details>`
     }
-    updateStatusBadge()
+
+    const cached = loadCachedModels(providerKey)
+    const savedModel = preserveSaved ? localStorage.getItem(STORAGE_KEYS.modelSelect) || "" : ""
+
+    if (cached && cached.length > 0) {
+      populateModelSelect(providerKey, cached, { preferredId: savedModel || undefined, isSynced: true })
+    } else {
+      populateModelSelect(providerKey, preset.models, { preferredId: savedModel || undefined, isSynced: false })
+    }
+  }
+
+  async function syncModelsForCurrentProvider(silentIfMissingKey = false): Promise<ModelOption[] | null> {
+    const provider = providerSel!.value
+    const apiKey = apiKeyInput!.value.trim()
+    const baseUrl = baseUrlInput?.value.trim() || ""
+
+    if (silentIfMissingKey) {
+      if (provider !== "custom" && !apiKey) return null
+      if (provider === "custom" && !baseUrl) return null
+    }
+
+    if (loadModelsBtn) {
+      loadModelsBtn.disabled = true
+      loadModelsBtn.textContent = "Carregando..."
+    }
+    setModelsHint("Consultando modelos disponíveis na API...", "default")
+
+    try {
+      const fetched = await fetchModelsFromApi(provider, apiKey, baseUrl)
+      saveCachedModels(provider, fetched)
+      const currentChoice = modelSel!.value
+      const keepCurrent =
+        currentChoice !== "__custom__" && fetched.some((m) => m.id === currentChoice)
+          ? currentChoice
+          : pickBestDefaultModel(provider, fetched)
+      populateModelSelect(provider, fetched, { preferredId: keepCurrent, isSynced: true })
+      return fetched
+    } catch (err: any) {
+      setModelsHint(`Não foi possível listar modelos: ${err?.message || "erro de rede/CORS"}`, "error")
+      return null
+    } finally {
+      if (loadModelsBtn) {
+        loadModelsBtn.disabled = false
+        loadModelsBtn.textContent = "Carregar modelos da chave"
+      }
+    }
   }
 
   function renderMessages() {
@@ -646,8 +947,7 @@ function initAiChat() {
       if (cachedIndex && indexStatusEl) {
         indexStatusEl.textContent = `${cachedIndex.total} normas indexadas`
       }
-      // Se já tem chave configurada, recolhe o painel de configuração automaticamente
-      if (configPanel && getSavedApiKey()) {
+      if (configPanel && getSavedApiKey() && loadCachedModels(providerSel!.value)) {
         configPanel.hidden = true
       }
     }
@@ -671,7 +971,7 @@ function initAiChat() {
     setDrawerOpen(true)
   }
 
-  // Eventos de UI (todos registrados via window.addCleanup)
+  // Eventos de UI (registrados via window.addCleanup)
   on(fab, "click", () => setDrawerOpen(drawer.hidden))
   on(closeBtn, "click", () => setDrawerOpen(false))
   on(backdrop, "click", () => setDrawerOpen(false))
@@ -691,38 +991,62 @@ function initAiChat() {
   on(providerSel, "change", () => {
     localStorage.setItem(STORAGE_KEYS.provider, providerSel.value)
     renderProviderOptions(providerSel.value, false)
+    if (looksLikePlausibleApiKey(providerSel.value, apiKeyInput.value)) {
+      void syncModelsForCurrentProvider(true)
+    }
   })
+
   on(modelSel, "change", () => {
     localStorage.setItem(STORAGE_KEYS.modelSelect, modelSel.value)
     modelCustomInput.hidden = modelSel.value !== "__custom__"
     updateStatusBadge()
   })
+
   on(modelCustomInput, "input", () => {
     localStorage.setItem(STORAGE_KEYS.modelCustom, modelCustomInput.value.trim())
     updateStatusBadge()
   })
+
   on(baseUrlInput, "input", () => {
     if (baseUrlInput) localStorage.setItem(STORAGE_KEYS.baseUrl, baseUrlInput.value.trim())
   })
-  on(apiKeyInput, "input", () => {
-    saveApiKey(apiKeyInput.value.trim(), Boolean(rememberChk?.checked))
-    updateStatusBadge()
+
+  on(loadModelsBtn, "click", () => {
+    void syncModelsForCurrentProvider(false)
   })
+
+  on(apiKeyInput, "input", () => {
+    const val = apiKeyInput.value.trim()
+    saveApiKey(val, Boolean(rememberChk?.checked))
+    updateStatusBadge()
+
+    if (keyDebounceTimer !== null) window.clearTimeout(keyDebounceTimer)
+    if (looksLikePlausibleApiKey(providerSel.value, val)) {
+      keyDebounceTimer = window.setTimeout(() => {
+        void syncModelsForCurrentProvider(true)
+      }, 650)
+    }
+  })
+
   on(rememberChk, "change", () => {
     saveApiKey(apiKeyInput.value.trim(), Boolean(rememberChk?.checked))
   })
+
   on(includeRevokedChk, "change", () => {
     sessionStorage.setItem(STORAGE_KEYS.includeRevoked, includeRevokedChk?.checked ? "1" : "0")
   })
+
   on(keyVisBtn, "click", () => {
     const isPwd = apiKeyInput.type === "password"
     apiKeyInput.type = isPwd ? "text" : "password"
     if (keyVisBtn) keyVisBtn.textContent = isPwd ? "Ocultar" : "Mostrar"
   })
+
   on(forgetBtn, "click", () => {
     forgetApiKey()
     apiKeyInput.value = ""
     if (rememberChk) rememberChk.checked = false
+    renderProviderOptions(providerSel.value, false)
     if (testResult) {
       testResult.hidden = false
       testResult.className = "ai-test-result ok"
@@ -734,7 +1058,6 @@ function initAiChat() {
   on(testBtn, "click", async () => {
     const provider = providerSel.value
     const apiKey = apiKeyInput.value.trim()
-    const model = getActiveModel()
     const baseUrl = baseUrlInput?.value.trim() || ""
 
     if (!apiKey && provider !== "custom") {
@@ -745,22 +1068,25 @@ function initAiChat() {
       }
       return
     }
-    if (!model) {
-      if (testResult) {
-        testResult.hidden = false
-        testResult.className = "ai-test-result err"
-        testResult.textContent = "Informe ou selecione um modelo."
-      }
-      return
-    }
 
     if (testBtn) testBtn.disabled = true
     if (testResult) {
       testResult.hidden = false
       testResult.className = "ai-test-result"
-      testResult.textContent = "Testando conexão..."
+      testResult.textContent = "Sincronizando modelos da chave e testando conexão..."
     }
+
     try {
+      // Sincroniza modelos automaticamente se ainda não foram carregados da conta
+      if (!loadCachedModels(provider)) {
+        await syncModelsForCurrentProvider(true)
+      }
+
+      const model = getActiveModel()
+      if (!model) {
+        throw new Error("Selecione ou digite um modelo válido antes de testar.")
+      }
+
       await callLlmApi({
         provider,
         apiKey,
@@ -770,6 +1096,7 @@ function initAiChat() {
         messages: [{ role: "user", content: "Teste de conexão." }],
         maxTokens: 16,
       })
+
       if (testResult) {
         testResult.className = "ai-test-result ok"
         testResult.textContent = `Conexão validada com sucesso (${PROVIDERS[provider]?.label ?? provider} · ${model})!`
@@ -836,7 +1163,6 @@ function initAiChat() {
         return
       }
 
-      // Busca o texto completo das top 4 normas diretamente das páginas publicadas da wiki
       const topFullTargets = primary.slice(0, 4)
       const fullTexts = await Promise.all(
         topFullTargets.map((item) => fetchFullArticleText(baseDir, item.slug, 4500)),

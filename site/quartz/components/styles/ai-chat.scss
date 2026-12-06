@@ -154,9 +154,31 @@
   }
 }
 
-.ai-key-row {
+.ai-key-row,
+.ai-model-row {
   display: flex;
   gap: 0.4rem;
+  align-items: center;
+
+  select,
+  input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+.ai-models-hint {
+  font-size: 0.73rem;
+  line-height: 1.38;
+  color: var(--ds-text-muted, #5f5d5b);
+
+  &.is-synced {
+    color: var(--ds-success-tx, #416333);
+  }
+
+  &.is-error {
+    color: #7d1610;
+  }
 }
 
 .ai-provider-help {
