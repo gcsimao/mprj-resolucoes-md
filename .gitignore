@@ -1,0 +1,20 @@
+# Cache local dos PDFs/HTMLs originais
+data/raw/
+
+# Ambiente virtual Python
+.venv/
+venv/
+
+# Bytecode e caches Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Temporários e OS
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
