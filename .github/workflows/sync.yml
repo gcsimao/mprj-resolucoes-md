@@ -32,6 +32,8 @@ jobs:
           pip install -r requirements.txt
 
       - name: Sincronização incremental (API JSONWS + PDFs novos/atualizados)
+        env:
+          MPRJ_PROXY_URL: ${{ secrets.MPRJ_PROXY_URL }}
         run: python scripts/1_sync.py --incremental
 
       - name: Converter documentos novos ou alterados para Markdown

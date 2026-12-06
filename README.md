@@ -92,8 +92,16 @@ python scripts/4_build_wiki.py
 cd site && npm ci && node ./quartz/bootstrap-cli.mjs build --serve
 ```
 
-### Acionar sincronização manual no GitHub Actions
+### Atalhos no Windows (`.bat`)
 
-1. Acesse a aba **Actions** do repositório no GitHub.
-2. Selecione o workflow **Sincronizar Resoluções MPRJ**.
-3. Clique em **Run workflow** (branch `main`). O workflow executa automaticamente de segunda a sexta-feira às **09:00 BRT** (`cron: "0 12 * * 1-5"`) e só cria commit quando há alterações reais em `resolucoes/`, `graph/`, `data/state.json` ou `data/erros.json`.
+- **`iniciar.bat`**: gera `site/content/` atualizado e abre a wiki Quartz 4 localmente em `http://localhost:8080`.
+- **`sincronizar.bat`**: executa a sincronização incremental (`1_sync.py --incremental` → `2_build_md.py` → `3_link_graph.py` → `validate.py`) a partir da sua máquina no Brasil e faz `git commit` + `git push` apenas se houver alterações (o push dispara automaticamente o rebuild da wiki no GitHub Pages).
+
+### GitHub Actions e GitHub Pages
+
+- **Publicação da Wiki ([`pages.yml`](./.github/workflows/pages.yml)):** o GitHub Pages está configurado em modo **GitHub Actions** (`build_type: workflow`). A cada push na `main` (ou execução manual em **Actions → Publicar Wiki no GitHub Pages**), o site estático é reconstruído e publicado em https://gcsimao.github.io/mprj-resolucoes-md/.
+- **Sincronização automática ([`sync.yml`](./.github/workflows/sync.yml)):** configurado para rodar de segunda a sexta às **09:00 BRT** (`cron: "0 12 * * 1-5"`) e manualmente via `workflow_dispatch`.
+  > **Nota operacional (bloqueio de GeoIP do MPRJ):** o firewall do portal `www.mprj.mp.br` (`177.47.117.39`) bloqueia conexões TCP oriundas dos runners padrão `ubuntu-latest` do GitHub (hospedados em datacenters da Azure fora do Brasil), resultando em `ConnectTimeout`. Para manter o acervo atualizado:
+  > 1. **Mais simples:** execute `sincronizar.bat` localmente (ou agende-o no Agendador de Tarefas do Windows) — o push atualiza a wiki automaticamente.
+  > 2. **Na nuvem via proxy BR:** adicione o secret `MPRJ_PROXY_URL` em **Settings → Secrets and variables → Actions** (ex.: `http://usuario:senha@ip-br:porta`), que já é lido automaticamente por `scripts/1_sync.py` e `sync.yml`.
+  > 3. **Runner próprio no Brasil:** configure um GitHub Actions self-hosted runner em uma máquina brasileira.

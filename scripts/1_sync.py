@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -51,10 +52,12 @@ class MPRJClient:
         self._last_req_ts = 0.0
         self.p_auth = ""
         self.company_id = 20157
+        proxy_url = (os.environ.get("MPRJ_PROXY_URL") or "").strip() or None
         self.client = httpx.Client(
             headers={"User-Agent": USER_AGENT},
             timeout=self.timeout,
             follow_redirects=True,
+            proxy=proxy_url,
         )
 
     def close(self) -> None:
