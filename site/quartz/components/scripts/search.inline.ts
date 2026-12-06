@@ -1,0 +1,742 @@
+import FlexSearch, { DefaultDocumentSearchResults } from "flexsearch"
+import { ContentDetails } from "../../plugins/emitters/contentIndex"
+import { registerEscapeHandler, removeAllChildren } from "./util"
+import { FullSlug, normalizeRelativeURLs, resolveRelative } from "../../util/path"
+
+interface Item {
+  id: number
+  slug: FullSlug
+  title: string
+  content: string
+  tags: string[]
+  [key: string]: any
+}
+
+// Can be expanded with things like "term" in the future
+type SearchType = "basic" | "tags"
+let searchType: SearchType = "basic"
+let currentSearchTerm: string = ""
+const stripAccents = (str: string): string =>
+  str.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+
+const normalizeForMatch = (str: string): string =>
+  stripAccents(str).toLowerCase().replace(/\s+/g, " ")
+
+const escapeRegex = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+// Builds a case- and accent-insensitive RegExp for a literal string
+function buildAccentInsensitiveRegex(term: string): RegExp {
+  const accentMap: Record<string, string> = {
+    a: "[aàáâãäå]",
+    e: "[eèéêë]",
+    i: "[iìíîï]",
+    o: "[oòóôõö]",
+    u: "[uùúûü]",
+    c: "[cç]",
+    n: "[nñ]",
+  }
+  const clean = stripAccents(term).toLowerCase().trim()
+  let pattern = ""
+  for (const ch of clean) {
+    if (/\s/.test(ch)) {
+      pattern += "\\s+"
+    } else if (accentMap[ch]) {
+      pattern += accentMap[ch]
+    } else {
+      pattern += escapeRegex(ch)
+    }
+  }
+  return new RegExp(pattern, "gi")
+}
+
+interface ParsedQuery {
+  phrases: string[]
+  freeTerms: string[]
+  cleanQuery: string
+  hasQuotes: boolean
+}
+
+function parseSearchQuery(raw: string): ParsedQuery {
+  const phrases: string[] = []
+  const phraseRe = /"([^"]+)"/g
+  let m: RegExpExecArray | null
+  while ((m = phraseRe.exec(raw)) !== null) {
+    const p = m[1].trim()
+    if (p) phrases.push(p)
+  }
+  const remainder = raw.replace(/"[^"]*"/g, " ").replace(/"/g, " ").trim()
+  const freeTerms = remainder ? remainder.split(/\s+/).filter(Boolean) : []
+  const cleanQuery = [...phrases, ...freeTerms].join(" ").trim()
+  return {
+    phrases,
+    freeTerms,
+    cleanQuery,
+    hasQuotes: phrases.length > 0,
+  }
+}
+
+const encoder = (str: string): string[] => {
+  const tokens: string[] = []
+  let bufferStart = -1
+  let bufferEnd = -1
+  const lower = stripAccents(str).toLowerCase()
+
+  let i = 0
+  for (const char of lower) {
+    const code = char.codePointAt(0)!
+
+    const isCJK =
+      (code >= 0x3040 && code <= 0x309f) ||
+      (code >= 0x30a0 && code <= 0x30ff) ||
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0x20000 && code <= 0x2a6df)
+
+    const isWhitespace = code === 32 || code === 9 || code === 10 || code === 13
+
+    if (isCJK) {
+      if (bufferStart !== -1) {
+        tokens.push(lower.slice(bufferStart, bufferEnd))
+        bufferStart = -1
+      }
+      tokens.push(char)
+    } else if (isWhitespace) {
+      if (bufferStart !== -1) {
+        tokens.push(lower.slice(bufferStart, bufferEnd))
+        bufferStart = -1
+      }
+    } else {
+      if (bufferStart === -1) bufferStart = i
+      bufferEnd = i + char.length
+    }
+
+    i += char.length
+  }
+
+  if (bufferStart !== -1) {
+    tokens.push(lower.slice(bufferStart))
+  }
+
+  return tokens
+}
+
+let index = new FlexSearch.Document<Item>({
+  encode: encoder,
+  document: {
+    id: "id",
+    tag: "tags",
+    index: [
+      {
+        field: "title",
+        tokenize: "forward",
+      },
+      {
+        field: "content",
+        tokenize: "forward",
+      },
+      {
+        field: "tags",
+        tokenize: "forward",
+      },
+    ],
+  },
+})
+
+const p = new DOMParser()
+const fetchContentCache: Map<FullSlug, Element[]> = new Map()
+const contextWindowWords = 30
+const numSearchResults = 8
+const numTagResults = 5
+
+const tokenizeTerm = (term: string) => {
+  const parsed = parseSearchQuery(term)
+  if (parsed.hasQuotes) {
+    // When exact phrases are quoted, highlight the full phrases (plus any extra free words),
+    // instead of splitting the phrase into common stop-words like "de".
+    const terms = [...parsed.phrases, ...parsed.freeTerms]
+    return terms.sort((a, b) => b.length - a.length)
+  }
+
+  const tokens = parsed.cleanQuery.split(/\s+/).filter((t) => t.trim() !== "")
+  const tokenLen = tokens.length
+  if (tokenLen > 1) {
+    for (let i = 1; i < tokenLen; i++) {
+      tokens.push(tokens.slice(0, i + 1).join(" "))
+    }
+  }
+
+  return tokens.sort((a, b) => b.length - a.length) // always highlight longest terms first
+}
+
+function highlight(searchTerm: string, text: string, trim?: boolean) {
+  const parsed = parseSearchQuery(searchTerm)
+  const tokenizedTerms = tokenizeTerm(searchTerm)
+  if (tokenizedTerms.length === 0) return text
+
+  let snippet = text
+  let prefixEllipsis = false
+  let suffixEllipsis = false
+
+  if (trim) {
+    // Locate first exact phrase (if any) or best word-window match
+    const normText = normalizeForMatch(text)
+    if (parsed.hasQuotes) {
+      const firstPhrase = normalizeForMatch(parsed.phrases[0])
+      const matchPos = normText.indexOf(firstPhrase)
+      if (matchPos !== -1) {
+        const beforeWords = text.slice(0, matchPos).split(/\s+/).filter(Boolean)
+        const startWord = Math.max(beforeWords.length - Math.floor(contextWindowWords / 2), 0)
+        const allWords = text.split(/\s+/).filter(Boolean)
+        const endWord = Math.min(startWord + 2 * contextWindowWords, allWords.length)
+        prefixEllipsis = startWord > 0
+        suffixEllipsis = endWord < allWords.length
+        snippet = allWords.slice(startWord, endWord).join(" ")
+      }
+    } else {
+      const tokenizedText = text.split(/\s+/).filter((t) => t !== "")
+      const normTerms = tokenizedTerms.map((t) => normalizeForMatch(t))
+      const includesCheck = (tok: string) => {
+        const nt = normalizeForMatch(tok)
+        return normTerms.some((term) => nt.startsWith(term) || nt.includes(term))
+      }
+      const occurrencesIndices = tokenizedText.map(includesCheck)
+
+      let bestSum = 0
+      let bestIndex = 0
+      for (let i = 0; i < Math.max(tokenizedText.length - contextWindowWords, 0); i++) {
+        const window = occurrencesIndices.slice(i, i + contextWindowWords)
+        const windowSum = window.reduce((total, cur) => total + (cur ? 1 : 0), 0)
+        if (windowSum >= bestSum) {
+          bestSum = windowSum
+          bestIndex = i
+        }
+      }
+
+      const startIndex = Math.max(bestIndex - contextWindowWords, 0)
+      const endIndex = Math.min(startIndex + 2 * contextWindowWords, tokenizedText.length)
+      prefixEllipsis = startIndex > 0
+      suffixEllipsis = endIndex < tokenizedText.length
+      snippet = tokenizedText.slice(startIndex, endIndex).join(" ")
+    }
+  }
+
+  // Highlight full phrases and terms in a single pass (accent-insensitive, safe HTML)
+  const escapedSnippet = snippet
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+
+  // Build combined regex ordered longest-first so phrases match before sub-words
+  const combinedSource = tokenizedTerms
+    .map((t) => buildAccentInsensitiveRegex(t).source)
+    .filter(Boolean)
+    .join("|")
+
+  const highlighted = combinedSource
+    ? escapedSnippet.replace(new RegExp(combinedSource, "gi"), `<span class="highlight">$&</span>`)
+    : escapedSnippet
+
+  return `${prefixEllipsis ? "..." : ""}${highlighted}${suffixEllipsis ? "..." : ""}`
+}
+
+function highlightHTML(searchTerm: string, el: HTMLElement) {
+  const p = new DOMParser()
+  const tokenizedTerms = tokenizeTerm(searchTerm)
+  const html = p.parseFromString(el.innerHTML, "text/html")
+  if (tokenizedTerms.length === 0) return html.body
+
+  const createHighlightSpan = (text: string) => {
+    const span = document.createElement("span")
+    span.className = "highlight"
+    span.textContent = text
+    return span
+  }
+
+  const highlightTextNodes = (node: Node, regex: RegExp) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const nodeText = node.nodeValue ?? ""
+      regex.lastIndex = 0
+      const matches = [...nodeText.matchAll(regex)]
+      if (matches.length === 0) return
+      const spanContainer = document.createElement("span")
+      let lastIndex = 0
+      for (const m of matches) {
+        const matchIndex = m.index ?? 0
+        const matchText = m[0]
+        if (!matchText) continue
+        if (matchIndex > lastIndex) {
+          spanContainer.appendChild(document.createTextNode(nodeText.slice(lastIndex, matchIndex)))
+        }
+        spanContainer.appendChild(createHighlightSpan(matchText))
+        lastIndex = matchIndex + matchText.length
+      }
+      if (lastIndex < nodeText.length) {
+        spanContainer.appendChild(document.createTextNode(nodeText.slice(lastIndex)))
+      }
+      node.parentNode?.replaceChild(spanContainer, node)
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      if ((node as HTMLElement).classList.contains("highlight")) return
+      Array.from(node.childNodes).forEach((child) => highlightTextNodes(child, regex))
+    }
+  }
+
+  for (const term of tokenizedTerms) {
+    const regex = buildAccentInsensitiveRegex(term)
+    highlightTextNodes(html.body, regex)
+  }
+
+  return html.body
+}
+
+async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: ContentIndex) {
+  const container = searchElement.querySelector(".search-container") as HTMLElement
+  if (!container) return
+
+  const sidebar = container.closest(".sidebar") as HTMLElement | null
+
+  const searchButton = searchElement.querySelector(".search-button") as HTMLButtonElement
+  if (!searchButton) return
+
+  const searchBar = searchElement.querySelector(".search-bar") as HTMLInputElement
+  if (!searchBar) return
+
+  const searchLayout = searchElement.querySelector(".search-layout") as HTMLElement
+  if (!searchLayout) return
+
+  const idDataMap = Object.keys(data) as FullSlug[]
+  const appendLayout = (el: HTMLElement) => {
+    searchLayout.appendChild(el)
+  }
+
+  const enablePreview = searchLayout.dataset.preview === "true"
+  let preview: HTMLDivElement | undefined = undefined
+  let previewInner: HTMLDivElement | undefined = undefined
+  const results = document.createElement("div")
+  results.className = "results-container"
+  appendLayout(results)
+
+  if (enablePreview) {
+    preview = document.createElement("div")
+    preview.className = "preview-container"
+    appendLayout(preview)
+  }
+
+  let searchTrackTimer: number | undefined = undefined
+  let lastTrackedQuery = ""
+
+  function scheduleSearchTrack(rawTerm: string, resultCount: number) {
+    if (searchTrackTimer !== undefined) {
+      window.clearTimeout(searchTrackTimer)
+      searchTrackTimer = undefined
+    }
+    const clean = (rawTerm || "").trim()
+    if (clean.length < 3) return
+    const normKey = normalizeForMatch(clean) + "|" + resultCount
+    searchTrackTimer = window.setTimeout(() => {
+      if (normKey === lastTrackedQuery) return
+      lastTrackedQuery = normKey
+      const track = (window as any).manualTrack
+      if (typeof track !== "function") return
+      const parsed = parseSearchQuery(clean)
+      const props = {
+        termo: clean.slice(0, 100),
+        resultados: resultCount,
+        busca_exata: parsed.hasQuotes,
+        pagina: currentSlug,
+      }
+      track("busca_termo", props)
+      if (resultCount === 0) {
+        track("busca_sem_resultado", props)
+      }
+    }, 900)
+  }
+
+  function hideSearch() {
+    if (searchTrackTimer !== undefined) {
+      window.clearTimeout(searchTrackTimer)
+      searchTrackTimer = undefined
+    }
+    container.classList.remove("active")
+    searchBar.value = "" // clear the input when we dismiss the search
+    if (sidebar) sidebar.style.zIndex = ""
+    removeAllChildren(results)
+    if (preview) {
+      removeAllChildren(preview)
+    }
+    searchLayout.classList.remove("display-results")
+    searchType = "basic" // reset search type after closing
+    searchButton.focus()
+  }
+
+  function showSearch(searchTypeNew: SearchType) {
+    searchType = searchTypeNew
+    if (sidebar) sidebar.style.zIndex = "1"
+    container.classList.add("active")
+    searchBar.focus()
+  }
+
+  let currentHover: HTMLInputElement | null = null
+  function setActiveResult(el: HTMLInputElement | null) {
+    results.querySelectorAll(".result-card.focus").forEach((card) => {
+      if (card !== el) card.classList.remove("focus")
+    })
+    if (el && !el.classList.contains("no-match")) {
+      el.classList.add("focus")
+      currentHover = el
+    } else {
+      currentHover = null
+    }
+  }
+
+  async function shortcutHandler(e: HTMLElementEventMap["keydown"]) {
+    const activeEl = document.activeElement as HTMLElement | null
+    const isTypingInField =
+      !!activeEl &&
+      (activeEl.tagName === "INPUT" ||
+        activeEl.tagName === "TEXTAREA" ||
+        activeEl.tagName === "SELECT" ||
+        activeEl.isContentEditable)
+
+    if (
+      e.key === "/" &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !isTypingInField &&
+      !container.classList.contains("active")
+    ) {
+      e.preventDefault()
+      showSearch("basic")
+      return
+    }
+
+    if (e.key === "k" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      e.preventDefault()
+      const searchBarOpen = container.classList.contains("active")
+      searchBarOpen ? hideSearch() : showSearch("basic")
+      return
+    } else if (e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      // Hotkey to open tag search
+      e.preventDefault()
+      const searchBarOpen = container.classList.contains("active")
+      searchBarOpen ? hideSearch() : showSearch("tags")
+
+      // add "#" prefix for tag search
+      searchBar.value = "#"
+      return
+    }
+
+    // If search is active, then we will render the first result and display accordingly
+    if (!container.classList.contains("active")) return
+    if (e.key === "Enter" && !e.isComposing) {
+      // Navigate to focused or currently highlighted result, otherwise first result
+      const candidate = results.contains(document.activeElement)
+        ? (document.activeElement as HTMLInputElement)
+        : (currentHover ?? (results.querySelector(".result-card") as HTMLInputElement | null))
+      if (!candidate || candidate.classList.contains("no-match")) return
+      await displayPreview(candidate)
+      candidate.click()
+    } else if (e.key === "ArrowUp" || (e.shiftKey && e.key === "Tab")) {
+      e.preventDefault()
+      const currentResult = currentHover
+        ? currentHover
+        : (document.activeElement as HTMLInputElement | null)
+      const prevResult = currentResult?.previousElementSibling as HTMLInputElement | null
+      if (prevResult && prevResult.classList.contains("result-card")) {
+        setActiveResult(prevResult)
+        prevResult.focus()
+        await displayPreview(prevResult)
+      }
+    } else if (e.key === "ArrowDown" || e.key === "Tab") {
+      e.preventDefault()
+      if (document.activeElement === searchBar || currentHover !== null) {
+        const nextResult = currentHover
+          ? (currentHover.nextElementSibling as HTMLInputElement | null)
+          : (results.querySelector(".result-card") as HTMLInputElement | null)
+        if (nextResult && !nextResult.classList.contains("no-match")) {
+          setActiveResult(nextResult)
+          nextResult.focus()
+          await displayPreview(nextResult)
+        }
+      }
+    }
+  }
+
+  const formatForDisplay = (term: string, id: number) => {
+    const slug = idDataMap[id]
+    return {
+      id,
+      slug,
+      title: searchType === "tags" ? data[slug].title : highlight(term, data[slug].title ?? ""),
+      content: highlight(term, data[slug].content ?? "", true),
+      tags: highlightTags(term.substring(1), data[slug].tags),
+    }
+  }
+
+  function highlightTags(term: string, tags: string[]) {
+    if (!tags || searchType !== "tags") {
+      return []
+    }
+
+    return tags
+      .map((tag) => {
+        if (tag.toLowerCase().includes(term.toLowerCase())) {
+          return `<li><p class="match-tag">#${tag}</p></li>`
+        } else {
+          return `<li><p>#${tag}</p></li>`
+        }
+      })
+      .slice(0, numTagResults)
+  }
+
+  function resolveUrl(slug: FullSlug): URL {
+    return new URL(resolveRelative(currentSlug, slug), location.toString())
+  }
+
+  const resultToHTML = ({ slug, title, content, tags }: Item, index: number) => {
+    const htmlTags = tags.length > 0 ? `<ul class="tags">${tags.join("")}</ul>` : ``
+    const itemTile = document.createElement("a")
+    itemTile.classList.add("result-card")
+    itemTile.id = slug
+    itemTile.href = resolveUrl(slug).toString()
+    itemTile.innerHTML = `
+      <h3 class="card-title">${title}</h3>
+      ${htmlTags}
+      <p class="card-description">${content}</p>
+    `
+
+    const handler = (event: MouseEvent) => {
+      const track = (window as any).manualTrack
+      const term = (currentSearchTerm || "").trim()
+      if (typeof track === "function" && term.length >= 2) {
+        if (searchTrackTimer !== undefined) {
+          window.clearTimeout(searchTrackTimer)
+          searchTrackTimer = undefined
+        }
+        track("busca_clique_resultado", {
+          termo: term.slice(0, 100),
+          destino: slug,
+          posicao: index + 1,
+          pagina: currentSlug,
+        })
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      hideSearch()
+    }
+
+    async function onMouseEnter(ev: MouseEvent) {
+      const target = ev.currentTarget as HTMLInputElement | null
+      if (!target) return
+      if (results.contains(document.activeElement) && document.activeElement !== target) {
+        ;(document.activeElement as HTMLElement).blur()
+      }
+      setActiveResult(target)
+      await displayPreview(target)
+    }
+
+    itemTile.addEventListener("mouseenter", onMouseEnter)
+    window.addCleanup(() => itemTile.removeEventListener("mouseenter", onMouseEnter))
+    itemTile.addEventListener("click", handler)
+    window.addCleanup(() => itemTile.removeEventListener("click", handler))
+
+    return itemTile
+  }
+
+  async function displayResults(finalResults: Item[]) {
+    removeAllChildren(results)
+    if (finalResults.length === 0) {
+      results.innerHTML = `<a class="result-card no-match">
+          <h3>Nenhum resultado encontrado.</h3>
+          <p>Tente outro termo ou remova as aspas.</p>
+      </a>`
+    } else {
+      results.append(...finalResults.map((item, idx) => resultToHTML(item, idx)))
+    }
+
+    scheduleSearchTrack(currentSearchTerm, finalResults.length)
+
+    if (finalResults.length === 0 && preview) {
+      // no results, clear previous preview
+      setActiveResult(null)
+      removeAllChildren(preview)
+    } else if (finalResults.length > 0) {
+      // focus on first result, then also dispatch preview immediately
+      const firstChild = results.firstElementChild as HTMLInputElement
+      setActiveResult(firstChild)
+      await displayPreview(firstChild)
+    }
+  }
+
+  async function fetchContent(slug: FullSlug): Promise<Element[]> {
+    if (fetchContentCache.has(slug)) {
+      return fetchContentCache.get(slug) as Element[]
+    }
+
+    const targetUrl = resolveUrl(slug).toString()
+    const contents = await fetch(targetUrl)
+      .then((res) => res.text())
+      .then((contents) => {
+        if (contents === undefined) {
+          throw new Error(`Could not fetch ${targetUrl}`)
+        }
+        const html = p.parseFromString(contents ?? "", "text/html")
+        normalizeRelativeURLs(html, targetUrl)
+        return [...html.getElementsByClassName("popover-hint")]
+      })
+
+    fetchContentCache.set(slug, contents)
+    return contents
+  }
+
+  async function displayPreview(el: HTMLElement | null) {
+    if (!searchLayout || !enablePreview || !el || !preview) return
+    const slug = el.id as FullSlug
+    const innerDiv = await fetchContent(slug).then((contents) =>
+      contents.flatMap((el) => [...highlightHTML(currentSearchTerm, el as HTMLElement).children]),
+    )
+    previewInner = document.createElement("div")
+    previewInner.classList.add("preview-inner")
+    previewInner.append(...innerDiv)
+    preview.replaceChildren(previewInner)
+
+    // scroll to longest
+    const highlights = [...preview.getElementsByClassName("highlight")].sort(
+      (a, b) => b.innerHTML.length - a.innerHTML.length,
+    )
+    highlights[0]?.scrollIntoView({ block: "start" })
+  }
+
+  async function onType(e: HTMLElementEventMap["input"]) {
+    if (!searchLayout || !index) return
+    currentSearchTerm = (e.target as HTMLInputElement).value
+    searchLayout.classList.toggle("display-results", currentSearchTerm !== "")
+    searchType = currentSearchTerm.startsWith("#") ? "tags" : "basic"
+
+    let searchResults: DefaultDocumentSearchResults<Item>
+    if (searchType === "tags") {
+      currentSearchTerm = currentSearchTerm.substring(1).trim()
+      const separatorIndex = currentSearchTerm.indexOf(" ")
+      if (separatorIndex != -1) {
+        // search by title and content index and then filter by tag (implemented in flexsearch)
+        const tag = currentSearchTerm.substring(0, separatorIndex)
+        const query = currentSearchTerm.substring(separatorIndex + 1).trim()
+        searchResults = await index.searchAsync({
+          query: query,
+          // return at least 10000 documents, so it is enough to filter them by tag (implemented in flexsearch)
+          limit: Math.max(numSearchResults, 10000),
+          index: ["title", "content"],
+          tag: { tags: tag },
+        })
+        for (let searchResult of searchResults) {
+          searchResult.result = searchResult.result.slice(0, numSearchResults)
+        }
+        // set search type to basic and remove tag from term for proper highlightning and scroll
+        searchType = "basic"
+        currentSearchTerm = query
+      } else {
+        // default search by tags index
+        searchResults = await index.searchAsync({
+          query: currentSearchTerm,
+          limit: numSearchResults,
+          index: ["tags"],
+        })
+      }
+    } else if (searchType === "basic") {
+      const parsed = parseSearchQuery(currentSearchTerm)
+      if (parsed.hasQuotes) {
+        // Exact phrase search (accent- and case-insensitive) across all indexed pages
+        const normPhrases = parsed.phrases.map(normalizeForMatch)
+        const normFree = parsed.freeTerms.map(normalizeForMatch)
+        const titleMatches: number[] = []
+        const contentMatches: number[] = []
+
+        idDataMap.forEach((slug, docId) => {
+          const item = data[slug]
+          const normTitle = normalizeForMatch(item.title ?? "")
+          const normContent = normalizeForMatch(item.content ?? "")
+          const combined = normTitle + " " + normContent
+
+          const phrasesOk = normPhrases.every((ph) => combined.includes(ph))
+          const freeOk = normFree.every((t) => combined.includes(t))
+          if (phrasesOk && freeOk) {
+            if (normPhrases.some((ph) => normTitle.includes(ph))) {
+              titleMatches.push(docId)
+            } else {
+              contentMatches.push(docId)
+            }
+          }
+        })
+
+        const exactIds = [...titleMatches, ...contentMatches].slice(0, numSearchResults)
+        const finalResults = exactIds.map((id) => formatForDisplay(currentSearchTerm, id))
+        await displayResults(finalResults)
+        return
+      }
+
+      searchResults = await index.searchAsync({
+        query: parsed.cleanQuery || currentSearchTerm,
+        limit: numSearchResults,
+        index: ["title", "content"],
+      })
+    }
+
+    const getByField = (field: string): number[] => {
+      const results = searchResults.filter((x) => x.field === field)
+      return results.length === 0 ? [] : ([...results[0].result] as number[])
+    }
+
+    // order titles ahead of content
+    const allIds: Set<number> = new Set([
+      ...getByField("title"),
+      ...getByField("content"),
+      ...getByField("tags"),
+    ])
+    const finalResults = [...allIds].map((id) => formatForDisplay(currentSearchTerm, id))
+    await displayResults(finalResults)
+  }
+
+  document.addEventListener("keydown", shortcutHandler)
+  window.addCleanup(() => document.removeEventListener("keydown", shortcutHandler))
+  searchButton.addEventListener("click", () => showSearch("basic"))
+  window.addCleanup(() => searchButton.removeEventListener("click", () => showSearch("basic")))
+  searchBar.addEventListener("input", onType)
+  window.addCleanup(() => searchBar.removeEventListener("input", onType))
+
+  registerEscapeHandler(container, hideSearch)
+  await fillDocument(data)
+}
+
+/**
+ * Fills flexsearch document with data
+ * @param index index to fill
+ * @param data data to fill index with
+ */
+let indexPopulated = false
+async function fillDocument(data: ContentIndex) {
+  if (indexPopulated) return
+  let id = 0
+  const promises: Array<Promise<unknown>> = []
+  for (const [slug, fileData] of Object.entries<ContentDetails>(data)) {
+    promises.push(
+      index.addAsync(id++, {
+        id,
+        slug: slug as FullSlug,
+        title: fileData.title,
+        content: fileData.content,
+        tags: fileData.tags,
+      }),
+    )
+  }
+
+  await Promise.all(promises)
+  indexPopulated = true
+}
+
+document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
+  const currentSlug = e.detail.url
+  const data = await fetchData
+  const searchElement = document.getElementsByClassName("search")
+  for (const element of searchElement) {
+    await setupSearch(element, currentSlug, data)
+  }
+})

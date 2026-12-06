@@ -1,0 +1,1777 @@
+@use "./base.scss";
+
+/* =========================================================
+   FONTES LOCAIS (100% OFFLINE — SEM DEPENDÊNCIA DE GOOGLE FONTS)
+   Arquivos servidos de public/static/fonts/ (relativo a index.css)
+   ========================================================= */
+/* Inter italic (latin-ext / latin) */
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./static/fonts/inter-latin-ext-400-600-italic.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./static/fonts/inter-latin-400-600-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Inter normal (latin-ext / latin) */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./static/fonts/inter-latin-ext-400-700-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./static/fonts/inter-latin-400-700-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* IBM Plex Mono 400/500/600 (latin-ext / latin) */
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-ext-500-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-ext-600-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./static/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* =========================================================
+   DESIGN SYSTEM MGP PRO / INTEGRA (ADAPTADO PARA QUARTZ)
+   Tokens espelhados de extensao/mgp-compat/ds.css
+   Paleta quente areia/papel · Tipografia Inter · Vinho contido
+   ========================================================= */
+
+:root {
+  /* Superfícies quentes (ADR-025) */
+  --ds-canvas: #F6F4F1;
+  --ds-bg: #FAF9F7;
+  --ds-surface: #FFFFFF;
+  --ds-surface-subtle: #FCFBF9;
+  --ds-surface-2: #F3F0EC;
+  --ds-surface-3: #EAE9E9;
+  --ds-h2-bg: #F6F4F1;          /* Tom clarinho (--ds-canvas) sobre o cartão #FFFFFF, fiel à leveza de .mgp-ds-subsecao */
+  --ds-search-mark-bg: #FEF08A; /* Amarelo pastel clássico para marcação de busca */
+  --ds-search-mark-tx: #2B2A29;
+  --ds-zebra: #FBFBF9;
+  --mgp-surface-reading-hover: #F8F7F3;
+
+  /* Bordas quentes */
+  --ds-line-warm: #E5E0DA;
+  --ds-line-warm-strong: #D4CDC4;
+  --ds-line-strong: #797774;
+
+  /* Textos quentes */
+  --ds-text: #2B2A29;
+  --ds-text-2: #454442;
+  --ds-text-muted: #5F5D5B;
+  --ds-text-label: #706964;
+  --ds-placeholder: #6B6966;
+  --ds-page-title: #725636;
+  --ds-subsecao-tx: #6B4E46;
+
+  /* Marca (vinho institucional reservado a marca, foco e item ativo) */
+  --ds-brand: #702826;
+  --ds-brand-dark: #4A1A19;
+  --ds-brand-soft: #F8EAEA;
+  --ds-brand-soft-bd: #E5C7C6;
+  --ds-gold: #B79266;
+  --ds-gold-text: #8C6A42;
+
+  /* Links sóbrios (azul petróleo do DS — 6,8:1 sobre branco/papel, sem excesso de vermelho) */
+  --ds-petroleo: #3C5F74;
+  --ds-petroleo-hover: #223641;
+  --ds-petroleo-soft: rgba(60, 95, 116, 0.09);
+
+  /* Paleta semântica & badges (ds.css) */
+  --ds-secondary-bg: #F6F1EB;
+  --ds-secondary-bd: #D0B89B;
+  --ds-secondary-tx: #725636;
+
+  --mgp-badge-member-bg: #FDF5E9;
+  --mgp-badge-member-bd: #B57C2A;
+  --mgp-badge-member-tx: #6B4411;
+
+  --mgp-badge-staff-bg: #E6EFF4;
+  --mgp-badge-staff-bd: #628496;
+  --mgp-badge-staff-tx: #2B4654;
+
+  --ds-teal-bg: #E2F2F0;
+  --ds-teal-bd: #76B5AE;
+  --ds-teal-tx: #114742;
+
+  --ds-success-bg: #EFF5EC;
+  --ds-success-bd: #A6CA98;
+  --ds-success-tx: #416333;
+
+  --ds-neutral-bg: #EAE9E9;
+  --ds-neutral-bd: #C4C3C2;
+  --ds-neutral-tx: #2B2A29;
+
+  --ds-tertiary-bg: #F8EAEA;
+  --ds-tertiary-bd: #DE9F9E;
+  --ds-tertiary-tx: #702826;
+
+  --ds-info-solid-bg: #F4F6F9;
+  --ds-info-solid-bd: #DCE2EB;
+  --ds-info-fb: #4E739E;
+
+  --ds-note-bg: #FCFAF5;
+  --ds-note-border: #E8DFD1;
+  --ds-note-accent: #B8843F;
+
+  --ds-warning-bg: #FDF1E2;
+  --ds-warning-bd: #E5A45B;
+  --ds-warning-fb: #BA5D01;
+
+  --ds-error-bg: #FBEAEA;
+  --ds-error-bd: #E08B86;
+  --ds-danger: #D2190B;
+
+  /* Forma e sombras quentes */
+  --ds-radius-card: 10px;
+  --ds-radius-box: 8px;
+  --ds-radius-control: 6px;
+  --ds-shadow-card-warm: 0 1px 2px rgba(38, 35, 34, 0.05), 0 3px 10px rgba(38, 35, 34, 0.03);
+  --ds-focus-halo: 0 0 0 2px rgba(112, 40, 38, 0.14);
+}
+
+:root[saved-theme="dark"] {
+  --ds-canvas: #1C1A19;
+  --ds-bg: #22201E;
+  --ds-surface: #272422;
+  --ds-surface-subtle: #24211F;
+  --ds-surface-2: #2E2A27;
+  --ds-surface-3: #36312D;
+  --ds-h2-bg: #2E2A26;
+  --ds-search-mark-bg: rgba(254, 240, 138, 0.28);
+  --ds-search-mark-tx: #FAF6E8;
+  --ds-zebra: #282523;
+  --mgp-surface-reading-hover: #302C29;
+
+  --ds-line-warm: #38332F;
+  --ds-line-warm-strong: #4A433E;
+  --ds-line-strong: #78706A;
+
+  --ds-text: #E7E2DC;
+  --ds-text-2: #CFC8C0;
+  --ds-text-muted: #A39B93;
+  --ds-text-label: #B0A79E;
+  --ds-placeholder: #8F877F;
+  --ds-page-title: #DDCBB6;
+  --ds-subsecao-tx: #D0B89B;
+
+  --ds-brand: #D88A87;
+  --ds-brand-dark: #E8A6A3;
+  --ds-brand-soft: rgba(216, 138, 135, 0.14);
+  --ds-brand-soft-bd: rgba(216, 138, 135, 0.35);
+  --ds-gold: #C7A376;
+  --ds-gold-text: #DDCBB6;
+
+  --ds-petroleo: #8AB7D1;
+  --ds-petroleo-hover: #B2D4E8;
+  --ds-petroleo-soft: rgba(138, 183, 209, 0.14);
+
+  --ds-secondary-bg: rgba(208, 184, 155, 0.14);
+  --ds-secondary-bd: rgba(208, 184, 155, 0.35);
+  --ds-secondary-tx: #E5D4BE;
+
+  --mgp-badge-member-bg: rgba(181, 124, 42, 0.18);
+  --mgp-badge-member-bd: rgba(214, 162, 86, 0.45);
+  --mgp-badge-member-tx: #F0C98E;
+
+  --mgp-badge-staff-bg: rgba(98, 132, 150, 0.22);
+  --mgp-badge-staff-bd: rgba(138, 183, 209, 0.4);
+  --mgp-badge-staff-tx: #B8D7E8;
+
+  --ds-teal-bg: rgba(63, 139, 131, 0.2);
+  --ds-teal-bd: rgba(118, 181, 174, 0.4);
+  --ds-teal-tx: #9AD5CE;
+
+  --ds-success-bg: rgba(87, 132, 69, 0.2);
+  --ds-success-bd: rgba(166, 202, 152, 0.4);
+  --ds-success-tx: #B6DCA7;
+
+  --ds-neutral-bg: rgba(163, 155, 147, 0.16);
+  --ds-neutral-bd: rgba(163, 155, 147, 0.35);
+  --ds-neutral-tx: #D8D2CB;
+
+  --ds-tertiary-bg: rgba(216, 138, 135, 0.18);
+  --ds-tertiary-bd: rgba(216, 138, 135, 0.4);
+  --ds-tertiary-tx: #F0B4B1;
+
+  --ds-info-solid-bg: rgba(78, 115, 158, 0.14);
+  --ds-info-solid-bd: rgba(156, 184, 216, 0.28);
+  --ds-info-fb: #7AA2CE;
+
+  --ds-note-bg: rgba(184, 132, 63, 0.12);
+  --ds-note-border: rgba(184, 132, 63, 0.3);
+  --ds-note-accent: #C7995B;
+
+  --ds-warning-bg: rgba(186, 93, 1, 0.16);
+  --ds-warning-bd: rgba(229, 164, 91, 0.38);
+  --ds-warning-fb: #E5A45B;
+
+  --ds-error-bg: rgba(210, 25, 11, 0.16);
+  --ds-error-bd: rgba(224, 139, 134, 0.38);
+  --ds-danger: #F07A72;
+
+  --ds-shadow-card-warm: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --ds-focus-halo: 0 0 0 2px rgba(216, 138, 135, 0.22);
+}
+
+/* =========================================================
+   1. BASE, TIPOGRAFIA INTER E SCROLLBARS DISCRETAS
+   ========================================================= */
+html,
+body {
+  background-color: var(--ds-canvas);
+  color: var(--ds-text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-line-warm-strong) transparent;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--ds-line-warm-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ds-line-strong);
+  }
+}
+
+/* Oculta elementos redundantes (título duplicado, metadados e modo livro) */
+body:not([data-slug^="tags/"]) .article-title,
+.content-meta {
+  display: none !important;
+}
+
+.reader-mode,
+button.reader-mode,
+button:has(svg.lucide-book-open),
+button:has(svg[class*="book"]),
+[class*="reader-mode"],
+[id*="reader-mode"] {
+  display: none !important;
+}
+
+/* Oculta tags internas de revisão e índice */
+ul.tags li:has(a[href*="/tags/revisao"]),
+ul.tags li:has(a[href$="/tags/indice"]),
+a.internal.tag-link[href*="/tags/revisao"],
+a.internal.tag-link[href$="/tags/indice"] {
+  display: none !important;
+}
+
+/* =========================================================
+   1b. ACESSIBILIDADE: SKIP-LINK E ANEL DE FOCO PADRÃO MGP PRO
+   (Anel interno de 2px em --ds-gold-text: nunca corta em overflow:hidden)
+   ========================================================= */
+a.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 0.75rem;
+  z-index: 999999;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--ds-radius-control);
+  background-color: var(--ds-brand);
+  color: #FFFFFF !important;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  box-shadow: 0 4px 14px rgba(43, 42, 41, 0.25);
+  transition: top 0.14s ease;
+
+  &:focus {
+    top: 0.75rem;
+    outline: 2px solid var(--ds-gold);
+    outline-offset: 2px;
+  }
+}
+
+#explorer-content a:focus-visible,
+.explorer a:focus-visible,
+.explorer button:focus-visible,
+.toc a:focus-visible,
+.toc button:focus-visible,
+.backlinks a:focus-visible {
+  outline: none !important;
+  box-shadow: inset 0 0 0 2px var(--ds-gold-text) !important;
+  border-radius: var(--ds-radius-control);
+}
+
+article a:focus-visible,
+footer a:focus-visible,
+.breadcrumb-container a:focus-visible,
+.page-title a:focus-visible,
+article img:focus-visible {
+  outline: 2px solid var(--ds-gold-text) !important;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Botão de busca com dica discreta do atalho "/" */
+.search > .search-button {
+  position: relative;
+
+  &::after {
+    content: "/";
+    margin-left: auto;
+    margin-right: 0.45rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3rem;
+    border-radius: 4px;
+    border: 1px solid var(--ds-line-warm-strong);
+    background-color: var(--ds-bg);
+    color: var(--ds-text-muted);
+    font-family: var(--codeFont);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  @media all and (max-width: 800px) {
+    &::after {
+      display: none;
+    }
+  }
+}
+
+/* =========================================================
+   2. GRID RESPONSIVO E CARTÃO DE LEITURA QUENTE (SEM ESTOURAR A COLUNA)
+   ========================================================= */
+.page {
+  max-width: 1464px; /* --ds-container-max do MGP Pro */
+}
+
+@media all and (min-width: 1200px) {
+  .page > #quartz-body {
+    grid-template-columns: 280px minmax(0, 1fr) 250px !important;
+    column-gap: 1.5rem !important;
+    padding: 0 1.25rem;
+    box-sizing: border-box;
+  }
+
+  .page > #quartz-body > .sidebar.left {
+    padding: 2.25rem 0.5rem 2rem 0.5rem !important;
+  }
+
+  .page > #quartz-body > .sidebar.right {
+    padding: 2.25rem 0.5rem 2rem 0.5rem !important;
+  }
+}
+
+.page > #quartz-body > .center {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  background-color: var(--ds-surface); /* #FFFFFF sobre canvas areia #F6F4F1 (padrão .mgp-ds-card) */
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-card);
+  box-shadow: var(--ds-shadow-card-warm);
+  padding: 1.75rem 2.25rem 2.25rem;
+  margin-top: 1.5rem;
+  margin-bottom: 2rem;
+
+  @media all and (max-width: 800px) {
+    padding: 1.15rem 1.15rem 1.75rem;
+    margin-top: 0.75rem;
+    border-radius: var(--ds-radius-box);
+  }
+}
+
+.page > #quartz-body .page-header {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+article {
+  font-size: 0.965rem;
+  line-height: 1.68;
+  color: var(--ds-text);
+
+  p,
+  li {
+    color: var(--ds-text);
+  }
+
+  /* Texto justificado com hifenização no desktop/tablet; à esquerda no mobile, tabelas e callouts */
+  p {
+    text-align: justify;
+    text-wrap: normal;
+    hyphens: auto;
+    -webkit-hyphens: auto;
+
+    @media all and (max-width: 800px) {
+      text-align: left;
+      hyphens: none;
+      -webkit-hyphens: none;
+    }
+  }
+
+  table p,
+  .callout p {
+    text-align: left;
+    hyphens: none;
+    -webkit-hyphens: none;
+  }
+
+  strong {
+    color: var(--ds-text);
+    font-weight: 600;
+  }
+
+  /* Hierarquia de listas ordenadas (restaura a., b., c. e i., ii., iii. do Word original) */
+  ol[type="a"] {
+    list-style-type: lower-alpha;
+  }
+
+  ol ol {
+    list-style-type: lower-alpha;
+  }
+
+  ol ol ol {
+    list-style-type: lower-roman;
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid var(--ds-line-warm);
+    margin: 1.75rem 0;
+  }
+}
+
+/* =========================================================
+   3. MARCA (SIDEBAR) E CAMPO DE BUSCA ESTILO MGP PRO
+   ========================================================= */
+.page-title {
+  margin-bottom: 0.25rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 2px solid var(--ds-gold);
+
+  a {
+    color: var(--ds-brand) !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.02em;
+    font-size: 1.32rem;
+    text-decoration: none !important;
+
+    &:hover {
+      color: var(--ds-brand-dark) !important;
+    }
+  }
+}
+
+.search > .search-button {
+  background-color: var(--ds-surface) !important;
+  border: 1px solid var(--ds-line-warm-strong) !important;
+  border-radius: var(--ds-radius-control) !important;
+  color: var(--ds-placeholder) !important;
+  padding-right: 0.1rem !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover,
+  &:focus-visible {
+    border-color: var(--ds-brand) !important;
+    box-shadow: var(--ds-focus-halo);
+    outline: none;
+  }
+
+  p {
+    color: var(--ds-placeholder);
+    font-size: 0.86rem;
+  }
+}
+
+/* Botão de Home ao lado do campo de busca (mesma altura e linguagem do MGP Pro) */
+a.home-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 2rem;
+  background-color: var(--ds-surface) !important;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-control);
+  color: var(--ds-text-muted) !important;
+  text-decoration: none !important;
+  padding: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+
+  &:hover {
+    background-color: var(--ds-brand-soft) !important;
+    border-color: var(--ds-brand);
+    color: var(--ds-brand) !important;
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--ds-brand);
+    box-shadow: var(--ds-focus-halo);
+  }
+
+  &.is-home {
+    background-color: var(--ds-brand-soft) !important;
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand) !important;
+  }
+}
+
+/* Ajuste responsivo limpo para mobile (<= 800px) com barra dourada e alinhamento vertical */
+@media all and (max-width: 800px) {
+  .page > #quartz-body > .sidebar.left {
+    padding: 0.65rem 0.35rem !important;
+    gap: 0.55rem !important;
+    align-items: center !important;
+    border-bottom: 2px solid var(--ds-gold) !important;
+    background-color: var(--ds-canvas);
+    z-index: 50;
+  }
+
+  .sidebar.left .explorer {
+    display: flex;
+    align-items: center;
+    align-self: center !important;
+    margin: 0 !important;
+  }
+
+  .sidebar.left .mobile-explorer {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    height: 2rem;
+    width: 2rem;
+    padding: 0 !important;
+  }
+
+  .page-title {
+    display: flex;
+    align-items: center;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-bottom: 0 !important;
+    line-height: 1 !important;
+
+    a {
+      display: inline-flex;
+      align-items: center;
+      font-size: 1.04rem !important;
+      line-height: 1.1 !important;
+      white-space: nowrap;
+    }
+  }
+
+  .sidebar.left .flex-component {
+    gap: 0.4rem !important;
+    align-items: center;
+  }
+
+  .sidebar.left .search {
+    min-width: 0;
+    max-width: none;
+
+    > .search-button {
+      padding: 0 0.5rem 0 0;
+
+      p {
+        display: none;
+      }
+    }
+  }
+
+  .explorer .explorer-content {
+    padding: 4.5rem 1.25rem 2rem 1.25rem !important;
+    background-color: var(--ds-canvas) !important;
+  }
+}
+
+/* =========================================================
+   3b. DESTAQUE DE BUSCA (AMARELO PASTEL CLÁSSICO)
+   ========================================================= */
+.search .search-container .search-layout .highlight,
+.search .highlight,
+.search mark,
+.search-container .highlight,
+.result-card .highlight,
+#preview-container .highlight,
+mark,
+.text-highlight {
+  background: var(--ds-search-mark-bg) !important;
+  background-color: var(--ds-search-mark-bg) !important;
+  color: var(--ds-search-mark-tx) !important;
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: inherit;
+}
+
+/* =========================================================
+   3c. MICRO-TOASTER DE CÓPIA DE LINK (PADRÃO .mgp-ds-copiado-tip)
+   ========================================================= */
+.ds-copiado-tip {
+  position: fixed;
+  z-index: 999999;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--ds-line-warm-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-text);
+  font-family: var(--bodyFont);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.25;
+  box-shadow: 0 2px 8px rgba(43, 42, 41, 0.16);
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+
+  &.visible {
+    opacity: 1;
+    transform: translate(-50%, calc(-100% - 4px));
+  }
+}
+
+/* Breadcrumbs discretos */
+.breadcrumb-container {
+  margin-bottom: 0.6rem;
+  font-size: 0.82rem;
+
+  .breadcrumb-element a {
+    color: var(--ds-text-label);
+    font-weight: 500;
+    background: transparent !important;
+    padding: 0;
+
+    &:hover {
+      color: var(--ds-brand);
+    }
+  }
+
+  .breadcrumb-element p {
+    color: var(--ds-line-strong);
+  }
+}
+
+/* =========================================================
+   4. HEADERS (HIERARQUIA QUENTE DO MGP PRO)
+   ========================================================= */
+article {
+  h1,
+  h2,
+  h3,
+  h4 {
+    scroll-margin-top: 1.5rem;
+  }
+
+  h1 {
+    font-size: 1.85rem;
+    font-weight: 700;
+    color: var(--ds-page-title); /* #725636 marrom institucional do DS */
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    margin-top: 0.35rem;
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--ds-line-warm);
+  }
+
+  h2 {
+    font-size: 1.24rem;
+    font-weight: 600;
+    color: var(--ds-text);
+    letter-spacing: -0.012em;
+    line-height: 1.35;
+    margin-top: 2.1rem;
+    margin-bottom: 0.9rem;
+    padding: 0.38rem 0.8rem;
+    border-left: 3px solid var(--ds-gold); /* Filete dourado sóbrio (ADR-026) */
+    background-color: var(--ds-h2-bg);     /* #F6F4F1: faixa clara suave sobre o cartão #FFFFFF */
+    border-radius: 0 var(--ds-radius-control) var(--ds-radius-control) 0;
+  }
+
+  h3 {
+    font-size: 1.08rem;
+    font-weight: 600;
+    color: var(--ds-subsecao-tx); /* #6B4E46 subseção quente do DS */
+    margin-top: 1.55rem;
+    margin-bottom: 0.55rem;
+    line-height: 1.35;
+  }
+
+  h4 {
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--ds-text-2);
+    margin-top: 1.2rem;
+    margin-bottom: 0.4rem;
+  }
+}
+
+/* =========================================================
+   5. LINKS (INTERNOS EM VINHO · EXTERNOS EM AZUL PETRÓLEO)
+   Sublinhado leve permanente (36% opacidade) que fecha sólido no hover
+   ========================================================= */
+article a.internal:not(.tag-link) {
+  color: var(--ds-brand);
+  background-color: transparent !important;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgba(112, 40, 38, 0.36);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  border-radius: 3px;
+  padding: 0 1px;
+  transition: color 0.14s ease, text-decoration-color 0.14s ease;
+
+  &:hover {
+    color: var(--ds-brand-dark);
+    background-color: transparent !important;
+    text-decoration-color: var(--ds-brand-dark);
+    text-decoration-thickness: 1.5px;
+  }
+}
+
+article a.external {
+  color: var(--ds-petroleo) !important;
+  background-color: transparent !important;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgba(60, 95, 116, 0.38);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  padding: 0 1px;
+  transition: color 0.14s ease, text-decoration-color 0.14s ease;
+
+  &:hover {
+    color: var(--ds-petroleo-hover) !important;
+    background-color: transparent !important;
+    text-decoration-color: var(--ds-petroleo-hover);
+    text-decoration-thickness: 1.5px;
+  }
+
+  .external-icon > path {
+    fill: var(--ds-petroleo);
+  }
+}
+
+/* =========================================================
+   6. ETIQUETAS / PÍLULAS SEMÂNTICAS (ESCALAS DE ds.css)
+   ========================================================= */
+ul.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+  margin-bottom: 0.85rem;
+  padding-left: 0;
+  list-style: none;
+
+  li {
+    display: inline-block;
+    margin: 0;
+  }
+}
+
+a.internal.tag-link {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.18rem 0.7rem !important;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  line-height: 1.35;
+  text-decoration: none !important;
+  border: 1px solid transparent;
+  transition: filter 0.15s ease, transform 0.1s ease;
+
+  &::before {
+    content: "" !important;
+    margin-right: 0 !important;
+  }
+
+  &:hover {
+    filter: brightness(0.96);
+    transform: translateY(-1px);
+  }
+}
+
+/* Módulos: escala secondary / areia-ouro */
+a.internal.tag-link[href*="/tags/modulo"] {
+  background-color: var(--ds-secondary-bg) !important;
+  color: var(--ds-secondary-tx) !important;
+  border-color: var(--ds-secondary-bd) !important;
+}
+
+/* Perfis: soft-tinted pills oficiais do MGP Pro */
+a.internal.tag-link[href*="/tags/perfil/membro"] {
+  background-color: var(--mgp-badge-member-bg) !important;
+  color: var(--mgp-badge-member-tx) !important;
+  border-color: var(--mgp-badge-member-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/perfil/servidor"] {
+  background-color: var(--mgp-badge-staff-bg) !important;
+  color: var(--mgp-badge-staff-tx) !important;
+  border-color: var(--mgp-badge-staff-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/perfil/protocolo"] {
+  background-color: var(--ds-teal-bg) !important;
+  color: var(--ds-teal-tx) !important;
+  border-color: var(--ds-teal-bd) !important;
+}
+
+/* Status MGP */
+a.internal.tag-link[href*="/tags/mgp/integrado"] {
+  background-color: var(--ds-success-bg) !important;
+  color: var(--ds-success-tx) !important;
+  border-color: var(--ds-success-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/mgp/nao-integrado"] {
+  background-color: var(--ds-neutral-bg) !important;
+  color: var(--ds-neutral-tx) !important;
+  border-color: var(--ds-neutral-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/mgp/finalizador"] {
+  background-color: var(--ds-tertiary-bg) !important;
+  color: var(--ds-tertiary-tx) !important;
+  border-color: var(--ds-tertiary-bd) !important;
+}
+
+/* =========================================================
+   7. SUMÁRIO DO MANUAL (EXPLORER) E BARRA DIREITA (TOC/BACKLINKS)
+   ========================================================= */
+.explorer > button.explorer-toggle h2,
+.toc > button.toc-header h3,
+.backlinks > h3 {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ds-text-label);
+}
+
+#explorer-content,
+.explorer {
+  .folder-container {
+    display: flex;
+    align-items: center;
+    padding: 0.34rem 0.6rem !important;
+    margin: 2px 0;
+    border-radius: var(--ds-radius-control);
+    border-left: 3px solid transparent;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+
+    div > a,
+    button > span,
+    a.folder-title {
+      color: var(--ds-text) !important;
+      font-weight: 600 !important;
+      font-size: 0.87rem;
+      text-decoration: none !important;
+      background: transparent !important;
+    }
+
+    svg.folder-icon,
+    .folder-icon {
+      color: var(--ds-text-muted);
+      stroke: var(--ds-text-muted);
+      transition: all 0.14s ease;
+    }
+
+    &:hover {
+      background-color: var(--ds-surface-2);
+    }
+  }
+
+  /* Pasta ativa: vinho contido do DS */
+  .folder-container.active-folder,
+  .folder-container:has(a.active),
+  .folder-container:has(.folder-title.active) {
+    background-color: var(--ds-brand-soft) !important;
+    border-left: 3px solid var(--ds-brand) !important;
+    border-radius: var(--ds-radius-control) !important;
+
+    a.folder-title,
+    .folder-title,
+    div > a,
+    button > span {
+      color: var(--ds-brand) !important;
+      font-weight: 600 !important;
+    }
+
+    svg,
+    svg.folder-icon,
+    .folder-icon {
+      stroke: var(--ds-brand) !important;
+      color: var(--ds-brand) !important;
+    }
+  }
+
+  /* Páginas filhas dentro das pastas */
+  ul li > a {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ds-text-2) !important;
+    opacity: 1 !important; /* Contraste AAA 9,0:1 (remove opacity: 0.75 do explorer.scss) */
+    font-weight: 450;
+    font-size: 0.85rem;
+    padding: 0.32rem 0.6rem !important;
+    margin: 2px 0;
+    border-radius: var(--ds-radius-control);
+    border-left: 3px solid transparent;
+    background: transparent !important;
+    text-decoration: none !important;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      background-color: var(--ds-surface-2) !important;
+      color: var(--ds-text) !important;
+    }
+
+    &.active {
+      background-color: var(--ds-brand-soft) !important;
+      color: var(--ds-brand) !important;
+      font-weight: 600 !important;
+      border-left: 3px solid var(--ds-brand) !important;
+    }
+  }
+
+  /* Páginas diretas no 1º nível (Painel de Acompanhamento, Tabela MGP): mesmo peso das pastas */
+  ul.explorer-ul > li > a {
+    color: var(--ds-text) !important;
+    font-weight: 600 !important;
+    font-size: 0.87rem;
+    padding-left: 1.45rem !important;
+
+    &.active {
+      color: var(--ds-brand) !important;
+    }
+  }
+}
+
+/* Sumário da página (direita) — sem corte de texto, sem barra horizontal e com contraste nítido */
+.toc {
+  overflow: hidden !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.toc ul.toc-content,
+.toc ul.toc-content.overflow {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  border-left: 2px solid var(--ds-line-warm);
+  padding-left: 0.7rem;
+  padding-right: 0.4rem;
+  margin-top: 0.5rem;
+  overflow-x: hidden !important;
+  overflow-y: auto;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+
+  li {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    margin: 0.28rem 0;
+    min-width: 0;
+  }
+
+  /* Recuos mais compactos para dar espaço confortável aos subtítulos */
+  .depth-0 { padding-left: 0 !important; }
+  .depth-1 { padding-left: 0.65rem !important; }
+  .depth-2 { padding-left: 1.25rem !important; }
+  .depth-3 { padding-left: 1.85rem !important; }
+  .depth-4 { padding-left: 2.35rem !important; }
+
+  li > a {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    color: var(--ds-text-muted) !important;
+    opacity: 1 !important;
+    font-size: 0.82rem;
+    font-weight: 450;
+    line-height: 1.4;
+    background: transparent !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    text-decoration: none;
+    transition: color 0.14s ease;
+
+    &:hover {
+      color: var(--ds-text) !important;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+
+    &.in-view {
+      color: var(--ds-brand) !important;
+      font-weight: 600;
+      opacity: 1 !important;
+    }
+  }
+}
+
+/* Links relacionados (Backlinks) — marcadores discretos, alinhamento perfeito em 2 linhas e sem hover de caixa */
+.backlinks {
+  overflow: visible !important;
+  flex: 0 0 auto;
+
+  ul.overflow {
+    overflow-x: hidden !important;
+    overflow-y: auto;
+    max-height: 45vh !important;
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+    padding: 0 !important;
+    margin: 0.45rem 0 0 0 !important;
+  }
+
+  ul li {
+    margin: 0.25rem 0;
+  }
+
+  ul li > a {
+    display: block;
+    position: relative;
+    padding: 0.14rem 0.2rem 0.14rem 0.85rem;
+    color: var(--ds-text-2);
+    font-size: 0.82rem;
+    font-weight: 450;
+    line-height: 1.42;
+    background: transparent !important;
+    border-radius: 0;
+    text-decoration: none;
+    transition: color 0.14s ease;
+
+    &::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0.56rem;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background-color: var(--ds-gold);
+      transition: background-color 0.14s ease;
+    }
+
+    &:hover {
+      color: var(--ds-brand);
+      background-color: transparent !important;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+
+      &::before {
+        background-color: var(--ds-brand);
+      }
+    }
+  }
+}
+
+/* =========================================================
+   8. TABELAS (.mgp-ds-tabela) E FILTRO INSTANTÂNEO MGP
+   ========================================================= */
+.mgp-table-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1rem 0 0.85rem 0;
+  flex-wrap: wrap;
+
+  .mgp-table-search {
+    flex: 1;
+    min-width: 240px;
+    height: 36px;
+    padding: 0 0.85rem;
+    font-size: 0.88rem;
+    font-family: inherit;
+    color: var(--ds-text);
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-control);
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &::placeholder {
+      color: var(--ds-placeholder);
+    }
+
+    &:focus {
+      border-color: var(--ds-brand);
+      box-shadow: var(--ds-focus-halo);
+    }
+  }
+
+  .mgp-table-count {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background-color: var(--ds-surface-2);
+    border: 1px solid var(--ds-line-warm);
+    color: var(--ds-text-muted);
+    font-size: 0.76rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+article .table-container {
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  background-color: var(--ds-surface);
+  overflow-x: auto;
+  margin: 1rem 0 1.4rem;
+}
+
+article table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0 !important;
+  font-size: 0.88rem;
+  line-height: 1.5;
+
+  thead th {
+    background-color: var(--ds-bg);
+    color: var(--ds-text); /* ADR-029: th em chumbo 600, nunca vinho */
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 0.65rem 0.8rem;
+    border: 0;
+    border-bottom: 1px solid var(--ds-line-warm-strong);
+    text-align: left;
+  }
+
+  tbody td {
+    padding: 0.6rem 0.8rem;
+    border: 0;
+    vertical-align: top;
+    color: var(--ds-text);
+
+    &:first-child {
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  tbody tr {
+    border-bottom: 1px solid var(--ds-line-warm);
+    transition: background-color 0.12s ease;
+
+    &:last-child {
+      border-bottom: 0;
+    }
+
+    &:nth-child(even) {
+      background-color: var(--ds-zebra);
+    }
+
+    &:hover {
+      background-color: var(--mgp-surface-reading-hover);
+    }
+  }
+}
+
+/* =========================================================
+   9. CALLOUTS NA PALETA QUENTE DO DS (INCLUINDO TÍTULO E ÍCONE)
+   ========================================================= */
+.callout {
+  border-radius: var(--ds-radius-box);
+  border-width: 1px;
+  border-left-width: 3px;
+  box-shadow: none;
+  padding: 0.2rem 1rem;
+
+  &[data-callout="info"] {
+    --color: #1F3A56;
+    --border: var(--ds-info-solid-bd);
+    --bg: var(--ds-info-solid-bg);
+    background-color: var(--ds-info-solid-bg);
+    border-color: var(--ds-info-solid-bd);
+    border-left-color: var(--ds-info-fb);
+  }
+
+  &[data-callout="tip"],
+  &[data-callout="note"] {
+    --color: #725636;
+    --border: var(--ds-note-border);
+    --bg: var(--ds-note-bg);
+    background-color: var(--ds-note-bg);
+    border-color: var(--ds-note-border);
+    border-left-color: var(--ds-note-accent);
+  }
+
+  &[data-callout="success"] {
+    --color: var(--ds-success-tx);
+    --border: var(--ds-success-bd);
+    --bg: var(--ds-success-bg);
+    background-color: var(--ds-success-bg);
+    border-color: var(--ds-success-bd);
+    border-left-color: #578445;
+  }
+
+  &[data-callout="warning"],
+  &[data-callout="caution"] {
+    --color: #7A3E06;
+    --border: var(--ds-warning-bd);
+    --bg: var(--ds-warning-bg);
+    background-color: var(--ds-warning-bg);
+    border-color: var(--ds-warning-bd);
+    border-left-color: var(--ds-warning-fb);
+  }
+
+  &[data-callout="danger"],
+  &[data-callout="failure"],
+  &[data-callout="error"] {
+    --color: #7D1610;
+    --border: var(--ds-error-bd);
+    --bg: var(--ds-error-bg);
+    background-color: var(--ds-error-bg);
+    border-color: var(--ds-error-bd);
+    border-left-color: var(--ds-danger);
+  }
+}
+
+/* =========================================================
+   10. IMAGENS, LISTAGEM DE PASTAS, RODAPÉ E NOTAS DE RODAPÉ
+   ========================================================= */
+article img,
+.popover-hint img {
+  display: block;
+  margin: 1.4rem auto !important;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  box-shadow: var(--ds-shadow-card-warm);
+  background-color: #FFFFFF;
+  padding: 3px;
+  cursor: zoom-in !important;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    transform: scale(1.008);
+    box-shadow: 0 6px 18px rgba(38, 35, 34, 0.12);
+  }
+}
+
+/* Oculta listagem automática apenas nas páginas de pasta (mantém nas páginas de tags e nos popovers fora de #quartz-root!) */
+body:not([data-slug^="tags/"]) #quartz-root .page-listing {
+  display: none !important;
+}
+
+/* Estilo limpo para listagem de páginas dentro de páginas de tags e popovers de tags */
+.popover .page-listing,
+body[data-slug^="tags/"] .page-listing {
+  display: block !important;
+
+  p {
+    font-size: 0.84rem;
+    color: var(--ds-text-muted);
+    margin-bottom: 0.75rem;
+  }
+
+  ul.section-ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  li.section-li {
+    margin: 0.45rem 0;
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      padding: 0.45rem 0.65rem;
+      border-radius: var(--ds-radius-control);
+      border: 1px solid var(--ds-line-warm);
+      background-color: var(--ds-bg);
+    }
+
+    .meta {
+      display: none; /* Datas de filesystem não são relevantes neste manual */
+    }
+
+    .desc h3 {
+      margin: 0;
+      font-size: 0.9rem;
+      font-weight: 600;
+
+      a {
+        color: var(--ds-brand);
+        text-decoration: none;
+
+        &:hover {
+          color: var(--ds-brand-dark);
+          text-decoration: underline;
+        }
+      }
+    }
+
+    ul.tags {
+      margin: 0.25rem 0 0 0;
+    }
+  }
+}
+
+/* Evita linha dupla quando o Markdown já possui '---' antes das notas de rodapé */
+article hr:has(+ section.footnotes) {
+  display: none !important;
+}
+
+/* Notas de Rodapé (título já gerado em PT-BR no HTML, inclusive dentro de popovers) + ícone SVG de retorno */
+section.footnotes {
+  margin-top: 2rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ds-line-warm);
+  font-size: 0.86rem;
+  color: var(--ds-text-2);
+
+  > h2 {
+    font-size: 1.05rem !important;
+    font-weight: 600 !important;
+    color: var(--ds-subsecao-tx) !important;
+    border: none !important;
+    background: none !important;
+    padding: 0 !important;
+    margin-top: 0.5rem !important;
+    margin-bottom: 0.65rem !important;
+
+    a[role="anchor"] {
+      display: none !important;
+    }
+  }
+
+  a[data-footnote-backref] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    margin-left: 0.3rem;
+    width: 1.15rem;
+    height: 1.15rem;
+    font-size: 0 !important;
+    line-height: 0 !important;
+    text-decoration: none !important;
+    border-radius: 4px;
+    color: var(--ds-brand);
+    transition: background-color 0.14s ease, transform 0.12s ease;
+
+    &::after {
+      content: "";
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      background-color: var(--ds-brand);
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='9 14 4 9 9 4'/%3E%3Cpath d='M20 20v-7a4 4 0 0 0-4-4H4'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='9 14 4 9 9 4'/%3E%3Cpath d='M20 20v-7a4 4 0 0 0-4-4H4'/%3E%3C/svg%3E");
+      -webkit-mask-repeat: no-repeat;
+      mask-repeat: no-repeat;
+      -webkit-mask-size: contain;
+      mask-size: contain;
+      -webkit-mask-position: center;
+      mask-position: center;
+    }
+
+    &:hover {
+      background-color: var(--ds-brand-soft) !important;
+      transform: translateY(-1px);
+
+      &::after {
+        background-color: var(--ds-brand-dark);
+      }
+    }
+  }
+}
+
+/* Rodapé institucional nítido (remove opacity: 0.7 padrão do Quartz) */
+footer {
+  opacity: 1 !important;
+  border-top: 1px solid var(--ds-line-warm);
+  padding-top: 1rem;
+  margin-top: 2rem;
+  font-size: 0.83rem;
+  color: var(--ds-text-muted);
+
+  p {
+    color: var(--ds-text-muted);
+    margin-bottom: 0.55rem;
+  }
+
+  ul {
+    margin-top: 0 !important;
+  }
+
+  a {
+    color: var(--ds-petroleo) !important;
+    font-weight: 500;
+    text-decoration: none;
+
+    &:hover {
+      color: var(--ds-petroleo-hover) !important;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+}
+
+/* Popover de pré-visualização na paleta quente */
+.popover .popover-inner {
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-box);
+  box-shadow: 0 8px 24px rgba(43, 42, 41, 0.18);
+}
+
+/* =========================================================
+   11. MODAL DE ZOOM INTERATIVO (LIGHTBOX COM TOOLBAR E PAN)
+   ========================================================= */
+.quartz-zoom-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  background-color: rgba(43, 42, 41, 0.86); /* --ds-overlay-forte mais fechado */
+  backdrop-filter: blur(6px);
+  z-index: 999999;
+  cursor: zoom-out;
+
+  &.active {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .zoom-toolbar {
+    position: absolute;
+    top: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    background-color: rgba(43, 42, 41, 0.9);
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.38);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    z-index: 1000000;
+    cursor: default;
+
+    .zoom-btn {
+      background: none;
+      border: none;
+      color: #FAF9F7;
+      font-size: 1.2rem;
+      font-weight: 600;
+      width: 2.15rem;
+      height: 2.15rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 0.15s ease, transform 0.1s ease;
+      line-height: 1;
+
+      &:hover {
+        background-color: rgba(255, 255, 255, 0.16);
+        transform: scale(1.08);
+      }
+
+      &.zoom-btn-close:hover {
+        background-color: var(--ds-brand);
+        color: #FFFFFF;
+      }
+    }
+
+    #zoom-btn-reset {
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+  }
+
+  .zoom-stage {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  #quartz-zoom-img {
+    max-width: 88vw;
+    max-height: 84vh;
+    object-fit: contain;
+    border-radius: var(--ds-radius-box);
+    background-color: #FFFFFF;
+    padding: 4px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    user-select: none;
+    transition: transform 0.08s ease-out;
+  }
+}
+
+/* =========================================================
+   12. WIDGET "ESTA PÁGINA AJUDOU?" (TELEMETRIA E FEEDBACK)
+   ========================================================= */
+.page-feedback {
+  margin-top: 1.5rem;
+  padding: 0.95rem 1.15rem;
+  background-color: var(--ds-bg);
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  box-sizing: border-box;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+
+  &.is-success {
+    background-color: var(--ds-success-bg);
+    border-color: var(--ds-success-bd);
+    border-left: 3px solid #578445;
+
+    .pf-thanks {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      margin: 0 !important;
+      text-align: center;
+      color: var(--ds-success-tx);
+      font-weight: 600;
+      line-height: 1.45;
+
+      &::before {
+        content: "";
+        flex: 0 0 16px;
+        width: 16px;
+        height: 16px;
+        background-color: #578445;
+        -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 11.08V12a10 10 0 1 1-5.93-9.14'/%3E%3Cpolyline points='22 4 12 14.01 9 11.01'/%3E%3C/svg%3E");
+        mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 11.08V12a10 10 0 1 1-5.93-9.14'/%3E%3Cpolyline points='22 4 12 14.01 9 11.01'/%3E%3C/svg%3E");
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        -webkit-mask-size: contain;
+        mask-size: contain;
+      }
+    }
+  }
+
+  .pf-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+
+  .pf-question {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--ds-text);
+  }
+
+  .pf-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .pf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.36rem 0.85rem;
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--ds-text);
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-control);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+
+    &:hover {
+      border-color: var(--ds-brand);
+      color: var(--ds-brand);
+      background-color: #FFFFFF;
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--ds-gold-text);
+    }
+
+    &.pf-btn-yes:hover,
+    &.pf-btn-yes.is-selected {
+      border-color: #578445;
+      background-color: var(--ds-success-bg);
+      color: var(--ds-success-tx);
+    }
+
+    &.pf-btn-no:hover,
+    &.pf-btn-no.is-selected {
+      border-color: var(--ds-danger);
+      background-color: var(--ds-error-bg);
+      color: #7D1610;
+    }
+  }
+
+  .pf-followup {
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--ds-line-warm);
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+
+  .pf-followup-label {
+    margin: 0 0 0.55rem 0;
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: var(--ds-text-label);
+  }
+
+  .pf-reasons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .pf-chip {
+    padding: 0.3rem 0.72rem;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--ds-text);
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      border-color: var(--ds-brand);
+      color: var(--ds-brand);
+      background-color: rgba(112, 40, 38, 0.05);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--ds-gold-text);
+    }
+  }
+
+  .pf-form-link {
+    display: inline-block;
+    margin-top: 0.7rem;
+    font-size: 0.83rem;
+    font-weight: 500;
+  }
+
+  .pf-thanks {
+    margin: 0.7rem 0 0 0 !important;
+    font-size: 0.87rem;
+    font-weight: 500;
+    line-height: 1.45;
+    color: var(--ds-page-title);
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+}

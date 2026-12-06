@@ -18,3 +18,9 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+
+# Wiki Quartz (artefatos de build e conteúdo gerado)
+site/node_modules/
+site/public/
+site/content/
+**/.quartz-cache/

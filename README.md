@@ -2,7 +2,9 @@
 
 > **AVISO LEGAL:** Este repositório é uma **iniciativa independente** de organização de dados públicos em formato aberto, **sem qualquer vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ)**. O texto oficial com validade jurídica é **sempre** o publicado no [portal institucional do MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes) e no Diário Oficial Eletrônico do Ministério Público (DOe-MPRJ). Os textos das resoluções são atos oficiais de domínio público (Lei nº 9.610/1998, art. 8º, IV); a licença [MIT](./LICENSE) aplica-se exclusivamente aos scripts e à infraestrutura de automação deste projeto.
 
-Base pública, estruturada e autoatualizável das **Resoluções da Procuradoria-Geral de Justiça (GPGJ) do MPRJ** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações e sincronização automática diária via GitHub Actions.
+Base pública, estruturada e autoatualizável das **Resoluções da Procuradoria-Geral de Justiça (GPGJ) do MPRJ** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações, **wiki interativa em Quartz 4** e sincronização automática diária via GitHub Actions.
+
+- **Wiki navegável (GitHub Pages):** https://gcsimao.github.io/mprj-resolucoes-md/ *(busca full-text, grafo interativo de alterações/revogações, backlinks e filtros por status/área/tema/ano)*
 
 ---
 
@@ -84,6 +86,10 @@ python scripts/1_sync.py --full
 python scripts/2_build_md.py
 python scripts/3_link_graph.py
 python scripts/validate.py --check-idempotency
+
+# Gerar e visualizar a Wiki Quartz 4 localmente
+python scripts/4_build_wiki.py
+cd site && npm ci && node ./quartz/bootstrap-cli.mjs build --serve
 ```
 
 ### Acionar sincronização manual no GitHub Actions
