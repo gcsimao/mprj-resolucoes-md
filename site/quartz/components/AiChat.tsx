@@ -8,6 +8,7 @@ export default (() => {
   const AiChat: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
     const slug = fileData.slug ?? "index"
     const baseDir = pathToRoot(slug)
+    const pageTitle = (fileData.frontmatter?.title as string) ?? ""
 
     return (
       <div
@@ -15,6 +16,7 @@ export default (() => {
         class="ai-chat-root"
         data-base-url={baseDir}
         data-current-slug={slug}
+        data-current-title={pageTitle}
       >
         <button
           type="button"
@@ -153,7 +155,7 @@ export default (() => {
               <input
                 id="ai-model-custom"
                 type="text"
-                placeholder="Digite o ID exato do modelo (ex.: gemini-2.5-flash)"
+                placeholder="Digite o ID exato do modelo"
                 autocomplete="off"
                 hidden
               />
@@ -188,17 +190,58 @@ export default (() => {
             <span id="ai-index-status" class="ai-index-status"></span>
           </div>
 
+          <div id="ai-current-context-bar" class="ai-current-context-bar" hidden>
+            <label class="ai-checkbox-row ai-checkbox-compact">
+              <input type="checkbox" id="ai-use-current-page" checked />
+              <span class="ai-current-context-label">
+                <span class="ai-context-badge">Em tela</span>
+                <span id="ai-current-page-title">Resolução aberta</span>
+              </span>
+            </label>
+          </div>
+
           <div id="ai-chat-messages" class="ai-chat-messages" aria-live="polite"></div>
 
           <form id="ai-chat-form" class="ai-chat-form">
-            <textarea
-              id="ai-chat-input"
-              rows={2}
-              placeholder="Pergunte sobre resoluções do MPRJ (ex.: afastamento maternidade estágio, auxílio periódico, plantão forense)..."
-            ></textarea>
-            <button type="submit" id="ai-chat-send" class="ai-btn-primary">
-              Enviar
-            </button>
+            <div class="ai-composer-box" id="ai-composer-box">
+              <textarea
+                id="ai-chat-input"
+                rows={2}
+                placeholder="Pergunte sobre a resolução aberta ou sobre o acervo do MPRJ..."
+              ></textarea>
+              <div class="ai-composer-actions">
+                <button
+                  type="button"
+                  id="ai-expand-input"
+                  class="ai-composer-expand-btn"
+                  title="Expandir caixa de texto"
+                  aria-label="Expandir caixa de texto"
+                  aria-pressed="false"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polyline points="15 3 21 3 21 9" />
+                    <polyline points="9 21 3 21 3 15" />
+                    <line x1="21" y1="3" x2="14" y2="10" />
+                    <line x1="3" y1="21" x2="10" y2="14" />
+                  </svg>
+                </button>
+                <button type="submit" id="ai-chat-send" class="ai-btn-primary ai-send-btn">
+                  <span class="ai-send-label">Enviar</span>
+                  <span class="ai-btn-spinner" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
           </form>
 
           <footer class="ai-chat-disclaimer">

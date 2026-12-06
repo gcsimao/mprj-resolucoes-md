@@ -26,6 +26,7 @@ interface AiIndexPayload {
 interface ChatMessage {
   role: "user" | "assistant" | "system"
   content: string
+  loading?: boolean
   sources?: { titulo: string; slug: string; status: string }[]
 }
 
@@ -107,6 +108,7 @@ const STORAGE_KEYS = {
   history: "mprj_ai_chat_history_v1",
   isOpen: "mprj_ai_chat_open_v1",
   includeRevoked: "mprj_ai_include_revoked",
+  useCurrentPage: "mprj_ai_use_current_page",
   modelsCache: "mprj_ai_models_cache_v1",
 }
 
@@ -216,6 +218,7 @@ function formatSafeMarkdown(rawText: string, baseDir: string): string {
   safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>")
   safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
   safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>")
+  safe = safe.replace(/(^|\s)_([^_\n]+)_(?=[\s.,;:!?)]|$)/g, "$1<em>$2</em>")
 
   const blocks = safe.split(/\n{2,}/)
   return blocks
@@ -618,7 +621,15 @@ function loadHistory(): ChatMessage[] {
     const raw = sessionStorage.getItem(STORAGE_KEYS.history)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    // Remove eventuais mensagens temporárias de carregamento interrompido
+    return parsed.filter(
+      (m: any) =>
+        m &&
+        !m.loading &&
+        typeof m.content === "string" &&
+        !m.content.includes("Pesquisando normas no acervo"),
+    )
   } catch {
     return []
   }
@@ -626,10 +637,43 @@ function loadHistory(): ChatMessage[] {
 
 function saveHistory(messages: ChatMessage[]): void {
   try {
-    sessionStorage.setItem(STORAGE_KEYS.history, JSON.stringify(messages.slice(-20)))
+    const clean = messages.filter((m) => !m.loading).slice(-20)
+    sessionStorage.setItem(STORAGE_KEYS.history, JSON.stringify(clean))
   } catch {
     // Ignora cota de sessionStorage
   }
+}
+
+function isNormativeSlug(rawSlug: string): boolean {
+  const s = (rawSlug || "").replace(/^\/+|\/+$/g, "")
+  if (
+    !s ||
+    s === "index" ||
+    s === "indice" ||
+    s === "404" ||
+    s.startsWith("tags/") ||
+    s.startsWith("areas/") ||
+    s === "areas" ||
+    s.endsWith("/index") ||
+    s === "resolucoes" ||
+    s === "conjuntas" ||
+    s === "cnmp" ||
+    s === "referencia-base" ||
+    /^resolucoes\/\d{4}$/.test(s)
+  ) {
+    return false
+  }
+  return true
+}
+
+function extractCurrentPageArticleText(maxChars = 8000): string {
+  const article = document.querySelector("article")
+  if (!article) return ""
+  const text = (article.textContent || "").replace(/\s+/g, " ").trim()
+  if (text.length > maxChars) {
+    return text.slice(0, maxChars).trimEnd() + "… [texto truncado]"
+  }
+  return text
 }
 
 async function callLlmApi(params: {
@@ -719,6 +763,10 @@ function initAiChat() {
   })
 
   const baseDir = root.dataset.baseUrl || "."
+  const currentSlug = (root.dataset.currentSlug || "").replace(/^\/+|\/+$/g, "")
+  const currentTitle = (root.dataset.currentTitle || "").trim()
+  const onNormativePage = isNormativeSlug(currentSlug)
+
   const fab = document.getElementById("ai-chat-fab") as HTMLButtonElement | null
   const backdrop = document.getElementById("ai-chat-backdrop") as HTMLElement | null
   const drawer = document.getElementById("ai-chat-drawer") as HTMLElement | null
@@ -744,11 +792,17 @@ function initAiChat() {
   const testResult = document.getElementById("ai-test-result") as HTMLElement | null
 
   const includeRevokedChk = document.getElementById("ai-include-revoked") as HTMLInputElement | null
+  const currentCtxBar = document.getElementById("ai-current-context-bar") as HTMLElement | null
+  const useCurrentPageChk = document.getElementById("ai-use-current-page") as HTMLInputElement | null
+  const currentPageTitleEl = document.getElementById("ai-current-page-title") as HTMLElement | null
   const indexStatusEl = document.getElementById("ai-index-status") as HTMLElement | null
   const messagesEl = document.getElementById("ai-chat-messages") as HTMLElement | null
   const form = document.getElementById("ai-chat-form") as HTMLFormElement | null
+  const composerBox = document.getElementById("ai-composer-box") as HTMLElement | null
+  const expandInputBtn = document.getElementById("ai-expand-input") as HTMLButtonElement | null
   const input = document.getElementById("ai-chat-input") as HTMLTextAreaElement | null
   const sendBtn = document.getElementById("ai-chat-send") as HTMLButtonElement | null
+  const sendLabel = sendBtn?.querySelector(".ai-send-label") as HTMLElement | null
 
   if (!fab || !drawer || !providerSel || !modelSel || !modelCustomInput || !apiKeyInput || !messagesEl || !form || !input || !sendBtn) {
     return
@@ -939,7 +993,16 @@ function initAiChat() {
     for (const msg of history) {
       const div = document.createElement("div")
       div.className = `ai-msg ai-msg-${msg.role}`
-      div.innerHTML = formatSafeMarkdown(msg.content, baseDir)
+      if (msg.loading) {
+        div.innerHTML =
+          '<span class="ai-loading-indicator">' +
+          '<span class="ai-spinner" aria-hidden="true"></span>' +
+          '<span>Pesquisando normas e consultando a IA</span>' +
+          '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
+          "</span>"
+      } else {
+        div.innerHTML = formatSafeMarkdown(msg.content, baseDir)
+      }
       if (msg.sources && msg.sources.length > 0) {
         const srcBox = document.createElement("div")
         srcBox.className = "ai-msg-sources"
@@ -955,6 +1018,25 @@ function initAiChat() {
       messagesEl!.appendChild(div)
     }
     messagesEl!.scrollTop = messagesEl!.scrollHeight
+  }
+
+  function autoResizeInput() {
+    if (!input) return
+    if (composerBox?.classList.contains("is-expanded")) {
+      input.style.height = ""
+      return
+    }
+    input.style.height = "auto"
+    const maxPx = 150
+    input.style.height = `${Math.min(input.scrollHeight, maxPx)}px`
+  }
+
+  function setSendingState(isSending: boolean) {
+    sendBtn!.disabled = isSending
+    sendBtn!.classList.toggle("is-loading", isSending)
+    if (sendLabel) {
+      sendLabel.textContent = isSending ? "Enviando..." : "Enviar"
+    }
   }
 
   function setDrawerOpen(open: boolean) {
@@ -987,9 +1069,20 @@ function initAiChat() {
   if (includeRevokedChk) {
     includeRevokedChk.checked = sessionStorage.getItem(STORAGE_KEYS.includeRevoked) === "1"
   }
+  if (currentCtxBar) {
+    currentCtxBar.hidden = !onNormativePage
+  }
+  if (currentPageTitleEl && onNormativePage) {
+    currentPageTitleEl.textContent = currentTitle || currentSlug
+  }
+  if (useCurrentPageChk) {
+    const savedUse = sessionStorage.getItem(STORAGE_KEYS.useCurrentPage)
+    useCurrentPageChk.checked = savedUse === null ? true : savedUse === "1"
+  }
 
   renderProviderOptions(providerSel.value, true)
   renderMessages()
+  autoResizeInput()
 
   if (sessionStorage.getItem(STORAGE_KEYS.isOpen) === "1") {
     setDrawerOpen(true)
@@ -1058,6 +1151,24 @@ function initAiChat() {
 
   on(includeRevokedChk, "change", () => {
     sessionStorage.setItem(STORAGE_KEYS.includeRevoked, includeRevokedChk?.checked ? "1" : "0")
+  })
+
+  on(useCurrentPageChk, "change", () => {
+    sessionStorage.setItem(STORAGE_KEYS.useCurrentPage, useCurrentPageChk?.checked ? "1" : "0")
+  })
+
+  on(input, "input", () => {
+    autoResizeInput()
+  })
+
+  on(expandInputBtn, "click", () => {
+    if (!composerBox || !expandInputBtn) return
+    const expanded = composerBox.classList.toggle("is-expanded")
+    expandInputBtn.setAttribute("aria-pressed", String(expanded))
+    expandInputBtn.title = expanded ? "Recolher caixa de texto" : "Expandir caixa de texto"
+    expandInputBtn.setAttribute("aria-label", expanded ? "Recolher caixa de texto" : "Expandir caixa de texto")
+    autoResizeInput()
+    input.focus()
   })
 
   on(keyVisBtn, "click", () => {
@@ -1166,17 +1277,53 @@ function initAiChat() {
     }
 
     input.value = ""
-    sendBtn.disabled = true
+    if (composerBox?.classList.contains("is-expanded")) {
+      composerBox.classList.remove("is-expanded")
+      expandInputBtn?.setAttribute("aria-pressed", "false")
+    }
+    autoResizeInput()
+    setSendingState(true)
     history.push({ role: "user", content: question })
-    history.push({ role: "assistant", content: "_Pesquisando normas no acervo e consultando a IA…_" })
+    history.push({ role: "assistant", content: "", loading: true })
     renderMessages()
 
     try {
       const idx = await loadAiIndex(baseDir, indexStatusEl)
       const includeRevoked = Boolean(includeRevokedChk?.checked)
-      const { primary, related } = searchIndex(idx, question, includeRevoked, 8)
+      const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
 
-      if (primary.length === 0) {
+      const byNum = new Map<string, AiIndexItem>()
+      const bySlug = new Map<string, AiIndexItem>()
+      for (const it of idx.items) {
+        bySlug.set(it.slug, it)
+        if (it.numero && !byNum.has(it.numero)) byNum.set(it.numero, it)
+      }
+
+      const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
+      const { primary, related } = searchIndex(idx, question, includeRevoked, useCurrentPage ? 5 : 8)
+
+      // Remove duplicata se a norma em tela já apareceu na busca
+      const filteredPrimary = currentItem ? primary.filter((it) => it.slug !== currentItem.slug) : primary
+
+      // Inclui modificadoras/revogadoras da norma aberta em tela também
+      const extraRelated: AiIndexItem[] = []
+      const seenRel = new Set<string>([
+        ...(currentItem ? [currentItem.slug] : []),
+        ...filteredPrimary.map((i) => i.slug),
+        ...related.map((i) => i.slug),
+      ])
+      if (currentItem) {
+        for (const relNum of [...(currentItem.alterada_por || []), ...(currentItem.revogada_por || [])]) {
+          const rIt = byNum.get(relNum)
+          if (rIt && !seenRel.has(rIt.slug)) {
+            seenRel.add(rIt.slug)
+            extraRelated.push(rIt)
+          }
+        }
+      }
+      const allRelated = [...extraRelated, ...related].slice(0, 6)
+
+      if (!currentItem && filteredPrimary.length === 0) {
         history[history.length - 1] = {
           role: "assistant",
           content:
@@ -1187,13 +1334,40 @@ function initAiChat() {
         return
       }
 
-      const topFullTargets = primary.slice(0, 4)
+      const topFullTargets = filteredPrimary.slice(0, currentItem ? 3 : 4)
       const fullTexts = await Promise.all(
         topFullTargets.map((item) => fetchFullArticleText(baseDir, item.slug, 4500)),
       )
 
       const contextBlocks: string[] = []
-      primary.forEach((item, i) => {
+
+      // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
+      if (useCurrentPage) {
+        const liveText = extractCurrentPageArticleText(8000)
+        if (currentItem) {
+          const altBy = currentItem.alterada_por.length ? ` | Alterada por: ${currentItem.alterada_por.join(", ")}` : ""
+          const revBy = currentItem.revogada_por.length ? ` | Revogada por: ${currentItem.revogada_por.join(", ")}` : ""
+          contextBlocks.push(
+            `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
+              `### ${currentItem.titulo}\n` +
+              `- Link interno: [${currentItem.titulo}](${currentItem.slug}.html)\n` +
+              `- Status de vigência: ${currentItem.status}${altBy}${revBy}\n` +
+              `- Classificação: ${currentItem.area} / ${currentItem.tema} / ${currentItem.assunto}\n` +
+              `- Ementa: ${currentItem.ementa}\n` +
+              `- Texto integral da página aberta: ${liveText || currentItem.excerto}`,
+          )
+        } else if (liveText) {
+          contextBlocks.push(
+            `## PÁGINA ATUALMENTE ABERTA NA TELA PELO USUÁRIO\n` +
+              `### ${currentTitle || currentSlug}\n` +
+              `- Link interno: [${currentTitle || currentSlug}](${currentSlug}.html)\n` +
+              `- Texto: ${liveText}`,
+          )
+        }
+      }
+
+      // 2. Injeta as normas recuperadas pela busca
+      filteredPrimary.forEach((item, i) => {
         const fullTxt = i < fullTexts.length && fullTexts[i] ? fullTexts[i] : item.excerto
         const altBy = item.alterada_por.length ? ` | Alterada por: ${item.alterada_por.join(", ")}` : ""
         const revBy = item.revogada_por.length ? ` | Revogada por: ${item.revogada_por.join(", ")}` : ""
@@ -1207,9 +1381,9 @@ function initAiChat() {
         )
       })
 
-      if (related.length > 0) {
+      if (allRelated.length > 0) {
         contextBlocks.push("\n## Normas modificadoras/revogadoras relacionadas (vigência):")
-        for (const rel of related) {
+        for (const rel of allRelated) {
           contextBlocks.push(
             `- [${rel.titulo}](${rel.slug}.html) — status: ${rel.status} — Ementa: ${rel.ementa}`,
           )
@@ -1220,13 +1394,14 @@ function initAiChat() {
         "Você é um assistente jurídico especializado nas Resoluções do MPRJ.\n" +
         "REGRAS OBRIGATÓRIAS:\n" +
         "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
-        "2. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada ou revogada) e alerte caso exista alteração ou revogação posterior.\n" +
-        "3. Formate TODA citação de resolução como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html)).\n" +
-        "4. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
+        "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
+        "3. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada ou revogada) e alerte caso exista alteração ou revogação posterior.\n" +
+        "4. Formate TODA citação de resolução como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html)).\n" +
+        "5. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
 
       const recentTurns = history
         .slice(0, -1)
-        .filter((m): m is { role: "user" | "assistant"; content: string } => m.role === "user" || m.role === "assistant")
+        .filter((m): m is { role: "user" | "assistant"; content: string } => !m.loading && (m.role === "user" || m.role === "assistant"))
         .slice(-6)
 
       const augmentedMessages = recentTurns.map((m, idxTurn) =>
@@ -1247,7 +1422,12 @@ function initAiChat() {
         messages: augmentedMessages,
       })
 
-      const sources = [...primary.slice(0, 5), ...related.slice(0, 3)].map((it) => ({
+      const sourcesRaw = [
+        ...(currentItem ? [currentItem] : []),
+        ...filteredPrimary.slice(0, currentItem ? 3 : 5),
+        ...allRelated.slice(0, 3),
+      ]
+      const sources = sourcesRaw.map((it) => ({
         titulo: it.titulo,
         slug: it.slug,
         status: it.status,
@@ -1268,7 +1448,7 @@ function initAiChat() {
       saveHistory(history)
       renderMessages()
     } finally {
-      sendBtn.disabled = false
+      setSendingState(false)
     }
   })
 }
