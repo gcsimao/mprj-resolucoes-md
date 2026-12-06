@@ -72,3 +72,46 @@ Cada item retornado no campo JSON `result` contém metadados estruturados ricos:
 - **Incremental sem ponto cego:** como o índice JSON completo exige apenas ~29 requisições (`delta=100`), o modo `--incremental` varre todo o catálogo de metadados e baixa PDFs apenas de resoluções novas ou cujo campo `modified` ou URL do documento tenha mudado em relação a `data/state.json`.
 - **Checkpoint e idempotência:** `data/state.json` é salvo a cada download e não registra timestamps voláteis de execução quando nada muda.
 - **Restrição de GeoIP / Firewall (validada em GitHub Actions):** `www.mprj.mp.br` (`177.47.117.39`, IPv4 apenas) descarta conexões TCP vindas de runners `ubuntu-latest` do GitHub (Azure EUA — `httpx.ConnectTimeout`). Por isso `1_sync.py` suporta a variável de ambiente opcional `MPRJ_PROXY_URL` (mapeada via secret no `sync.yml`) e o repositório inclui `sincronizar.bat` para execução direta a partir de IP brasileiro com push automático.
+
+---
+
+## 6. Expansão v3 — Resoluções Conjuntas MPRJ (`conjuntas/`)
+
+- **URL oficial:** `https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/resolucoes-conjuntas-gpgj-cgmp`
+- **Data da inspeção:** 2026-12-06
+- **Plataforma:** Mesmo portal Liferay DXP 7.2 (`companyId: 20157`) e mesma API REST JSONWS `/api/jsonws/resolucoes.resolucao/get-resolucoes-busca-avancada`.
+- **Configuração do portlet React:**
+  ```json
+  {
+    "origem": "gpgjCgmp",
+    "tipoDeAto": "resolucoesConjuntas"
+  }
+  ```
+- **Escopo e volume:** **56 resoluções conjuntas** (cabe em 1 única requisição com `delta=100`), variando da **Resolução Conjunta GPGJ/CGMP nº 01/2009** até a **nº 56/2025**.
+- **Distribuição de vigência na descoberta:** `21` Vigentes e `35` Revogadas / Eficácia Exaurida.
+- **Formato e documentos:** `56/56 (100%)` possuem `textoConsolidado` em PDF (`/documents/20184/...`), além de `normaOriginal`, `publicacaoOficial`, `area`, `tema`, `assunto` e `modified`.
+- **Numeração e slug:** numeração sequencial única (`56` números distintos, `0` duplicidades). Slug adotado: `conj-0001.md` .. `conj-0056.md` (com fallback `-id-<id>` caso ocorra duplicidade futura).
+- **Estado e cache bruto:** `data/state_conjuntas.json` e `data/raw/conjuntas/`.
+
+---
+
+## 7. Expansão v3 — Atos e Normas do CNMP (`cnmp/`)
+
+- **URL oficial:** `https://www.cnmp.mp.br/portal/atos-e-normas-separador/atos-e-normas-resultados?o=l.start_date&w1=after&d1=&w2=before&d2=&t[0]=2758&t[1]=2761`
+- **Data da inspeção:** 2026-12-06
+- **Plataforma:** Portal Joomla com Smart Search server-side HTML (dispensa Playwright; 100% compatível com `httpx` + `BeautifulSoup`).
+- **Parâmetro `hash=`:** validado empiricamente que **não é obrigatório** — requisições GET sem `hash=` retornam `HTTP 200` com os mesmos resultados e paginação íntegra.
+- **Filtros de taxonomia (`t[]`):**
+  - `t[]=2758` → **Resoluções** (`344` atos, da Resolução nº 1/2005 até a Resolução nº 342/2026).
+  - `t[]=2761` → **Resoluções Conjuntas** (`19` atos, ex.: Resolução Conjunta CNJ-CNMP nº 17/2026, Resolução Conjunta PRESI-CN nº 1..3/2026).
+  - **Total combinado:** **363 atos**.
+- **Paginação:** 20 itens por página via `&start=0, 20, 40, ..., 360` (**19 páginas**). Cada item na listagem contém `<h3 class="result-title"><a href="/portal/atos-e-normas/norma/<id>/">...</a></h3>` e `<div class="descricao">`.
+- **Página de detalhe (`/portal/atos-e-normas/norma/<id>/`):**
+  - Título em `#norma h2[itemprop="name"]`, ementa em `#norma .infoDado`, campos textuais `Publicação:`, `Categoria:`, `Status:`, `Situacao:` e tabela `<table class="documentos">` (`Nome`, `Tipo`, `Formato`, `Tamanho`, `Arquivo`).
+  - **Prioridade de PDF:** (1) texto compilado/consolidado/atualizado (`texto_compilado: true`), (2) texto original da resolução (`texto_compilado: false`), evitando selecionar arquivos cujo rótulo/nome indique apenas Anexo, Tabela, Quadro, Extrato ou Publicação quando houver o texto principal da norma.
+- **Numeração e slug livre de colisão:** como `Resoluções` e `Resoluções Conjuntas` repetem números entre si e entre órgãos/anos:
+  - Resoluções CNMP: `cnmp-res-<num4>-<ano>.md` (ex.: `cnmp-res-0342-2026.md`).
+  - Resoluções Conjuntas CNMP: `cnmp-conj-<num4>-<ano>.md` (ex.: `cnmp-conj-0017-2026.md`), com fallback `-id-<cnmp_id>` se houver colisão no mesmo ano.
+- **Incremental inteligente:** varre as páginas da listagem (19 requisições leves, ~15s), baixa detalhes de atos novos ou alterados e revalida páginas de detalhe de normas CNMP já existentes quando citadas em alteração/revogação por atos recém-publicados (capturando PDFs compilados atualizados in-place ou mudança de status para `Revogado`).
+- **Estado e cache bruto:** `data/state_cnmp.json` e `data/raw/cnmp/`.
+

@@ -489,13 +489,28 @@
   padding-top: 0.45rem;
   border-top: 1px dashed var(--ds-line-warm-strong, #d4cdc4);
   font-size: 0.76rem;
+  line-height: 1.65;
   color: var(--ds-text-muted, #5f5d5b);
 
   strong {
     display: block;
-    margin-bottom: 0.2rem;
+    margin-bottom: 0.25rem;
     color: var(--ds-text-label, #706964);
   }
+}
+
+.ai-source-badge {
+  display: inline-block;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 0.05rem 0.36rem;
+  border-radius: 999px;
+  background: var(--ds-surface-2, #f3f0ec);
+  border: 1px solid var(--ds-line-warm-strong, #d4cdc4);
+  color: var(--ds-brand, #702826);
+  vertical-align: middle;
 }
 
 .ai-chat-form {

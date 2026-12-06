@@ -1,11 +1,13 @@
-"""Validador de integridade do repositório de resoluções do MPRJ.
+"""Validador de integridade multi-acervo do repositório MPRJ + CNMP.
 
 Verifica:
-  1. Frontmatter YAML válido e campos obrigatórios em 100% dos .md.
+  1. Frontmatter YAML válido e campos obrigatórios em 100% dos .md de todas as coleções ativas.
   2. Nenhum .md com corpo vazio (exceto precisa_ocr: true ou status: inexistente).
-  3. Consistência bidirecional entre altera <-> alterada_por e revoga <-> revogada_por.
-  4. Integridade de graph/relacoes.json e graph/INDICE.md (incluindo links relativos).
-  5. Idempotência opcional (--check-idempotency): reexecutar build_md + link_graph não gera diffs.
+  3. Consistência bidirecional estrita (intra e inter-coleções) entre altera <-> alterada_por
+     e revoga <-> revogada_por, sem falsos positivos entre acervos.
+  4. Links relativos válidos (./slug.md e ../<colecao>/slug.md) no corpo dos .md.
+  5. Integridade de graph/relacoes.json e graph/INDICE.md.
+  6. Idempotência opcional (--check-idempotency / --check-idempotency-with-sync).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import argparse
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -23,14 +26,15 @@ from common import (
     INDICE_PATH,
     RELACOES_PATH,
     REQUIRED_FRONTMATTER_KEYS,
-    RESOLUCOES_DIR,
     ROOT_DIR,
-    STATE_PATH,
+    active_collections,
+    collection_dir,
     iter_collection_md_files,
     load_json,
     normalize_numero,
     parse_frontmatter,
     sha256_file,
+    state_path_for,
 )
 
 VALID_STATUSES = {"vigente", "alterada", "revogada", "parcial", "inexistente"}
@@ -38,26 +42,32 @@ VALID_STATUSES = {"vigente", "alterada", "revogada", "parcial", "inexistente"}
 
 def snapshot_hashes() -> dict[str, str]:
     targets: list[Path] = []
-    targets.extend(sorted(RESOLUCOES_DIR.glob("*.md")))
-    for p in (RELACOES_PATH, INDICE_PATH, STATE_PATH, ERROS_PATH):
+    for col_key in active_collections():
+        col_dir = collection_dir(col_key)
+        if col_dir.exists():
+            targets.extend(sorted(col_dir.glob("*.md")))
+        st_path = state_path_for(col_key)
+        if st_path.exists():
+            targets.append(st_path)
+    for p in (RELACOES_PATH, INDICE_PATH, ERROS_PATH):
         if p.exists():
             targets.append(p)
     return {str(p.relative_to(ROOT_DIR)): sha256_file(p) for p in targets}
 
 
-def validate_repo() -> list[str]:
+def validate_repo() -> tuple[list[str], Counter[str]]:
     errors: list[str] = []
-    collection_files = iter_collection_md_files()
-    md_files = [p for _, _, p in collection_files]
-    if not md_files:
-        return ["Nenhum arquivo .md encontrado nas coleções configuradas."]
+    counts: Counter[str] = Counter()
+    collection_files = iter_collection_md_files(active_collections())
+    if not collection_files:
+        return ["Nenhum arquivo .md encontrado nas coleções ativas."], counts
 
-    docs_by_num: dict[str, dict[str, Any]] = {}
-    slugs_set: set[str] = set()
+    docs_by_slug: dict[str, dict[str, Any]] = {}
+    gpgj_by_num: dict[str, str] = {}
 
-    for path in md_files:
+    for col_key, col_cfg, path in collection_files:
         slug = path.stem
-        slugs_set.add(slug)
+        counts[col_key] += 1
         try:
             content = path.read_text(encoding="utf-8")
             fm, body = parse_frontmatter(content)
@@ -69,6 +79,11 @@ def validate_repo() -> list[str]:
         for key in REQUIRED_FRONTMATTER_KEYS:
             if key not in fm:
                 errors.append(f"[{slug}] Campo obrigatório ausente no frontmatter: '{key}'")
+        if col_key != "gpgj":
+            if fm.get("colecao") != col_key:
+                errors.append(f"[{slug}] Campo 'colecao' esperado '{col_key}', encontrado '{fm.get('colecao')}'")
+            if not fm.get("tipo_ato"):
+                errors.append(f"[{slug}] Campo 'tipo_ato' ausente no frontmatter")
 
         status = str(fm.get("status") or "")
         if status not in VALID_STATUSES:
@@ -81,79 +96,116 @@ def validate_repo() -> list[str]:
         # 2. Corpo não vazio (exceto precisa_ocr: true ou status: inexistente)
         precisa_ocr = bool(fm.get("precisa_ocr", False))
         if not precisa_ocr and status != "inexistente":
-            # Remove título H1 e blockquote de situação para verificar corpo efetivo
             body_stripped = re.sub(r"^# .+$", "", body, count=1, flags=re.MULTILINE)
             body_stripped = re.sub(r"^>\s*\*\*Situação normativa:\*\*.*$", "", body_stripped, flags=re.MULTILINE)
             if len(body_stripped.strip()) < 30:
                 errors.append(f"[{slug}] Corpo Markdown vazio ou curto demais sem precisa_ocr=true")
 
-        # Verifica links relativos ./res-*.md no corpo
-        for link_m in re.finditer(r"\(\./(res-[^)]+\.md)\)", body):
-            target_md = RESOLUCOES_DIR / link_m.group(1)
+        # Verifica links relativos ./slug.md e ../<dir>/slug.md no corpo
+        for link_m in re.finditer(r"\((\./[a-z0-9-]+\.md|\.\./(?:resolucoes|conjuntas|cnmp)/[a-z0-9-]+\.md)\)", body):
+            target_md = (path.parent / link_m.group(1)).resolve()
             if not target_md.exists():
-                errors.append(f"[{slug}] Link relativo quebrado: ./{link_m.group(1)}")
+                errors.append(f"[{slug}] Link relativo quebrado: {link_m.group(1)}")
 
         num = normalize_numero(str(fm.get("numero") or ""))
-        if num and num not in docs_by_num:
-            docs_by_num[num] = {"slug": slug, "fm": fm}
+        docs_by_slug[slug] = {"slug": slug, "colecao": col_key, "numero": num, "fm": fm}
+        if col_key == "gpgj" and num and num not in gpgj_by_num:
+            gpgj_by_num[num] = slug
 
-    # 3. Consistência bidirecional
-    for num, info in docs_by_num.items():
+    def resolve_ref(ref: str, src_col: str) -> str | None:
+        if ref in docs_by_slug:
+            return ref
+        if src_col == "gpgj":
+            return gpgj_by_num.get(normalize_numero(ref))
+        return None
+
+    def expected_backref(src_slug: str, tgt_slug: str) -> str:
+        src_doc = docs_by_slug[src_slug]
+        tgt_doc = docs_by_slug[tgt_slug]
+        if tgt_doc["colecao"] == "gpgj" and src_doc["colecao"] == "gpgj":
+            return src_doc["numero"]
+        return src_slug
+
+    # 3. Consistência bidirecional estrita (intra e inter-coleções)
+    for slug, info in docs_by_slug.items():
+        col = info["colecao"]
+        num = info["numero"]
         fm = info["fm"]
-        slug = info["slug"]
+        # Evita checar duplicatas históricas secundárias de GPGJ como origem distinta
+        if col == "gpgj" and num and gpgj_by_num.get(num) != slug:
+            continue
 
-        for target in fm.get("altera", []):
-            t = normalize_numero(str(target))
-            if t in docs_by_num:
-                t_alt_by = {normalize_numero(str(x)) for x in docs_by_num[t]["fm"].get("alterada_por", [])}
-                if num not in t_alt_by:
-                    errors.append(f"[{slug}] Inconsistência bidirecional: {num} está em altera->{t}, mas {num} não está em alterada_por de {t}")
+        for target_ref in fm.get("altera", []):
+            tgt_slug = resolve_ref(str(target_ref), col)
+            if tgt_slug:
+                tgt_fm = docs_by_slug[tgt_slug]["fm"]
+                tgt_alt_by = {str(x) for x in tgt_fm.get("alterada_por", [])}
+                exp = expected_backref(slug, tgt_slug)
+                if exp not in tgt_alt_by:
+                    errors.append(
+                        f"[{slug}] Inconsistência bidirecional: altera->{tgt_slug}, mas '{exp}' não está em alterada_por de {tgt_slug}"
+                    )
 
-        for src in fm.get("alterada_por", []):
-            s = normalize_numero(str(src))
-            if s not in docs_by_num:
-                errors.append(f"[{slug}] alterada_por referencia norma inexistente na base: {s}")
+        for src_ref in fm.get("alterada_por", []):
+            src_slug = resolve_ref(str(src_ref), col)
+            if not src_slug:
+                errors.append(f"[{slug}] alterada_por referencia norma inexistente na base: {src_ref}")
             else:
-                s_alt = {normalize_numero(str(x)) for x in docs_by_num[s]["fm"].get("altera", [])}
-                if num not in s_alt:
-                    errors.append(f"[{slug}] Inconsistência bidirecional: {s} está em alterada_por de {num}, mas {num} não está em altera de {s}")
+                src_fm = docs_by_slug[src_slug]["fm"]
+                src_alt = {str(x) for x in src_fm.get("altera", [])}
+                exp = expected_backref(slug, src_slug)
+                if exp not in src_alt:
+                    errors.append(
+                        f"[{slug}] Inconsistência bidirecional: {src_slug} em alterada_por, mas '{exp}' não está em altera de {src_slug}"
+                    )
 
-        for target in fm.get("revoga", []):
-            t = normalize_numero(str(target))
-            if t in docs_by_num:
-                t_rev_by = {normalize_numero(str(x)) for x in docs_by_num[t]["fm"].get("revogada_por", [])}
-                if num not in t_rev_by:
-                    errors.append(f"[{slug}] Inconsistência bidirecional: {num} está em revoga->{t}, mas {num} não está em revogada_por de {t}")
+        for target_ref in fm.get("revoga", []):
+            tgt_slug = resolve_ref(str(target_ref), col)
+            if tgt_slug:
+                tgt_fm = docs_by_slug[tgt_slug]["fm"]
+                tgt_rev_by = {str(x) for x in tgt_fm.get("revogada_por", [])}
+                exp = expected_backref(slug, tgt_slug)
+                if exp not in tgt_rev_by:
+                    errors.append(
+                        f"[{slug}] Inconsistência bidirecional: revoga->{tgt_slug}, mas '{exp}' não está em revogada_por de {tgt_slug}"
+                    )
 
-        for src in fm.get("revogada_por", []):
-            s = normalize_numero(str(src))
-            if s not in docs_by_num:
-                errors.append(f"[{slug}] revogada_por referencia norma inexistente na base: {s}")
+        for src_ref in fm.get("revogada_por", []):
+            src_slug = resolve_ref(str(src_ref), col)
+            if not src_slug:
+                errors.append(f"[{slug}] revogada_por referencia norma inexistente na base: {src_ref}")
             else:
-                s_rev = {normalize_numero(str(x)) for x in docs_by_num[s]["fm"].get("revoga", [])}
-                if num not in s_rev:
-                    errors.append(f"[{slug}] Inconsistência bidirecional: {s} está em revogada_por de {num}, mas {num} não está em revoga de {s}")
+                src_fm = docs_by_slug[src_slug]["fm"]
+                src_rev = {str(x) for x in src_fm.get("revoga", [])}
+                exp = expected_backref(slug, src_slug)
+                if exp not in src_rev:
+                    errors.append(
+                        f"[{slug}] Inconsistência bidirecional: {src_slug} em revogada_por, mas '{exp}' não está em revoga de {src_slug}"
+                    )
 
     # 4. Integridade de graph/relacoes.json e graph/INDICE.md
+    total_files = len(collection_files)
     if not RELACOES_PATH.exists():
         errors.append("graph/relacoes.json não encontrado.")
     else:
         rel = load_json(RELACOES_PATH, {})
-        if rel.get("total_resolucoes") != len(md_files):
-            errors.append(f"graph/relacoes.json reporta {rel.get('total_resolucoes')} resoluções, mas existem {len(md_files)} arquivos .md.")
+        if rel.get("total_resolucoes") != total_files:
+            errors.append(
+                f"graph/relacoes.json reporta {rel.get('total_resolucoes')} atos, mas existem {total_files} arquivos .md."
+            )
 
     if not INDICE_PATH.exists():
         errors.append("graph/INDICE.md não encontrado.")
     else:
         indice_text = INDICE_PATH.read_text(encoding="utf-8")
-        indice_links = re.findall(r"\(\.\./resolucoes/([^)]+\.md)\)", indice_text)
-        if len(indice_links) != len(md_files):
-            errors.append(f"graph/INDICE.md contém {len(indice_links)} links, esperado {len(md_files)}.")
-        for fname in indice_links:
-            if not (RESOLUCOES_DIR / fname).exists():
-                errors.append(f"graph/INDICE.md aponta para arquivo inexistente: ../resolucoes/{fname}")
+        indice_links = re.findall(r"\(\.\./((?:resolucoes|conjuntas|cnmp)/[^)]+\.md)\)", indice_text)
+        if len(indice_links) != total_files:
+            errors.append(f"graph/INDICE.md contém {len(indice_links)} links, esperado {total_files}.")
+        for rel_path in indice_links:
+            if not (ROOT_DIR / rel_path).exists():
+                errors.append(f"graph/INDICE.md aponta para arquivo inexistente: ../{rel_path}")
 
-    return errors
+    return errors, counts
 
 
 def check_idempotency(include_sync: bool = False) -> list[str]:
@@ -161,7 +213,7 @@ def check_idempotency(include_sync: bool = False) -> list[str]:
     py = sys.executable
     cmds = []
     if include_sync:
-        cmds.append([py, str(ROOT_DIR / "scripts" / "1_sync.py"), "--incremental"])
+        cmds.append([py, str(ROOT_DIR / "scripts" / "1_sync.py"), "--collection", "all", "--incremental"])
     cmds.append([py, str(ROOT_DIR / "scripts" / "2_build_md.py")])
     cmds.append([py, str(ROOT_DIR / "scripts" / "3_link_graph.py")])
 
@@ -180,7 +232,7 @@ def check_idempotency(include_sync: bool = False) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Valida integridade e idempotência do repositório.")
+    parser = argparse.ArgumentParser(description="Valida integridade e idempotência do repositório multi-acervo.")
     parser.add_argument(
         "--check-idempotency",
         action="store_true",
@@ -189,24 +241,25 @@ def main() -> int:
     parser.add_argument(
         "--check-idempotency-with-sync",
         action="store_true",
-        help="Reexecuta 1_sync.py --incremental + build_md + link_graph e falha se qualquer arquivo mudar.",
+        help="Reexecuta 1_sync.py --collection all --incremental + build_md + link_graph e falha se qualquer arquivo mudar.",
     )
     args = parser.parse_args()
 
-    errors = validate_repo()
+    errors, counts = validate_repo()
     if not errors and (args.check_idempotency or args.check_idempotency_with_sync):
         errors.extend(check_idempotency(include_sync=args.check_idempotency_with_sync))
 
-    md_count = len(list(RESOLUCOES_DIR.glob("*.md")))
+    total_md = sum(counts.values())
+    breakdown = ", ".join(f"{k}={counts.get(k, 0)}" for k in active_collections())
     if errors:
-        print(f"VALIDAÇÃO FALHOU ({len(errors)} erro(s) em {md_count} resoluções):", flush=True)
+        print(f"VALIDAÇÃO FALHOU ({len(errors)} erro(s) em {total_md} atos [{breakdown}]):", flush=True)
         for err in errors[:50]:
             print(f"  - {err}", flush=True)
         if len(errors) > 50:
             print(f"  ... e mais {len(errors) - 50} erro(s).", flush=True)
         return 1
 
-    print(f"VALIDAÇÃO OK! {md_count} resoluções verificadas com 0 erros.", flush=True)
+    print(f"VALIDAÇÃO OK! {total_md} atos verificados ({breakdown}) com 0 erros.", flush=True)
     return 0
 
 

@@ -31,34 +31,41 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Sincronização incremental (API JSONWS + PDFs novos/atualizados)
+      - name: Sincronização incremental multi-acervo (MPRJ GPGJ, Conjuntas e CNMP)
         id: sync_step
         env:
           MPRJ_PROXY_URL: ${{ secrets.MPRJ_PROXY_URL }}
         run: |
           set +e
-          python scripts/1_sync.py --incremental 2>&1 | tee /tmp/sync.log
+          python scripts/1_sync.py --collection all --incremental 2>&1 | tee /tmp/sync.log
           rc=${PIPESTATUS[0]}
           set -e
-          if [ "$rc" -ne 0 ]; then
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::Timeout de conexão em todas as fontes a partir do runner do GitHub. O site já publicado permanece intacto. Use sincronizar.bat localmente ou configure o secret MPRJ_PROXY_URL."
+            echo "skipped_network=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$rc" -ne 0 ]; then
             if grep -qE "ConnectTimeout|timed out" /tmp/sync.log; then
-              echo "::warning::Timeout de conexão ao portal www.mprj.mp.br a partir do runner do GitHub (bloqueio provável de GeoIP/firewall para IPs de nuvem fora do Brasil). O site já publicado permanece intacto. Use sincronizar.bat localmente ou configure o secret MPRJ_PROXY_URL."
+              echo "::warning::Timeout de conexão detectado durante o sync. O site já publicado permanece intacto."
               echo "skipped_network=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             exit "$rc"
           fi
+          if grep -q "failed_network=[1-9]" /tmp/sync.log; then
+            echo "::warning::Uma ou mais coleções do MPRJ sofreram timeout de rede/GeoIP no runner do GitHub, mas o CNMP foi sincronizado normalmente com isolamento de falhas."
+          fi
           echo "skipped_network=false" >> "$GITHUB_OUTPUT"
 
       - name: Converter documentos novos ou alterados para Markdown
         if: steps.sync_step.outputs.skipped_network != 'true'
-        run: python scripts/2_build_md.py
+        run: python scripts/2_build_md.py --collection all
 
       - name: Atualizar grafo bidirecional e índice
         if: steps.sync_step.outputs.skipped_network != 'true'
         run: python scripts/3_link_graph.py
 
-      - name: Gerar índice IA (validação)
+      - name: Gerar índice IA (validação — mantido fora do Git)
         if: steps.sync_step.outputs.skipped_network != 'true'
         run: python scripts/4_build_ai_index.py
 
@@ -71,10 +78,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json && [ -z "$(git ls-files --others --exclude-standard resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json)" ]; then
+          PATHS="resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json"
+          if git diff --quiet -- $PATHS && [ -z "$(git ls-files --others --exclude-standard -- $PATHS)" ]; then
             echo "Nenhuma alteração detectada."
             exit 0
           fi
-          git add resolucoes/ conjuntas/ cnmp/ referencia-base/ graph/ data/state.json data/erros.json
-          git commit -m "chore(sync): atualiza resoluções GPGJ do MPRJ ($(TZ=America/Sao_Paulo date +%Y-%m-%d))"
+          git add -- $PATHS
+          git commit -m "chore(sync): atualiza acervos MPRJ e CNMP ($(TZ=America/Sao_Paulo date +%Y-%m-%d))"
           git push

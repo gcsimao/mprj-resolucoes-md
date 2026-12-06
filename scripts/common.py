@@ -24,37 +24,82 @@ COLLECTIONS: dict[str, dict[str, Any]] = {
         "dir": "resolucoes",
         "slug_prefix": "res",
         "label": "Resoluções GPGJ",
+        "tipo_ato_default": "Resolução GPGJ",
         "origem_api": ["gpgj"],
+        "tipo_de_ato_api": [],
+        "state_file": "state.json",
+        "raw_subdir": "",
         "group_by_year": True,
+        "enabled": True,
     },
     "conjuntas": {
         "dir": "conjuntas",
         "slug_prefix": "conj",
-        "label": "Resoluções Conjuntas",
-        "origem_api": ["gpgjCgmp", "gpgjPre"],
+        "label": "Resoluções Conjuntas MPRJ",
+        "tipo_ato_default": "Resolução Conjunta GPGJ/CGMP",
+        "origem_api": ["gpgjCgmp"],
+        "tipo_de_ato_api": ["resolucoesConjuntas"],
+        "state_file": "state_conjuntas.json",
+        "raw_subdir": "conjuntas",
         "group_by_year": True,
+        "enabled": True,
     },
     "cnmp": {
         "dir": "cnmp",
         "slug_prefix": "cnmp",
-        "label": "Resoluções CNMP",
+        "label": "Atos do CNMP",
+        "tipo_ato_default": "Resolução CNMP",
         "origem_api": None,
-        "group_by_year": False,
+        "tipo_de_ato_api": None,
+        "state_file": "state_cnmp.json",
+        "raw_subdir": "cnmp",
+        "group_by_year": True,
+        "enabled": True,
     },
     "referencia": {
         "dir": "referencia-base",
         "slug_prefix": "ref",
         "label": "Legislação Estruturante",
+        "tipo_ato_default": "Legislação Estruturante",
         "origem_api": None,
+        "tipo_de_ato_api": None,
+        "state_file": "state_referencia.json",
+        "raw_subdir": "referencia-base",
         "group_by_year": False,
+        "enabled": False,
     },
 }
 
 
-def iter_collection_md_files() -> list[tuple[str, dict[str, Any], Path]]:
-    """Itera sobre todos os arquivos normativos .md de todas as coleções (ignorando index.md)."""
+def active_collections() -> list[str]:
+    """Retorna chaves das coleções ativas em ordem determinística."""
+    return [k for k, v in COLLECTIONS.items() if v.get("enabled")]
+
+
+def state_path_for(col_key: str) -> Path:
+    """Retorna o caminho do arquivo de state JSON para uma coleção."""
+    return DATA_DIR / str(COLLECTIONS[col_key]["state_file"])
+
+
+def raw_dir_for(col_key: str) -> Path:
+    """Retorna o diretório de arquivos brutos (PDF/HTML) de uma coleção."""
+    sub = str(COLLECTIONS[col_key].get("raw_subdir") or "").strip()
+    return (RAW_DIR / sub) if sub else RAW_DIR
+
+
+def collection_dir(col_key: str) -> Path:
+    """Retorna o diretório raiz dos arquivos .md de uma coleção."""
+    return ROOT_DIR / str(COLLECTIONS[col_key]["dir"])
+
+
+def iter_collection_md_files(collections: list[str] | None = None) -> list[tuple[str, dict[str, Any], Path]]:
+    """Itera sobre todos os arquivos normativos .md das coleções (ignorando index.md)."""
     results: list[tuple[str, dict[str, Any], Path]] = []
-    for col_key, col_cfg in COLLECTIONS.items():
+    target_keys = collections if collections is not None else list(COLLECTIONS.keys())
+    for col_key in target_keys:
+        col_cfg = COLLECTIONS.get(col_key)
+        if not col_cfg:
+            continue
         col_dir = ROOT_DIR / col_cfg["dir"]
         if not col_dir.exists():
             continue
@@ -71,9 +116,17 @@ INDICE_PATH = GRAPH_DIR / "INDICE.md"
 
 BASE_URL = "https://www.mprj.mp.br"
 PORTAL_URL = f"{BASE_URL}/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes"
+CONJUNTAS_PORTAL_URL = f"{BASE_URL}/servicos/consulta-juridica/resolucoes/resolucoes-conjuntas-gpgj-cgmp"
+CNMP_BASE_URL = "https://www.cnmp.mp.br"
+CNMP_RESULTS_URL = (
+    f"{CNMP_BASE_URL}/portal/atos-e-normas-separador/atos-e-normas-resultados"
+    "?o=l.start_date&w1=after&d1=&w2=before&d2=&t[0]=2758&t[1]=2761"
+)
 USER_AGENT = "MPRJ-Resolucoes-MD-Bot/1.0 (+https://github.com/gcsimao/mprj-resolucoes-md)"
 
 FRONTMATTER_KEY_ORDER = [
+    "colecao",
+    "tipo_ato",
     "numero",
     "ano",
     "data_publicacao",
@@ -114,6 +167,9 @@ def ensure_dirs() -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     RESOLUCOES_DIR.mkdir(parents=True, exist_ok=True)
     GRAPH_DIR.mkdir(parents=True, exist_ok=True)
+    for col_key in active_collections():
+        collection_dir(col_key).mkdir(parents=True, exist_ok=True)
+        raw_dir_for(col_key).mkdir(parents=True, exist_ok=True)
 
 
 def normalize_numero(raw_num: str) -> str:
@@ -137,6 +193,117 @@ def slug_for_numero(numero: str, fallback_id: Any = None, prefix: str = "res") -
             base = f"{prefix}-{digits:04d}"
             return f"{base}-{suffix}" if suffix else base
     return f"{prefix}-id-{fallback_id}"
+
+
+def slug_for_cnmp(categoria: str, numero: str, ano: int | None, fallback_id: Any = None) -> str:
+    """Gera slug livre de colisão para atos do CNMP (cnmp-res-XXXX-AAAA / cnmp-conj-XXXX-AAAA)."""
+    cat_low = (categoria or "").lower()
+    prefix = "cnmp-conj" if "conjunt" in cat_low else "cnmp-res"
+    if numero:
+        norm = normalize_numero(numero)
+        m = re.match(r"^(\d+)(.*)$", norm)
+        if m:
+            digits = int(m.group(1))
+            suffix = re.sub(r"[^a-z0-9-]+", "-", m.group(2).lower()).strip("-")
+            base = f"{prefix}-{digits:04d}"
+            if suffix:
+                base = f"{base}-{suffix}"
+            if ano:
+                return f"{base}-{ano}"
+            return base
+    return f"{prefix}-id-{fallback_id}"
+
+
+PT_MONTHS = {
+    "janeiro": 1,
+    "fevereiro": 2,
+    "marco": 3,
+    "março": 3,
+    "abril": 4,
+    "maio": 5,
+    "junho": 6,
+    "julho": 7,
+    "agosto": 8,
+    "setembro": 9,
+    "outubro": 10,
+    "novembro": 11,
+    "dezembro": 12,
+}
+
+
+def parse_pt_date_extenso(text: str | None) -> str | None:
+    """Converte data em português ('27 de outubro de 2026', '1º de maio de 2019' ou '16/11/2026') para YYYY-MM-DD."""
+    if not text:
+        return None
+    s = str(text).strip()
+    m_br = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", s)
+    if m_br:
+        d, mo, y = int(m_br.group(1)), int(m_br.group(2)), int(m_br.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    m_ext = re.search(
+        r"\b(\d{1,2})[º°]?\s+de\s+([a-zç]+)\s+de\s+(\d{4})\b",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_ext:
+        d = int(m_ext.group(1))
+        mo = PT_MONTHS.get(m_ext.group(2).lower())
+        y = int(m_ext.group(3))
+        if mo and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    return None
+
+
+def parse_cnmp_titulo_metadata(titulo: str, categoria: str = "", publicacao: str = "") -> dict[str, Any]:
+    """Extrai numero, ano, data_ato, data_publicacao e tipo_ato de um ato do CNMP."""
+    titulo = re.sub(r"\s+", " ", (titulo or "").replace("\xa0", " ")).strip()
+    numero = ""
+    m_num = re.search(
+        r"n[º°o\.]*\s*([\d\.]+(?:\s*-\s*[A-Za-z])?)",
+        titulo,
+        flags=re.IGNORECASE,
+    )
+    if m_num:
+        numero = normalize_numero(m_num.group(1))
+
+    data_ato = parse_pt_date_extenso(titulo) or ""
+    # Na linha de Publicação do CNMP, prioriza "edição de DD/MM/AAAA" ou qualquer data
+    data_pub = ""
+    if publicacao:
+        m_ed = re.search(r"edi[çc][ãa]o\s+de\s+(\d{1,2}/\d{1,2}/\d{4})", publicacao, flags=re.IGNORECASE)
+        if m_ed:
+            data_pub = parse_pt_date_extenso(m_ed.group(1)) or ""
+        if not data_pub:
+            data_pub = parse_pt_date_extenso(publicacao) or ""
+    if not data_pub:
+        data_pub = data_ato
+
+    ano: int | None = None
+    if data_ato:
+        ano = int(data_ato[:4])
+    else:
+        m_slash_yr = re.search(r"/\s*(19\d{2}|20\d{2})\b", titulo)
+        if m_slash_yr:
+            ano = int(m_slash_yr.group(1))
+        elif data_pub:
+            ano = int(data_pub[:4])
+        else:
+            m_year = re.search(r"\b(19\d{2}|20\d{2})\b", titulo)
+            if m_year:
+                ano = int(m_year.group(1))
+
+    is_conjunta = "conjunt" in (categoria or "").lower() or "conjunt" in titulo.lower()
+    tipo_ato = "Resolução Conjunta CNMP" if is_conjunta else "Resolução CNMP"
+
+    return {
+        "numero": numero,
+        "ano": ano,
+        "data_ato": data_ato,
+        "data_publicacao": data_pub,
+        "tipo_ato": tipo_ato,
+        "is_conjunta": is_conjunta,
+    }
 
 
 def format_numero_br(numero: str) -> str:
@@ -299,10 +466,16 @@ def dump_frontmatter(fm: dict[str, Any], body: str) -> str:
 
 
 def map_portal_situacao(situacao_portal: str | None) -> str:
-    """Mapeia a situação oficial da API do MPRJ para o status base."""
+    """Mapeia a situação oficial (MPRJ ou CNMP) para o status base."""
     s = (situacao_portal or "").strip().lower()
+    if not s:
+        return "vigente"
     if "inexistente" in s:
         return "inexistente"
-    if "revogada" in s or "exaurida" in s:
+    if "não consta revogação" in s or "nao consta revogacao" in s:
+        return "vigente"
+    if s == "vigente" or s.startswith("vigente"):
+        return "vigente"
+    if "revogad" in s or "exaurida" in s or "sem efeito" in s or "cancelad" in s:
         return "revogada"
     return "vigente"

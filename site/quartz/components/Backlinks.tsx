@@ -29,7 +29,7 @@ function isHubOrIndexSlug(rawSlug: string): boolean {
     s === "referencia-base" ||
     s.endsWith("/index") ||
     /^areas\/.+/.test(s) ||
-    /^resolucoes\/\d{4}(?:\/index)?$/.test(s) ||
+    /^(?:resolucoes|conjuntas|cnmp)\/\d{4}(?:\/index)?$/.test(s) ||
     /^anos(?:\/\d{4})?(?:\/index)?$/.test(s)
   )
 }

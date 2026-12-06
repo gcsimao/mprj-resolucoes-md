@@ -1,10 +1,19 @@
-# Resoluções GPGJ do MPRJ em Markdown
+# Acervo Normativo MPRJ + CNMP em Markdown
 
-> **AVISO LEGAL:** Este repositório é uma **iniciativa independente** de organização de dados públicos em formato aberto, **sem qualquer vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ)**, desenvolvido por **Gustavo C. Simão**. O texto oficial com validade jurídica é **sempre** o publicado no [portal institucional do MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes) e no Diário Oficial Eletrônico do Ministério Público (DOe-MPRJ). Os textos das resoluções são atos oficiais de domínio público (Lei nº 9.610/1998, art. 8º, IV); a licença [MIT](./LICENSE) aplica-se exclusivamente aos scripts e à infraestrutura de automação deste projeto.
+> **AVISO LEGAL:** Este repositório é uma **iniciativa independente** de organização de dados públicos em formato aberto, **sem qualquer vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ) nem com o Conselho Nacional do Ministério Público (CNMP)**, desenvolvido por **Gustavo C. Simão**. O texto oficial com validade jurídica é **sempre** o publicado nos portais oficiais do [MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes), do [CNMP](https://www.cnmp.mp.br/portal/atos-e-normas-separador/atos-e-normas) e nos respectivos Diários Oficiais. Os textos das normas são atos oficiais de domínio público (Lei nº 9.610/1998, art. 8º, IV); a licença [MIT](./LICENSE) aplica-se exclusivamente aos scripts e à infraestrutura de automação deste projeto.
 
-Base pública, estruturada e autoatualizável das **Resoluções da Procuradoria-Geral de Justiça (GPGJ) do MPRJ** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações, **wiki interativa em Quartz 4 com Assistente IA (BYOK)** e pipelines automatizados via GitHub Actions.
+Base pública, estruturada e autoatualizável reunindo **três acervos oficiais integrados** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações sem falsos positivos entre coleções, **wiki interativa em Quartz 4 com links internos cruzados e Assistente IA (BYOK)** e pipelines de atualização diária via GitHub Actions:
 
-- **Wiki navegável (GitHub Pages):** https://gcsimao.github.io/mprj-resolucoes-md/ *(busca full-text, grafo local otimizado de alterações/revogações, backlinks limpos, filtros por status/área/tema/ano e Chat IA com chave própria)*
+- **Wiki navegável (GitHub Pages):** https://gcsimao.github.io/mprj-resolucoes-md/ *(busca full-text, grafo local otimizado, backlinks limpos, filtros por acervo/status/área/tema/ano e Chat IA com chave própria)*
+
+### Acervos Integrados
+
+| Acervo | Pasta | Padrão de Slug | Fonte Oficial |
+|---|---|---|---|
+| **Resoluções GPGJ (MPRJ)** | `resolucoes/` | `res-0001.md` .. `res-2814.md` | [Consulta de Resoluções MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes) |
+| **Resoluções Conjuntas GPGJ/CGMP (MPRJ)** | `conjuntas/` | `conj-0001.md` .. `conj-0056.md` | [Resoluções Conjuntas MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/resolucoes-conjuntas-gpgj-cgmp) |
+| **Atos e Normas do CNMP** *(Resoluções e Resoluções Conjuntas)* | `cnmp/` | `cnmp-res-XXXX-AAAA.md` / `cnmp-conj-XXXX-AAAA.md` | [Atos e Normas do CNMP](https://www.cnmp.mp.br/portal/atos-e-normas-separador/atos-e-normas) |
+| **Legislação Estruturante** *(em preparação)* | `referencia-base/` | `ref-*.md` | CF/88, Lei 8.625/93, LC 106/03 |
 
 ---
 
@@ -13,38 +22,41 @@ Base pública, estruturada e autoatualizável das **Resoluções da Procuradoria
 ```text
 .
 ├── .github/workflows/
-│   ├── sync.yml                 # Sincronização diária (seg–sex às 09:00 BRT)
+│   ├── sync.yml                 # Sincronização diária unificada (seg–sex às 09:00 BRT, --collection all)
 │   └── deploy.yml               # Build otimizado do Quartz 4 + deploy no GitHub Pages
-├── docs/DISCOVERY.md            # Diagnóstico técnico da API Liferay JSONWS do MPRJ
+├── docs/DISCOVERY.md            # Diagnóstico técnico das APIs/portais do MPRJ e do CNMP
 ├── data/
-│   ├── state.json               # Índice mestre (metadados, URLs, SHA-256, checkpoint)
+│   ├── state.json               # Índice mestre GPGJ (metadados, URLs, SHA-256, checkpoint)
+│   ├── state_conjuntas.json     # Índice mestre Resoluções Conjuntas MPRJ
+│   ├── state_cnmp.json          # Índice mestre Atos e Normas do CNMP
 │   └── erros.json               # Registro de falhas de download ou PDFs que exigem OCR
 ├── resolucoes/                  # Resoluções GPGJ (res-0001.md .. res-2814.md)
-├── conjuntas/                   # Resoluções Conjuntas GPGJ/CGMP, GPGJ/PRE (em preparação: conj-XXXX.md)
-├── cnmp/                        # Resoluções do CNMP (em preparação: cnmp-XXXX.md)
-├── referencia-base/             # Legislação estruturante — CF/88, Lei 8.625/93, LC 106/03 (em preparação)
+├── conjuntas/                   # Resoluções Conjuntas GPGJ/CGMP (conj-0001.md .. conj-0056.md)
+├── cnmp/                        # Resoluções e Resoluções Conjuntas do CNMP (cnmp-res-*/cnmp-conj-*)
+├── referencia-base/             # Legislação estruturante (em preparação)
 ├── graph/
-│   ├── INDICE.md                # Tabela única (mais recente → mais antiga) com taxonomia
-│   └── relacoes.json            # Grafo completo (nós e arestas altera/revoga)
+│   ├── INDICE.md                # Tabela unificada multi-acervo com taxonomia
+│   └── relacoes.json            # Grafo completo (nós por slug e arestas altera/revoga)
 ├── site/                        # Quartz 4 (Design System MGP Pro, Graph Local, Chat IA BYOK)
 ├── iniciar.bat                  # Atalho Windows para abrir a wiki em http://localhost:8080
-├── sincronizar.bat              # Atalho Windows para sincronizar localmente e fazer push
+├── sincronizar.bat              # Atalho Windows para sincronizar os 3 acervos e fazer push
 └── scripts/
-    ├── common.py                # Registro central COLLECTIONS, YAML, slugs e normalização
-    ├── 1_sync.py                # Coleta via API JSONWS (--collection gpgj|conjuntas)
+    ├── common.py                # Registro central COLLECTIONS, YAML, slugs e parsers de datas
+    ├── 1_sync.py                # Coleta multi-acervo (--collection gpgj|conjuntas|cnmp|all)
     ├── 2_build_md.py            # Conversão PDF/HTML → Markdown estruturado (pymupdf4llm)
-    ├── 3_link_graph.py          # Grafo bidirecional de vigência + geração de graph/*
-    ├── 4_build_ai_index.py      # Gera static/ai-index.json compacto para o Chat IA (RAG)
-    ├── 4_build_wiki.py          # Gera site/content/ com links internos, pílulas e callouts
-    └── validate.py              # Validação de YAML, corpo, bidirecionalidade e idempotência
+    ├── 3_link_graph.py          # Grafo bidirecional consciente da coleção + geração de graph/*
+    ├── 4_build_ai_index.py      # Gera static/ai-index.json (gitignored) para o Chat IA (RAG)
+    ├── 4_build_wiki.py          # Gera site/content/ com links cruzados internos, pílulas e callouts
+    └── validate.py              # Validação multi-acervo de YAML, corpo, bidirecionalidade e idempotência
 ```
 
-### Frontmatter, Grafo Local e Backlinks
+### Frontmatter, Grafo Local e Desambiguação entre Coleções
 
-Cada arquivo em `resolucoes/res-XXXX.md` contém frontmatter YAML padronizado (`numero`, `ano`, `data_publicacao`, `status`, `ementa`, `area`, `tema`, `assunto`, `altera`, `alterada_por`, `revoga`, `revogada_por`, `texto_compilado`, `precisa_ocr`, `fonte_url`, `hash_origem`).
+Cada arquivo contém frontmatter YAML padronizado (`colecao`, `tipo_ato`, `numero`, `ano`, `data_publicacao`, `status`, `ementa`, `area`, `tema`, `assunto`, `altera`, `alterada_por`, `revoga`, `revogada_por`, `texto_compilado`, `precisa_ocr`, `fonte_url`, `hash_origem`).
 
-- **Precedência oficial de vigência:** a situação retornada pela API do MPRJ tem precedência soberana (`vigente`, `alterada`, `revogada`, `inexistente`).
-- **Grafo Local otimizado:** na wiki Quartz, o grafo global está desativado (`enableGlobalGraph: false`) e páginas-índice (`index`, `indice`, `areas/*`, índices anuais) são excluídas tanto do Grafo Local (`depth: 1`) quanto dos Backlinks — exibindo apenas as conexões diretas entre normas.
+- **Precedência oficial de vigência:** a situação retornada pelos portais oficiais do MPRJ e do CNMP tem precedência soberana (`vigente`, `alterada`, `revogada`, `inexistente`) — revogações parciais de dispositivos em normas vigentes nunca sobrescrevem o status para `revogada`.
+- **Zero falsos positivos entre acervos:** referências sem qualificador de órgão são resolvidas exclusivamente dentro do universo do ato de origem; menções explícitas (`Resolução CNMP nº X`, `Resolução Conjunta GPGJ/CGMP nº X`, `Resolução GPGJ nº X`) geram links cruzados reais entre coleções na wiki e no grafo.
+- **Grafo Local otimizado:** na wiki Quartz, o grafo global está desativado (`enableGlobalGraph: false`) e páginas-índice (`index`, `indice`, `areas/*`, índices anuais de `resolucoes/`, `conjuntas/` e `cnmp/`) são excluídas do Grafo Local (`depth: 1`) e dos Backlinks.
 
 ---
 
@@ -52,39 +64,22 @@ Cada arquivo em `resolucoes/res-XXXX.md` contém frontmatter YAML padronizado (`
 
 A wiki conta com um botão flutuante **Assistente IA** (canto inferior direito) que funciona **100% client-side**, sem servidor backend:
 
-- **Provedores prontos (com passo a passo para gerar chave):**
-  - **Google Gemini (Recomendado — cota gratuita):** `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite` ([Google AI Studio](https://aistudio.google.com/apikey))
-  - **OpenAI:** `gpt-4o-mini`, `gpt-4.1-mini`, `gpt-4.1` ([OpenAI Platform](https://platform.openai.com/api-keys))
-  - **Groq (cota gratuita):** `llama-3.3-70b-versatile`, `openai/gpt-oss-20b` ([Groq Console](https://console.groq.com/keys))
-  - **OpenAI-Compatível / IA Local:** OpenRouter, Ollama (`http://localhost:11434/v1`) ou qualquer servidor compatível, além da opção **"Outro modelo"** em todos os provedores.
-- **Privacidade da chave:** armazenada apenas em `sessionStorage` por padrão (apagada ao fechar a aba), com opção explícita para `localStorage` e botão **Esquecer chave**. A chave nunca sai do dispositivo além da chamada direta à API escolhida.
-- **RAG consciente de vigência:** ao abrir o chat pela primeira vez, carrega sob demanda `static/ai-index.json`, aplica busca léxica ponderada (ignorando revogadas por padrão, com checkbox para incluí-las), expande automaticamente normas em `alterada_por` / `revogada_por`, busca o texto integral das top 4 normas no próprio site e retorna respostas fundamentadas com links clicáveis internos.
+- **Provedores suportados (com descoberta dinâmica de modelos direto da sua chave):**
+  - **Google Gemini (Recomendado — cota gratuita):** lista automaticamente todos os modelos `generateContent` ativos na sua chave via [Google AI Studio](https://aistudio.google.com/apikey)
+  - **OpenAI:** consulta `/v1/models` dinamicamente ([OpenAI Platform](https://platform.openai.com/api-keys))
+  - **Groq (cota gratuita):** consulta `/openai/v1/models` ([Groq Console](https://console.groq.com/keys))
+  - **OpenAI-Compatível / IA Local:** OpenRouter, Ollama (`http://localhost:11434/v1`) ou qualquer servidor compatível, além de entrada manual do ID do modelo.
+- **Privacidade da chave:** armazenada apenas em `sessionStorage` por padrão (apagada ao fechar a aba), com opção explícita para `localStorage` e botão **Esquecer chave**.
+- **RAG multi-acervo consciente de vigência e página em tela:** carrega `static/ai-index.json` sob demanda (mantido fora do Git), identifica explicitamente o tipo/acervo de cada fonte (`Resolução GPGJ`, `Resolução Conjunta GPGJ/CGMP`, `Resolução CNMP`, `Resolução Conjunta CNMP`), permite perguntar diretamente sobre a norma aberta na tela (**Em tela**), prioriza normas vigentes/alteradas e gera links internos clicáveis.
 
 ---
 
-## Como Consultar esta Base usando IA Externa (CLI / Editor)
-
-1. Comece por [`graph/INDICE.md`](./graph/INDICE.md) filtrando por **Área**, **Tema**, **Assunto** ou **Ementa**.
-2. Abra a resolução desejada (`resolucoes/res-XXXX.md`) e verifique o campo `status` e o bloco `> **Situação normativa:**`.
-3. Siga os links de `alterada_por` e `revogada_por` para conferir redações posteriores ou revogações.
-4. Use [`graph/relacoes.json`](./graph/relacoes.json) para consultas programáticas e análises de impacto normativo.
-
----
-
-## Como Outros Ministérios Públicos Podem Adaptar este Projeto
-
-1. Faça um **fork** deste repositório.
-2. Adapte `scripts/1_sync.py` (e o registro `COLLECTIONS` em `scripts/common.py`) para a API ou listagem HTML do portal da sua instituição.
-3. Os demais scripts (`2_build_md.py`, `3_link_graph.py`, `4_build_ai_index.py`, `4_build_wiki.py`, `validate.py`) e os workflows funcionam de forma agnóstica à fonte.
-
----
-
-## Execução Local e Automação
+## Execução Local e Plano de Atualização Diária
 
 ### Atalhos no Windows (`.bat`)
 
 - **`iniciar.bat`**: gera `ai-index.json` + `site/content/` atualizados e abre a wiki Quartz 4 localmente em `http://localhost:8080`.
-- **`sincronizar.bat`**: executa a sincronização incremental (`1_sync.py --incremental` → `2_build_md.py` → `3_link_graph.py` → `validate.py`) a partir da sua máquina no Brasil e faz `git commit` + `git push` apenas se houver alterações (o push dispara automaticamente o `deploy.yml` no GitHub Pages).
+- **`sincronizar.bat`**: executa o sync incremental unificado dos 3 acervos (`1_sync.py --collection all --incremental` → `2_build_md.py --collection all` → `3_link_graph.py` → `4_build_ai_index.py` → `validate.py`) e faz `git commit` + `git push` apenas se houver alterações reais.
 
 ### Rodar manualmente via terminal
 
@@ -93,9 +88,9 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 
-# Coleta (--pilot | --incremental | --full) e coleção (--collection gpgj)
-python scripts/1_sync.py --incremental
-python scripts/2_build_md.py
+# Coleta (--pilot | --incremental | --full) e coleção (--collection gpgj|conjuntas|cnmp|all)
+python scripts/1_sync.py --collection all --incremental
+python scripts/2_build_md.py --collection all
 python scripts/3_link_graph.py
 python scripts/4_build_ai_index.py
 python scripts/validate.py --check-idempotency
@@ -107,6 +102,6 @@ cd site && npm ci && NODE_OPTIONS="--max-old-space-size=4096" node ./quartz/boot
 
 ### Workflows no GitHub Actions
 
+- **Sincronização diária unificada ([`sync.yml`](./.github/workflows/sync.yml)):** agendado de segunda a sexta às **09:00 BRT** (`cron: "0 12 * * 1-5"`) + `workflow_dispatch`. Executa `--collection all --incremental` com **isolamento de falhas**:
+  > **Nota operacional (GeoIP do MPRJ):** o firewall de `www.mprj.mp.br` (`177.47.117.39`) bloqueia conexões TCP dos runners padrão `ubuntu-latest` do GitHub (Azure EUA). Com o isolamento de falhas ativo, o **CNMP sincroniza diariamente na nuvem automaticamente** mesmo quando o MPRJ dá timeout no runner. Para manter também os acervos do MPRJ 100% atualizados diariamente: execute **`sincronizar.bat`** localmente (ou via Agendador de Tarefas do Windows) ou configure o secret opcional **`MPRJ_PROXY_URL`** com um proxy brasileiro.
 - **Publicação da Wiki ([`deploy.yml`](./.github/workflows/deploy.yml)):** disparado em `push` na `main`, `workflow_dispatch` e após conclusão bem-sucedida de `Sincronizar Resoluções MPRJ`. Gera `ai-index.json`, constrói o Quartz com `NODE_OPTIONS="--max-old-space-size=4096"` e publica no GitHub Pages (`https://gcsimao.github.io/mprj-resolucoes-md/`).
-- **Sincronização diária ([`sync.yml`](./.github/workflows/sync.yml)):** agendado de segunda a sexta às **09:00 BRT** (`cron: "0 12 * * 1-5"`) + `workflow_dispatch`.
-  > **Nota operacional (GeoIP do MPRJ):** o firewall de `www.mprj.mp.br` (`177.47.117.39`) bloqueia conexões TCP dos runners padrão `ubuntu-latest` do GitHub (Azure EUA). Caso ocorra timeout de rede no runner, o workflow encerra com aviso diagnóstico sem quebrar o site já publicado. Para manter a sincronização 100% ativa: execute **`sincronizar.bat`** localmente (ou via Agendador de Tarefas do Windows), configure o secret opcional **`MPRJ_PROXY_URL`** com um proxy brasileiro, ou utilize um self-hosted runner no Brasil.

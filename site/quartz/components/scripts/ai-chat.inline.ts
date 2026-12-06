@@ -1,6 +1,8 @@
 interface AiIndexItem {
   slug: string
+  id?: string
   colecao: string
+  tipo_ato?: string
   numero: string
   ano: number | null
   titulo: string
@@ -27,7 +29,7 @@ interface ChatMessage {
   role: "user" | "assistant" | "system"
   content: string
   loading?: boolean
-  sources?: { titulo: string; slug: string; status: string }[]
+  sources?: { titulo: string; slug: string; status: string; tipo_ato?: string; colecao?: string }[]
 }
 
 interface ModelOption {
@@ -121,8 +123,38 @@ const PT_STOPWORDS = new Set([
   "ser", "estar", "ter", "haver", "fazer", "pode", "podem", "deve", "devem", "ha",
   "foi", "sao", "era", "esta", "este", "isto", "esse", "essa", "isso",
   "aquele", "aquela", "aquilo", "meu", "minha", "seu", "sua", "nosso", "nossa",
-  "art", "artigo", "resolucao", "resolucoes", "gpgj", "mprj", "dispoe",
+  "art", "artigo", "resolucao", "resolucoes", "dispoe",
 ])
+
+function getActOriginLabel(item: AiIndexItem): string {
+  if (item.tipo_ato && item.tipo_ato.trim()) return item.tipo_ato.trim()
+  if (item.colecao === "conjuntas") return "Resolução Conjunta GPGJ/CGMP"
+  if (item.colecao === "cnmp") return "Resolução CNMP"
+  return "Resolução GPGJ"
+}
+
+function getShortCollectionBadge(item: { tipo_ato?: string; colecao?: string }): string {
+  const tipo = (item.tipo_ato || "").toLowerCase()
+  if (item.colecao === "cnmp") {
+    return tipo.includes("conjunt") ? "CNMP · Conjunta" : "CNMP"
+  }
+  if (item.colecao === "conjuntas") return "MPRJ · Conjunta"
+  return "MPRJ · GPGJ"
+}
+
+function resolveRelatedItem(
+  ref: string,
+  srcCol: string,
+  byId: Map<string, AiIndexItem>,
+  gpgjByNum: Map<string, AiIndexItem>,
+): AiIndexItem | undefined {
+  const direct = byId.get(ref)
+  if (direct) return direct
+  if (srcCol === "gpgj") {
+    return gpgjByNum.get(ref)
+  }
+  return undefined
+}
 
 let cachedIndex: AiIndexPayload | null = null
 let indexLoadPromise: Promise<AiIndexPayload> | null = null
@@ -498,12 +530,20 @@ function searchIndex(
   includeRevoked: boolean,
   topK = 8,
 ): { primary: AiIndexItem[]; related: AiIndexItem[] } {
+  const qNorm = normalizeText(query)
   const qTokens = tokenize(query)
   const qNumbers = extractQueryNumbers(query)
-  const byNum = new Map<string, AiIndexItem>()
+  const asksCnmp = /\bcnmp\b/.test(qNorm)
+  const asksConjunta = /\bconjunta|\bcgmp\b/.test(qNorm)
+  const asksGpgj = /\bgpgj\b/.test(qNorm)
+
+  const byId = new Map<string, AiIndexItem>()
+  const gpgjByNum = new Map<string, AiIndexItem>()
   for (const item of index.items) {
-    if (item.numero && !byNum.has(item.numero)) {
-      byNum.set(item.numero, item)
+    const stem = item.id || item.slug.split("/").pop() || item.slug
+    byId.set(stem, item)
+    if (item.colecao === "gpgj" && item.numero && !gpgjByNum.has(item.numero)) {
+      gpgjByNum.set(item.numero, item)
     }
   }
 
@@ -518,10 +558,14 @@ function searchIndex(
     let score = 0
     if (isExactNum) {
       score += 40
+      if (asksCnmp && item.colecao === "cnmp") score += 25
+      else if (asksConjunta && (item.colecao === "conjuntas" || (item.tipo_ato || "").toLowerCase().includes("conjunt"))) score += 25
+      else if (asksGpgj && item.colecao === "gpgj") score += 25
     }
 
     if (qTokens.length > 0) {
-      const tituloNorm = normalizeText(item.titulo)
+      const originNorm = normalizeText(getActOriginLabel(item))
+      const tituloNorm = normalizeText(`${originNorm} ${item.titulo}`)
       const ementaNorm = normalizeText(item.ementa)
       const taxNorm = normalizeText(`${item.area} ${item.tema} ${item.assunto}`)
       const excertoNorm = normalizeText(item.excerto)
@@ -544,6 +588,9 @@ function searchIndex(
     }
 
     if (score > 0) {
+      if (asksCnmp && item.colecao === "cnmp") score += 4
+      if (asksConjunta && (item.colecao === "conjuntas" || (item.tipo_ato || "").toLowerCase().includes("conjunt"))) score += 4
+      if (asksGpgj && item.colecao === "gpgj") score += 3
       if (item.status === "vigente" || item.status === "alterada") {
         score += 0.6
       }
@@ -560,8 +607,8 @@ function searchIndex(
   const seenSlugs = new Set(primary.map((i) => i.slug))
   const related: AiIndexItem[] = []
   for (const item of primary) {
-    for (const relNum of [...(item.alterada_por || []), ...(item.revogada_por || [])]) {
-      const relItem = byNum.get(relNum)
+    for (const relRef of [...(item.alterada_por || []), ...(item.revogada_por || [])]) {
+      const relItem = resolveRelatedItem(relRef, item.colecao, byId, gpgjByNum)
       if (relItem && !seenSlugs.has(relItem.slug)) {
         seenSlugs.add(relItem.slug)
         related.push(relItem)
@@ -659,7 +706,7 @@ function isNormativeSlug(rawSlug: string): boolean {
     s === "conjuntas" ||
     s === "cnmp" ||
     s === "referencia-base" ||
-    /^resolucoes\/\d{4}$/.test(s)
+    /^(?:resolucoes|conjuntas|cnmp)\/\d{4}$/.test(s)
   ) {
     return false
   }
@@ -984,8 +1031,8 @@ function initAiChat() {
       const welcome = document.createElement("div")
       welcome.className = "ai-msg ai-msg-system"
       welcome.innerHTML =
-        "<p><strong>Olá!</strong> Faça uma pergunta em português sobre as Resoluções do MPRJ.</p>" +
-        "<p>O assistente pesquisa localmente no acervo (priorizando normas vigentes e alteradas), verifica alterações/revogações posteriores e responde usando a chave de API configurada por você.</p>"
+        "<p><strong>Olá!</strong> Faça uma pergunta em português sobre as Resoluções GPGJ, Resoluções Conjuntas do MPRJ e Atos do CNMP.</p>" +
+        "<p>O assistente pesquisa localmente nos 3 acervos (priorizando normas vigentes e alteradas), verifica alterações/revogações posteriores e responde usando a chave de API configurada por você.</p>"
       messagesEl!.appendChild(welcome)
       return
     }
@@ -1009,7 +1056,8 @@ function initAiChat() {
         const links = msg.sources
           .map((s) => {
             const href = resolveSiteUrl(baseDir, `${s.slug}.html`)
-            return `<a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
+            const badge = getShortCollectionBadge(s)
+            return `<span class="ai-source-badge">${escapeHtml(badge)}</span> <a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
           })
           .join(" · ")
         srcBox.innerHTML = `<strong>Normas consultadas:</strong>${links}`
@@ -1292,11 +1340,14 @@ function initAiChat() {
       const includeRevoked = Boolean(includeRevokedChk?.checked)
       const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
 
-      const byNum = new Map<string, AiIndexItem>()
+      const byId = new Map<string, AiIndexItem>()
+      const gpgjByNum = new Map<string, AiIndexItem>()
       const bySlug = new Map<string, AiIndexItem>()
       for (const it of idx.items) {
         bySlug.set(it.slug, it)
-        if (it.numero && !byNum.has(it.numero)) byNum.set(it.numero, it)
+        const stem = it.id || it.slug.split("/").pop() || it.slug
+        byId.set(stem, it)
+        if (it.colecao === "gpgj" && it.numero && !gpgjByNum.has(it.numero)) gpgjByNum.set(it.numero, it)
       }
 
       const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
@@ -1305,7 +1356,7 @@ function initAiChat() {
       // Remove duplicata se a norma em tela já apareceu na busca
       const filteredPrimary = currentItem ? primary.filter((it) => it.slug !== currentItem.slug) : primary
 
-      // Inclui modificadoras/revogadoras da norma aberta em tela também
+      // Inclui modificadoras/revogadoras da norma aberta em tela também (sem misturar coleções!)
       const extraRelated: AiIndexItem[] = []
       const seenRel = new Set<string>([
         ...(currentItem ? [currentItem.slug] : []),
@@ -1313,8 +1364,8 @@ function initAiChat() {
         ...related.map((i) => i.slug),
       ])
       if (currentItem) {
-        for (const relNum of [...(currentItem.alterada_por || []), ...(currentItem.revogada_por || [])]) {
-          const rIt = byNum.get(relNum)
+        for (const relRef of [...(currentItem.alterada_por || []), ...(currentItem.revogada_por || [])]) {
+          const rIt = resolveRelatedItem(relRef, currentItem.colecao, byId, gpgjByNum)
           if (rIt && !seenRel.has(rIt.slug)) {
             seenRel.add(rIt.slug)
             extraRelated.push(rIt)
@@ -1345,11 +1396,13 @@ function initAiChat() {
       if (useCurrentPage) {
         const liveText = extractCurrentPageArticleText(8000)
         if (currentItem) {
+          const originLabel = getActOriginLabel(currentItem)
           const altBy = currentItem.alterada_por.length ? ` | Alterada por: ${currentItem.alterada_por.join(", ")}` : ""
           const revBy = currentItem.revogada_por.length ? ` | Revogada por: ${currentItem.revogada_por.join(", ")}` : ""
           contextBlocks.push(
             `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
-              `### ${currentItem.titulo}\n` +
+              `### [${originLabel}] ${currentItem.titulo}\n` +
+              `- Acervo / Origem: ${originLabel} (coleção: ${currentItem.colecao})\n` +
               `- Link interno: [${currentItem.titulo}](${currentItem.slug}.html)\n` +
               `- Status de vigência: ${currentItem.status}${altBy}${revBy}\n` +
               `- Classificação: ${currentItem.area} / ${currentItem.tema} / ${currentItem.assunto}\n` +
@@ -1369,10 +1422,12 @@ function initAiChat() {
       // 2. Injeta as normas recuperadas pela busca
       filteredPrimary.forEach((item, i) => {
         const fullTxt = i < fullTexts.length && fullTexts[i] ? fullTexts[i] : item.excerto
+        const originLabel = getActOriginLabel(item)
         const altBy = item.alterada_por.length ? ` | Alterada por: ${item.alterada_por.join(", ")}` : ""
         const revBy = item.revogada_por.length ? ` | Revogada por: ${item.revogada_por.join(", ")}` : ""
         contextBlocks.push(
-          `### ${item.titulo}\n` +
+          `### [${originLabel}] ${item.titulo}\n` +
+            `- Acervo / Origem: ${originLabel} (coleção: ${item.colecao})\n` +
             `- Link interno: [${item.titulo}](${item.slug}.html)\n` +
             `- Status de vigência: ${item.status}${altBy}${revBy}\n` +
             `- Classificação: ${item.area} / ${item.tema} / ${item.assunto}\n` +
@@ -1384,20 +1439,22 @@ function initAiChat() {
       if (allRelated.length > 0) {
         contextBlocks.push("\n## Normas modificadoras/revogadoras relacionadas (vigência):")
         for (const rel of allRelated) {
+          const originLabel = getActOriginLabel(rel)
           contextBlocks.push(
-            `- [${rel.titulo}](${rel.slug}.html) — status: ${rel.status} — Ementa: ${rel.ementa}`,
+            `- [${originLabel}] [${rel.titulo}](${rel.slug}.html) — status: ${rel.status} — Ementa: ${rel.ementa}`,
           )
         }
       }
 
       const systemPrompt =
-        "Você é um assistente jurídico especializado nas Resoluções do MPRJ.\n" +
+        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP).\n" +
         "REGRAS OBRIGATÓRIAS:\n" +
         "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
         "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
-        "3. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada ou revogada) e alerte caso exista alteração ou revogação posterior.\n" +
-        "4. Formate TODA citação de resolução como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html)).\n" +
-        "5. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
+        "3. Sempre identifique explicitamente o tipo/origem de cada norma (Resolução GPGJ, Resolução Conjunta GPGJ/CGMP, Resolução CNMP ou Resolução Conjunta CNMP), nunca confundindo normas de mesmo número pertencentes a acervos diferentes.\n" +
+        "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada ou revogada) e alerte caso exista alteração ou revogação posterior.\n" +
+        "5. Formate TODA citação de norma como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)).\n" +
+        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
 
       const recentTurns = history
         .slice(0, -1)
@@ -1431,6 +1488,8 @@ function initAiChat() {
         titulo: it.titulo,
         slug: it.slug,
         status: it.status,
+        tipo_ato: getActOriginLabel(it),
+        colecao: it.colecao,
       }))
 
       history[history.length - 1] = {

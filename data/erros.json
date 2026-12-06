@@ -1,1 +1,38 @@
-{}
+{
+  "cnmp-conj-0002-2011": {
+    "slug": "cnmp-conj-0002-2011",
+    "colecao": "cnmp",
+    "numero": "2",
+    "titulo": "Resolução Conjunta nº 2 de 2011",
+    "motivo": "pdf_sem_texto_ocr",
+    "detalhe": "Texto extraído insuficiente (0 caracteres úteis).",
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/stories/Normas/Resolucoes/Resoluo_conjunta__02_de_21_de_junho_de_2011.pdf"
+  },
+  "cnmp-conj-0003-2013": {
+    "slug": "cnmp-conj-0003-2013",
+    "colecao": "cnmp",
+    "numero": "3",
+    "titulo": "RESOLUÇÃO CONJUNTA N° 3, DE 16 DE ABRIL DE 2013",
+    "motivo": "pdf_sem_texto_ocr",
+    "detalhe": "Texto extraído insuficiente (0 caracteres úteis).",
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/Normas/Resolucao-Conjunta/Resolução_Conjunta_Nº_3.pdf"
+  },
+  "cnmp-conj-0004-2014": {
+    "slug": "cnmp-conj-0004-2014",
+    "colecao": "cnmp",
+    "numero": "4",
+    "titulo": "Resolução Conjunta nº 4 de 2014",
+    "motivo": "pdf_sem_texto_ocr",
+    "detalhe": "Texto extraído insuficiente (0 caracteres úteis).",
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/Normas/Resolucao-Conjunta/Resolução_Conjunta_Nº_4_de_28_de_Fevereiro_de_2014.pdf"
+  },
+  "cnmp-res-0272-2023": {
+    "slug": "cnmp-res-0272-2023",
+    "colecao": "cnmp",
+    "numero": "272",
+    "titulo": "RESOLUÇÃO N° 272, DE 24 DE OUTUBRO DE 2023",
+    "motivo": "pdf_sem_texto_ocr",
+    "detalhe": "Texto extraído insuficiente (0 caracteres úteis).",
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/Resolucoes/2021/Resolucao_272.2023___Assinada__2_.pdf"
+  }
+}

@@ -207,7 +207,7 @@ export default (() => {
               <textarea
                 id="ai-chat-input"
                 rows={2}
-                placeholder="Pergunte sobre a resolução aberta ou sobre o acervo do MPRJ..."
+                placeholder="Pergunte sobre a norma aberta ou sobre o acervo (GPGJ, Conjuntas e CNMP)..."
               ></textarea>
               <div class="ai-composer-actions">
                 <button
@@ -245,7 +245,7 @@ export default (() => {
           </form>
 
           <footer class="ai-chat-disclaimer">
-            As respostas são geradas pela API configurada pelo usuário com base no acervo público e não substituem a consulta ao texto oficial no portal/DOe-MPRJ.
+            As respostas são geradas pela API configurada pelo usuário com base no acervo público e não substituem a consulta ao texto oficial nos portais do MPRJ e do CNMP.
           </footer>
         </aside>
       </div>

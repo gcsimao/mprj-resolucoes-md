@@ -53,7 +53,7 @@ const isNormativePage = (page: any): boolean => {
     s === "conjuntas" ||
     s === "cnmp" ||
     s === "referencia-base" ||
-    /^resolucoes\/\d{4}$/.test(s)
+    /^(?:resolucoes|conjuntas|cnmp)\/\d{4}$/.test(s)
   ) {
     return false
   }
@@ -83,8 +83,8 @@ const explorerSortFn = (a: any, b: any) => {
   if (isYearA && isYearB) {
     return Number(segB) - Number(segA)
   }
-  const isResA = /^(?:res|conj|cnmp)-\d+/.test(segA)
-  const isResB = /^(?:res|conj|cnmp)-\d+/.test(segB)
+  const isResA = /^(?:res|conj|cnmp-(?:res|conj))-\d+/.test(segA)
+  const isResB = /^(?:res|conj|cnmp-(?:res|conj))-\d+/.test(segB)
   if (isResA && isResB) {
     return segB.localeCompare(segA, undefined, { numeric: true, sensitivity: "base" })
   }
@@ -101,6 +101,7 @@ export const sharedPageComponents: SharedLayout = {
   footer: Component.Footer({
     links: {
       "Portal Oficial MPRJ": "https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes",
+      "Portal Oficial CNMP": "https://www.cnmp.mp.br/portal/atos-e-normas-separador/atos-e-normas",
       "Repositório GitHub": "https://github.com/gcsimao/mprj-resolucoes-md",
     },
   }),
