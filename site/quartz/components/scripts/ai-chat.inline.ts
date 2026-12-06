@@ -46,11 +46,7 @@ interface ProviderPreset {
 const PROVIDERS: Record<string, ProviderPreset> = {
   gemini: {
     label: "Google Gemini",
-    models: [
-      { id: "gemini-2.5-flash", label: "gemini-2.5-flash — Rápido e econômico (fallback)" },
-      { id: "gemini-2.5-pro", label: "gemini-2.5-pro — Análise jurídica mais profunda (fallback)" },
-      { id: "gemini-2.5-flash-lite", label: "gemini-2.5-flash-lite — Ultrarrápido (fallback)" },
-    ],
+    models: [],
     keyUrl: "https://aistudio.google.com/apikey",
     keyLinkText: "Como gerar sua chave gratuita no Google AI Studio",
     steps: [
@@ -414,42 +410,60 @@ async function fetchModelsFromApi(
   return unique
 }
 
+const MODELS_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+
 function loadCachedModels(provider: string): ModelOption[] | null {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
+    const raw = localStorage.getItem(STORAGE_KEYS.modelsCache) || sessionStorage.getItem(STORAGE_KEYS.modelsCache)
     if (!raw) return null
     const all = JSON.parse(raw)
-    const list = all?.[provider]
-    return Array.isArray(list) && list.length > 0 ? list : null
+    const entry = all?.[provider]
+    if (!entry) return null
+    // Compatibilidade com formato antigo (array) e novo ({ updatedAt, models })
+    if (Array.isArray(entry)) {
+      return entry.length > 0 ? entry : null
+    }
+    if (Array.isArray(entry.models) && entry.models.length > 0) {
+      if (typeof entry.updatedAt === "number" && Date.now() - entry.updatedAt > MODELS_CACHE_TTL_MS) {
+        return null
+      }
+      return entry.models
+    }
+    return null
   } catch {
     return null
   }
 }
 
 function saveCachedModels(provider: string, models: ModelOption[]): void {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
-    const all = raw ? JSON.parse(raw) : {}
-    all[provider] = models
-    sessionStorage.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
-  } catch {
-    // Ignora cota de sessionStorage
+  const payloadEntry = { updatedAt: Date.now(), models }
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      const raw = store.getItem(STORAGE_KEYS.modelsCache)
+      const all = raw ? JSON.parse(raw) : {}
+      all[provider] = payloadEntry
+      store.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
+    } catch {
+      // Ignora cota de storage
+    }
   }
 }
 
 function clearCachedModels(provider?: string): void {
-  try {
-    if (!provider) {
-      sessionStorage.removeItem(STORAGE_KEYS.modelsCache)
-      return
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      if (!provider) {
+        store.removeItem(STORAGE_KEYS.modelsCache)
+        continue
+      }
+      const raw = store.getItem(STORAGE_KEYS.modelsCache)
+      if (!raw) continue
+      const all = JSON.parse(raw)
+      delete all[provider]
+      store.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
+    } catch {
+      // Ignora
     }
-    const raw = sessionStorage.getItem(STORAGE_KEYS.modelsCache)
-    if (!raw) return
-    const all = JSON.parse(raw)
-    delete all[provider]
-    sessionStorage.setItem(STORAGE_KEYS.modelsCache, JSON.stringify(all))
-  } catch {
-    // Ignora
   }
 }
 
@@ -808,6 +822,12 @@ function initAiChat() {
     }
 
     modelSel!.hidden = false
+    if (models.length === 0) {
+      const placeholder = document.createElement("option")
+      placeholder.value = ""
+      placeholder.textContent = "— Cole sua chave e clique em Carregar modelos —"
+      modelSel!.appendChild(placeholder)
+    }
     for (const m of models) {
       const opt = document.createElement("option")
       opt.value = m.id
@@ -825,7 +845,7 @@ function initAiChat() {
     } else if (models.length > 0) {
       modelSel!.value = pickBestDefaultModel(providerKey, models)
     } else {
-      modelSel!.value = "__custom__"
+      modelSel!.value = ""
     }
 
     localStorage.setItem(STORAGE_KEYS.modelSelect, modelSel!.value)
@@ -949,6 +969,10 @@ function initAiChat() {
       }
       if (configPanel && getSavedApiKey() && loadCachedModels(providerSel!.value)) {
         configPanel.hidden = true
+      }
+      // Se já existe chave salva mas os modelos ainda não estão no cache, sincroniza automaticamente
+      if (!loadCachedModels(providerSel!.value) && getSavedApiKey()) {
+        void syncModelsForCurrentProvider(true)
       }
     }
   }

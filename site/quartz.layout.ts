@@ -60,21 +60,20 @@ const isNormativePage = (page: any): boolean => {
   return true
 }
 
-// Ordenação do Explorer: coleções principais organizadas, anos do mais recente ao mais antigo
-const COLLECTION_ORDER: Record<string, number> = {
-  resolucoes: 1,
-  areas: 2,
-  conjuntas: 3,
-  cnmp: 4,
-  "referencia-base": 5,
-  indice: 6,
-}
-
+// Ordenação do Explorer (100% autocontida, sem variáveis externas, pois o Quartz serializa sortFn.toString())
 const explorerSortFn = (a: any, b: any) => {
+  const order: Record<string, number> = {
+    resolucoes: 1,
+    areas: 2,
+    conjuntas: 3,
+    cnmp: 4,
+    "referencia-base": 5,
+    indice: 6,
+  }
   const segA = (a?.slugSegment ?? a?.displayName ?? "") as string
   const segB = (b?.slugSegment ?? b?.displayName ?? "") as string
-  const ordA = COLLECTION_ORDER[segA]
-  const ordB = COLLECTION_ORDER[segB]
+  const ordA = order[segA]
+  const ordB = order[segB]
   if (ordA !== undefined && ordB !== undefined) return ordA - ordB
   if (ordA !== undefined) return -1
   if (ordB !== undefined) return 1
