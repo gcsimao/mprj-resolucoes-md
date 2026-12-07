@@ -612,6 +612,20 @@
   }
 }
 
+.ai-msg-expansions {
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px dotted var(--ds-line-warm);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+
+.ai-expansions-label {
+  font-weight: 600;
+  color: var(--ds-text-label);
+}
+
 .ai-source-badge {
   display: inline-block;
   font-size: 0.64rem;

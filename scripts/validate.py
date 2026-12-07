@@ -13,15 +13,18 @@ Verifica:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from common import (
     COLLECTIONS,
+    DATA_DIR,
     ERROS_PATH,
     INDICE_PATH,
     RELACOES_PATH,
@@ -38,6 +41,84 @@ from common import (
 )
 
 VALID_STATUSES = {"vigente", "alterada", "exaurida", "revogada", "parcial", "inexistente"}
+SYNONYMS_PATH = DATA_DIR / "synonyms.json"
+SYNONYM_TERM_RE = re.compile(r"^[a-z0-9]+(?: [a-z0-9]+)*$")
+
+
+def _normalize_synonym_check(text: str) -> str:
+    stripped = "".join(
+        ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn"
+    )
+    return re.sub(r"\s+", " ", stripped.lower()).strip()
+
+
+def validate_synonyms() -> list[str]:
+    """Valida integridade, ausência de chaves duplicadas e normalização de data/synonyms.json."""
+    errors: list[str] = []
+    if not SYNONYMS_PATH.exists():
+        return ["data/synonyms.json não encontrado."]
+
+    dup_keys: list[str] = []
+
+    def detect_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in obj:
+                dup_keys.append(k)
+            obj[k] = v
+        return obj
+
+    try:
+        data = json.loads(SYNONYMS_PATH.read_text(encoding="utf-8"), object_pairs_hook=detect_dups)
+    except Exception as exc:
+        return [f"data/synonyms.json com JSON inválido: {exc}"]
+
+    if dup_keys:
+        errors.append(f"data/synonyms.json contém chave(s) duplicada(s): {', '.join(sorted(set(dup_keys)))}")
+    if not isinstance(data, dict):
+        return errors + ["data/synonyms.json deve ser um objeto JSON na raiz."]
+
+    for section in ("acronyms", "phrases"):
+        mapping = data.get(section)
+        if not isinstance(mapping, dict) or not mapping:
+            errors.append(f"data/synonyms.json: seção '{section}' ausente ou vazia.")
+            continue
+        for key, values in mapping.items():
+            if not isinstance(key, str) or not key.strip():
+                errors.append(f"data/synonyms.json [{section}]: chave vazia ou inválida.")
+                continue
+            if key != _normalize_synonym_check(key) or not SYNONYM_TERM_RE.match(key):
+                errors.append(
+                    f"data/synonyms.json [{section}]: chave '{key}' não está normalizada (minúsculas, sem acentos, espaços simples)."
+                )
+            if not isinstance(values, list) or not values:
+                errors.append(f"data/synonyms.json [{section}.{key}]: valor deve ser lista não vazia de strings.")
+                continue
+            seen_vals: set[str] = set()
+            for val in values:
+                if not isinstance(val, str) or not val.strip():
+                    errors.append(f"data/synonyms.json [{section}.{key}]: contém item vazio ou não-string.")
+                    continue
+                if val != _normalize_synonym_check(val) or not SYNONYM_TERM_RE.match(val):
+                    errors.append(
+                        f"data/synonyms.json [{section}.{key}]: termo '{val}' não está normalizado (minúsculas, sem acentos, espaços simples)."
+                    )
+                if val == key:
+                    errors.append(f"data/synonyms.json [{section}.{key}]: termo autorreferente igual à chave '{val}'.")
+                if val in seen_vals:
+                    errors.append(f"data/synonyms.json [{section}.{key}]: termo duplicado '{val}'.")
+                seen_vals.add(val)
+
+    acronyms = data.get("acronyms")
+    phrases = data.get("phrases")
+    if isinstance(acronyms, dict) and isinstance(phrases, dict):
+        overlap = sorted(set(acronyms.keys()) & set(phrases.keys()))
+        if overlap:
+            errors.append(
+                f"data/synonyms.json: chaves presentes simultaneamente em 'acronyms' e 'phrases': {', '.join(overlap)}"
+            )
+
+    return errors
 
 
 def snapshot_hashes() -> dict[str, str]:
@@ -49,7 +130,7 @@ def snapshot_hashes() -> dict[str, str]:
         st_path = state_path_for(col_key)
         if st_path.exists():
             targets.append(st_path)
-    for p in (RELACOES_PATH, INDICE_PATH, ERROS_PATH):
+    for p in (RELACOES_PATH, INDICE_PATH, ERROS_PATH, SYNONYMS_PATH):
         if p.exists():
             targets.append(p)
     return {str(p.relative_to(ROOT_DIR)): sha256_file(p) for p in targets}
@@ -204,6 +285,9 @@ def validate_repo() -> tuple[list[str], Counter[str]]:
         for rel_path in indice_links:
             if not (ROOT_DIR / rel_path).exists():
                 errors.append(f"graph/INDICE.md aponta para arquivo inexistente: ../{rel_path}")
+
+    # 5. Integridade de data/synonyms.json
+    errors.extend(validate_synonyms())
 
     return errors, counts
 

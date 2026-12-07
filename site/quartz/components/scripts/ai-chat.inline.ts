@@ -18,11 +18,22 @@ interface AiIndexItem {
   excerto: string
 }
 
+interface AiSynonyms {
+  acronyms: Record<string, string[]>
+  phrases: Record<string, string[]>
+}
+
 interface AiIndexPayload {
   version: number
   collections: Record<string, string>
   total: number
+  synonyms?: AiSynonyms
   items: AiIndexItem[]
+}
+
+interface QueryExpansionInfo {
+  trigger: string
+  targets: string[]
 }
 
 interface ChatMessage {
@@ -30,6 +41,7 @@ interface ChatMessage {
   content: string
   loading?: boolean
   sources?: { titulo: string; slug: string; status: string; tipo_ato?: string; colecao?: string }[]
+  expansions?: QueryExpansionInfo[]
 }
 
 interface ModelOption {
@@ -178,11 +190,244 @@ function normalizeText(str: string): string {
     .toLowerCase()
 }
 
-function tokenize(str: string): string[] {
+function normalizePadded(str: string): string {
+  const clean = normalizeText(str).replace(/[^a-z0-9]+/g, " ").trim()
+  return clean ? ` ${clean} ` : " "
+}
+
+function tokenize(str: string, protectedKeys?: Set<string>): string[] {
   return normalizeText(str)
     .replace(/[^a-z0-9]+/g, " ")
     .split(" ")
-    .filter((t) => t.length >= 2 && !PT_STOPWORDS.has(t))
+    .filter((t) => t.length >= 2 && (!PT_STOPWORDS.has(t) || Boolean(protectedKeys?.has(t))))
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+function matchTokenInPadded(paddedField: string, tok: string): boolean {
+  if (!tok) return false
+  if (tok.length <= 3) {
+    return paddedField.includes(` ${tok} `)
+  }
+  return paddedField.includes(` ${tok}`)
+}
+
+function matchPhraseInPadded(paddedField: string, phrase: string): boolean {
+  if (!phrase) return false
+  return paddedField.includes(` ${phrase} `)
+}
+
+interface PreparedDoc {
+  item: AiIndexItem
+  fields: {
+    assunto: string
+    titulo: string
+    tema: string
+    ementa: string
+    area: string
+    excerto: string
+  }
+  allPadded: string
+}
+
+interface PreparedPhraseTrigger {
+  key: string
+  regex: RegExp
+  targets: string[]
+  requiresUppercase: boolean
+}
+
+interface PreparedIndex {
+  docs: PreparedDoc[]
+  byId: Map<string, AiIndexItem>
+  gpgjByNum: Map<string, AiIndexItem>
+  acronymKeys: Set<string>
+  acronyms: Record<string, string[]>
+  phraseTriggers: PreparedPhraseTrigger[]
+}
+
+const preparedIndexCache = new WeakMap<AiIndexPayload, PreparedIndex>()
+
+function getPreparedIndex(index: AiIndexPayload): PreparedIndex {
+  const cached = preparedIndexCache.get(index)
+  if (cached) return cached
+
+  const byId = new Map<string, AiIndexItem>()
+  const gpgjByNum = new Map<string, AiIndexItem>()
+  const docs: PreparedDoc[] = []
+
+  for (const item of index.items) {
+    const stem = item.id || item.slug.split("/").pop() || item.slug
+    byId.set(stem, item)
+    if (item.colecao === "gpgj" && item.numero && !gpgjByNum.has(item.numero)) {
+      gpgjByNum.set(item.numero, item)
+    }
+
+    const originLabel = getActOriginLabel(item)
+    const assunto = normalizePadded(item.assunto)
+    const titulo = normalizePadded(`${originLabel} ${item.titulo}`)
+    const tema = normalizePadded(item.tema)
+    const ementa = normalizePadded(item.ementa)
+    const area = normalizePadded(item.area)
+    const excerto = normalizePadded(item.excerto)
+    const allPadded = `${assunto}${titulo}${tema}${ementa}${area}${excerto}`
+
+    docs.push({
+      item,
+      fields: { assunto, titulo, tema, ementa, area, excerto },
+      allPadded,
+    })
+  }
+
+  const acronyms = index.synonyms?.acronyms ?? {}
+  const phrases = index.synonyms?.phrases ?? {}
+  const acronymKeys = new Set(Object.keys(acronyms))
+
+  // Ordena gatilhos de frases do mais longo para o mais curto para priorizar expressões específicas
+  const phraseTriggers: PreparedPhraseTrigger[] = Object.entries(phrases)
+    .sort((a, b) => b[0].length - a[0].length)
+    .map(([key, targets]) => {
+      const words = key.split(" ").filter(Boolean)
+      const pattern = words
+        .map((w) => (w.length >= 4 && !w.endsWith("s") ? `${escapeRegExp(w)}s?` : escapeRegExp(w)))
+        .join(" ")
+      const requiresUppercase = words.length === 1 && (PT_STOPWORDS.has(key) || key === "cai")
+      return {
+        key,
+        regex: new RegExp(`(?<= )(${pattern})(?= )`, "g"),
+        targets,
+        requiresUppercase,
+      }
+    })
+
+  const prepared: PreparedIndex = {
+    docs,
+    byId,
+    gpgjByNum,
+    acronymKeys,
+    acronyms,
+    phraseTriggers,
+  }
+  preparedIndexCache.set(index, prepared)
+  return prepared
+}
+
+interface ExpandedTarget {
+  phrase: string
+  tokens: string[]
+  weightMultiplier: number
+}
+
+interface QueryConcept {
+  trigger: string
+  literalPhrase: string
+  originalTokens: string[]
+  targets: ExpandedTarget[]
+}
+
+interface ExpandedQuery {
+  concepts: QueryConcept[]
+  allOriginalTokens: string[]
+  expansions: QueryExpansionInfo[]
+}
+
+function buildExpandedTargets(rawTargets: string[], protectedKeys: Set<string>): ExpandedTarget[] {
+  return rawTargets
+    .map((phrase, idx) => {
+      const cleanPhrase = normalizeText(phrase).replace(/[^a-z0-9]+/g, " ").trim()
+      const tokens = tokenize(cleanPhrase, protectedKeys)
+      const weightMultiplier = idx === 0 ? 1.0 : idx === 1 ? 0.85 : 0.65
+      return { phrase: cleanPhrase, tokens, weightMultiplier }
+    })
+    .filter((t) => t.phrase.length > 0)
+}
+
+function expandQuery(query: string, prepared: PreparedIndex): ExpandedQuery {
+  const paddedQuery = normalizePadded(query)
+  const allOriginalTokens = tokenize(query, prepared.acronymKeys)
+  const concepts: QueryConcept[] = []
+  const expansions: QueryExpansionInfo[] = []
+
+  // 1. Detectar gatilhos de phrases (com suporte a plural simples s? em palavras >= 4 chars)
+  const matchedSpans: { start: number; end: number }[] = []
+  const absorbedTokenCounts = new Map<string, number>()
+
+  for (const trig of prepared.phraseTriggers) {
+    if (trig.requiresUppercase) {
+      const upperRe = new RegExp(`\\b${escapeRegExp(trig.key.toUpperCase())}\\b`)
+      if (!upperRe.test(query)) continue
+    }
+
+    trig.regex.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = trig.regex.exec(paddedQuery)) !== null) {
+      const start = m.index
+      const end = start + m[1].length
+      const overlaps = matchedSpans.some((s) => !(end <= s.start || start >= s.end))
+      if (overlaps) continue
+
+      matchedSpans.push({ start, end })
+      const matchedLiteral = m[1].trim()
+      const litTokens = trig.requiresUppercase ? [] : tokenize(matchedLiteral, prepared.acronymKeys)
+      for (const lt of litTokens) {
+        absorbedTokenCounts.set(lt, (absorbedTokenCounts.get(lt) || 0) + 1)
+      }
+
+      const targets = buildExpandedTargets(trig.targets, prepared.acronymKeys)
+      concepts.push({
+        trigger: matchedLiteral,
+        literalPhrase: matchedLiteral,
+        originalTokens: litTokens,
+        targets,
+      })
+      const displayTargets = trig.targets.filter((t) => t !== matchedLiteral)
+      if (displayTargets.length > 0) {
+        expansions.push({
+          trigger: trig.requiresUppercase ? matchedLiteral.toUpperCase() : matchedLiteral,
+          targets: displayTargets,
+        })
+      }
+      break
+    }
+  }
+
+  // 2. Processar tokens originais remanescentes (incluindo siglas em acronyms)
+  const seenTokens = new Set<string>()
+  for (const tok of allOriginalTokens) {
+    const absorbed = absorbedTokenCounts.get(tok) || 0
+    if (absorbed > 0) {
+      absorbedTokenCounts.set(tok, absorbed - 1)
+      continue
+    }
+    if (seenTokens.has(tok)) continue
+    seenTokens.add(tok)
+
+    const acroTargets = prepared.acronyms[tok]
+    if (acroTargets && acroTargets.length > 0) {
+      const targets = buildExpandedTargets(acroTargets, prepared.acronymKeys)
+      concepts.push({
+        trigger: tok.toUpperCase(),
+        literalPhrase: tok,
+        originalTokens: [tok],
+        targets,
+      })
+      expansions.push({
+        trigger: tok.toUpperCase(),
+        targets: acroTargets,
+      })
+    } else {
+      concepts.push({
+        trigger: tok,
+        literalPhrase: tok,
+        originalTokens: [tok],
+        targets: [],
+      })
+    }
+  }
+
+  return { concepts, allOriginalTokens, expansions }
 }
 
 function extractQueryNumbers(query: string): Set<string> {
@@ -524,33 +769,114 @@ async function loadAiIndex(baseDir: string, statusEl: HTMLElement | null): Promi
   return indexLoadPromise
 }
 
+const FIELD_KEYS = ["assunto", "titulo", "tema", "ementa", "area", "excerto"] as const
+type SearchFieldKey = (typeof FIELD_KEYS)[number]
+
+const LITERAL_WEIGHTS: Record<SearchFieldKey, number> = {
+  assunto: 6.5,
+  titulo: 6,
+  tema: 6,
+  ementa: 4.5,
+  area: 3,
+  excerto: 2,
+}
+
+const PHRASE_WEIGHTS: Record<SearchFieldKey, number> = {
+  assunto: 9,
+  titulo: 8.5,
+  tema: 8.5,
+  ementa: 8.5,
+  area: 4,
+  excerto: 5,
+}
+
+function scoreConceptOnDoc(concept: QueryConcept, doc: PreparedDoc): number {
+  let conceptScore = 0
+  let matchedLiteral = false
+  let matchedExpanded = false
+
+  for (const fieldKey of FIELD_KEYS) {
+    const fieldPadded = doc.fields[fieldKey]
+    let bestFieldScore = 0
+
+    // 1. Match literal do conceito (preserva tokens originais)
+    if (concept.originalTokens.length === 1) {
+      if (matchTokenInPadded(fieldPadded, concept.originalTokens[0])) {
+        matchedLiteral = true
+        bestFieldScore = Math.max(bestFieldScore, LITERAL_WEIGHTS[fieldKey])
+      }
+    } else if (concept.originalTokens.length > 1) {
+      if (matchPhraseInPadded(fieldPadded, concept.literalPhrase)) {
+        matchedLiteral = true
+        bestFieldScore = Math.max(bestFieldScore, PHRASE_WEIGHTS[fieldKey])
+      }
+    }
+
+    // 2. Match das frases expandidas (melhor match por campo, com decaimento de especificidade)
+    for (const target of concept.targets) {
+      const isDistinctExpansion = target.phrase !== concept.literalPhrase
+      if (matchPhraseInPadded(fieldPadded, target.phrase)) {
+        if (isDistinctExpansion) matchedExpanded = true
+        const sc = PHRASE_WEIGHTS[fieldKey] * target.weightMultiplier
+        if (sc > bestFieldScore) bestFieldScore = sc
+      } else if (target.tokens.length >= 2) {
+        // Fallback suave no mesmo campo (cobre plurais/preposições: "noticias de fato", "pecas de informacao")
+        const allInField = target.tokens.every((pt) => matchTokenInPadded(fieldPadded, pt))
+        if (allInField) {
+          if (isDistinctExpansion) matchedExpanded = true
+          const sc = PHRASE_WEIGHTS[fieldKey] * 0.65 * target.weightMultiplier
+          if (sc > bestFieldScore) bestFieldScore = sc
+        }
+      } else if (target.tokens.length === 1) {
+        if (matchTokenInPadded(fieldPadded, target.tokens[0])) {
+          if (isDistinctExpansion) matchedExpanded = true
+          const sc = PHRASE_WEIGHTS[fieldKey] * 0.85 * target.weightMultiplier
+          if (sc > bestFieldScore) bestFieldScore = sc
+        }
+      }
+    }
+
+    conceptScore += bestFieldScore
+  }
+
+  // Bônus discreto de confirmação dupla quando a norma traz tanto a sigla/termo literal quanto a expansão
+  if (matchedLiteral && matchedExpanded) {
+    conceptScore += 2.0
+  }
+
+  // Fallback suave distribuído entre campos do mesmo documento quando nenhum campo isolado casou
+  if (conceptScore === 0 && concept.targets.length > 0) {
+    let bestCross = 0
+    for (const target of concept.targets) {
+      if (target.tokens.length >= 2 && target.tokens.every((pt) => matchTokenInPadded(doc.allPadded, pt))) {
+        bestCross = Math.max(bestCross, 3.0 * target.weightMultiplier)
+      }
+    }
+    conceptScore += bestCross
+  }
+
+  return conceptScore
+}
+
 function searchIndex(
   index: AiIndexPayload,
   query: string,
   includeRevoked: boolean,
   topK = 8,
-): { primary: AiIndexItem[]; related: AiIndexItem[] } {
+): { primary: AiIndexItem[]; related: AiIndexItem[]; expansions: QueryExpansionInfo[] } {
+  const prepared = getPreparedIndex(index)
   const qNorm = normalizeText(query)
-  const qTokens = tokenize(query)
+  const { concepts, allOriginalTokens, expansions } = expandQuery(query, prepared)
   const qNumbers = extractQueryNumbers(query)
   const asksCnmp = /\bcnmp\b/.test(qNorm)
   const asksConjunta = /\bconjunta|\bcgmp\b/.test(qNorm)
   const asksGpgj = /\bgpgj\b/.test(qNorm)
 
-  const byId = new Map<string, AiIndexItem>()
-  const gpgjByNum = new Map<string, AiIndexItem>()
-  for (const item of index.items) {
-    const stem = item.id || item.slug.split("/").pop() || item.slug
-    byId.set(stem, item)
-    if (item.colecao === "gpgj" && item.numero && !gpgjByNum.has(item.numero)) {
-      gpgjByNum.set(item.numero, item)
-    }
-  }
-
   const scored: { item: AiIndexItem; score: number }[] = []
 
-  for (const item of index.items) {
-    const isExactNum = item.numero && qNumbers.has(item.numero)
+  for (const doc of prepared.docs) {
+    const item = doc.item
+    const isExactNum = Boolean(item.numero && qNumbers.has(item.numero))
     if (!includeRevoked && (item.status === "revogada" || item.status === "exaurida") && !isExactNum) {
       continue
     }
@@ -563,31 +889,24 @@ function searchIndex(
       else if (asksGpgj && item.colecao === "gpgj") score += 25
     }
 
-    if (qTokens.length > 0) {
-      const originNorm = normalizeText(getActOriginLabel(item))
-      const tituloNorm = normalizeText(`${originNorm} ${item.titulo}`)
-      const ementaNorm = normalizeText(item.ementa)
-      const areaNorm = normalizeText(item.area)
-      const temaNorm = normalizeText(item.tema)
-      const assuntoNorm = normalizeText(item.assunto)
-      const excertoNorm = normalizeText(item.excerto)
-
-      let matchedTokens = 0
-      for (const tok of qTokens) {
-        let tokenScore = 0
-        if (assuntoNorm.includes(tok)) tokenScore += 6.5
-        if (tituloNorm.includes(tok)) tokenScore += 6
-        if (temaNorm.includes(tok)) tokenScore += 6
-        if (ementaNorm.includes(tok)) tokenScore += 4.5
-        if (areaNorm.includes(tok)) tokenScore += 3
-        if (excertoNorm.includes(tok)) tokenScore += 2
-        if (tokenScore > 0) {
-          matchedTokens++
-          score += tokenScore
+    if (concepts.length > 0) {
+      let matchedConcepts = 0
+      for (const concept of concepts) {
+        const conceptScore = scoreConceptOnDoc(concept, doc)
+        if (conceptScore > 0) {
+          matchedConcepts++
+          score += conceptScore
         }
       }
-      if (matchedTokens > 1) {
-        score *= 1 + (matchedTokens / qTokens.length) * 0.6
+      if (matchedConcepts > 1) {
+        score *= 1 + (matchedConcepts / concepts.length) * 0.75
+      }
+      // Bônus de fidelidade literal quando a consulta tem >= 2 termos originais e todos aparecem literalmente
+      if (
+        allOriginalTokens.length >= 2 &&
+        allOriginalTokens.every((t) => matchTokenInPadded(doc.allPadded, t))
+      ) {
+        score += 6
       }
     }
 
@@ -610,17 +929,34 @@ function searchIndex(
 
   const seenSlugs = new Set(primary.map((i) => i.slug))
   const related: AiIndexItem[] = []
+  // 1º laço: prioriza modificadoras e revogadoras posteriores (vigência) de todos os top resultados
   for (const item of primary) {
     for (const relRef of [...(item.alterada_por || []), ...(item.revogada_por || [])]) {
-      const relItem = resolveRelatedItem(relRef, item.colecao, byId, gpgjByNum)
+      const relItem = resolveRelatedItem(relRef, item.colecao, prepared.byId, prepared.gpgjByNum)
       if (relItem && !seenSlugs.has(relItem.slug)) {
         seenSlugs.add(relItem.slug)
         related.push(relItem)
       }
     }
   }
+  // 2º laço: preenche vagas restantes com normas-mãe vigentes/alteradas referenciadas em `altera`
+  for (const item of primary) {
+    if (related.length >= 6) break
+    for (const relRef of item.altera || []) {
+      const relItem = resolveRelatedItem(relRef, item.colecao, prepared.byId, prepared.gpgjByNum)
+      if (
+        relItem &&
+        (relItem.status === "vigente" || relItem.status === "alterada") &&
+        !seenSlugs.has(relItem.slug)
+      ) {
+        seenSlugs.add(relItem.slug)
+        related.push(relItem)
+        if (related.length >= 6) break
+      }
+    }
+  }
 
-  return { primary, related: related.slice(0, 6) }
+  return { primary, related: related.slice(0, 6), expansions }
 }
 
 async function fetchFullArticleText(baseDir: string, slug: string, maxChars = 4500): Promise<string> {
@@ -1059,6 +1395,13 @@ function initAiChat() {
       if (msg.sources && msg.sources.length > 0) {
         const srcBox = document.createElement("div")
         srcBox.className = "ai-msg-sources"
+        let expHtml = ""
+        if (msg.expansions && msg.expansions.length > 0) {
+          const expLine = msg.expansions
+            .map((e) => `${escapeHtml(e.trigger)} → ${escapeHtml(e.targets.join(", "))}`)
+            .join(" · ")
+          expHtml = `<div class="ai-msg-expansions"><span class="ai-expansions-label">Termos expandidos:</span> ${expLine}</div>`
+        }
         const links = msg.sources
           .map((s) => {
             const href = resolveSiteUrl(baseDir, `${s.slug}.html`)
@@ -1066,7 +1409,7 @@ function initAiChat() {
             return `<span class="ai-source-badge">${escapeHtml(badge)}</span> <a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
           })
           .join(" · ")
-        srcBox.innerHTML = `<strong>Normas consultadas:</strong>${links}`
+        srcBox.innerHTML = `${expHtml}<strong>Normas consultadas:</strong>${links}`
         div.appendChild(srcBox)
       }
       messagesEl!.appendChild(div)
@@ -1357,7 +1700,10 @@ function initAiChat() {
       }
 
       const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
-      const { primary, related } = searchIndex(idx, question, includeRevoked, useCurrentPage ? 5 : 8)
+      const { primary, related, expansions } = searchIndex(idx, question, includeRevoked, useCurrentPage ? 5 : 8)
+      if (expansions.length > 0) {
+        console.debug("[AI Search] Termos expandidos:", expansions)
+      }
 
       // Remove duplicata se a norma em tela já apareceu na busca
       const filteredPrimary = currentItem ? primary.filter((it) => it.slug !== currentItem.slug) : primary
@@ -1445,7 +1791,7 @@ function initAiChat() {
       })
 
       if (allRelated.length > 0) {
-        contextBlocks.push("\n## Normas modificadoras/revogadoras relacionadas (vigência):")
+        contextBlocks.push("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
         for (const rel of allRelated) {
           const originLabel = getActOriginLabel(rel)
           contextBlocks.push(
@@ -1504,6 +1850,7 @@ function initAiChat() {
         role: "assistant",
         content: answer,
         sources,
+        ...(expansions.length > 0 ? { expansions } : {}),
       }
       saveHistory(history)
       renderMessages()

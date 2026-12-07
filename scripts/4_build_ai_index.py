@@ -16,6 +16,7 @@ from typing import Any
 
 from common import (
     COLLECTIONS,
+    DATA_DIR,
     ROOT_DIR,
     active_collections,
     format_numero_br,
@@ -26,6 +27,7 @@ from common import (
 )
 
 AI_INDEX_PATH = ROOT_DIR / "site" / "quartz" / "static" / "ai-index.json"
+SYNONYMS_PATH = DATA_DIR / "synonyms.json"
 MAX_EXCERTO_CHARS = 380
 
 MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
@@ -72,6 +74,21 @@ def build_explicit_title(col_key: str, tipo_ato: str, num: str, ano_str: str, sl
     if col_key == "cnmp":
         return f"{tipo_ato} nº {num_br}/{ano_str}" if num and ano_str.isdigit() else f"{tipo_ato} nº {num_br}"
     return f"{tipo_ato} {num_br}"
+
+
+def load_synonyms() -> dict[str, dict[str, list[str]]]:
+    """Carrega data/synonyms.json para embutir no índice estático do Chat IA."""
+    if not SYNONYMS_PATH.exists():
+        raise FileNotFoundError(f"Arquivo de sinônimos não encontrado: {SYNONYMS_PATH}")
+    raw = json.loads(SYNONYMS_PATH.read_text(encoding="utf-8"))
+    acronyms = raw.get("acronyms")
+    phrases = raw.get("phrases")
+    if not isinstance(acronyms, dict) or not isinstance(phrases, dict):
+        raise ValueError("data/synonyms.json deve conter objetos 'acronyms' e 'phrases'.")
+    return {
+        "acronyms": {str(k): [str(x) for x in v] for k, v in acronyms.items()},
+        "phrases": {str(k): [str(x) for x in v] for k, v in phrases.items()},
+    }
 
 
 def build_ai_index() -> int:
@@ -123,11 +140,14 @@ def build_ai_index() -> int:
         reverse=True,
     )
 
+    synonyms = load_synonyms()
+
     payload = {
-        "version": 2,
+        "version": 3,
         "collections": {k: COLLECTIONS[k]["label"] for k in active_collections()},
         "counts": counts_by_col,
         "total": len(entries),
+        "synonyms": synonyms,
         "items": entries,
     }
 
@@ -138,7 +158,9 @@ def build_ai_index() -> int:
 
     print(
         f"Índice IA gerado em {AI_INDEX_PATH.relative_to(ROOT_DIR)}: "
-        f"{len(entries)} normas ({counts_by_col}) | bruto={len(raw_bytes) / (1024 * 1024):.2f} MB ({len(raw_bytes)} bytes) | "
+        f"{len(entries)} normas ({counts_by_col}) | "
+        f"sinônimos: {len(synonyms['acronyms'])} acronyms, {len(synonyms['phrases'])} phrases | "
+        f"bruto={len(raw_bytes) / (1024 * 1024):.2f} MB ({len(raw_bytes)} bytes) | "
         f"gzip={len(gz_bytes) / (1024 * 1024):.2f} MB ({len(gz_bytes)} bytes)",
         flush=True,
     )
