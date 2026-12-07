@@ -809,13 +809,23 @@ function scoreConceptOnDoc(concept: QueryConcept, doc: PreparedDoc): number {
       if (matchPhraseInPadded(fieldPadded, concept.literalPhrase)) {
         matchedLiteral = true
         bestFieldScore = Math.max(bestFieldScore, PHRASE_WEIGHTS[fieldKey])
+      } else if (concept.originalTokens.every((litTok) => matchTokenInPadded(fieldPadded, litTok))) {
+        matchedLiteral = true
+        bestFieldScore = Math.max(bestFieldScore, PHRASE_WEIGHTS[fieldKey] * 0.85)
       }
     }
 
     // 2. Match das frases expandidas (melhor match por campo, com decaimento de especificidade)
     for (const target of concept.targets) {
       const isDistinctExpansion = target.phrase !== concept.literalPhrase
-      if (matchPhraseInPadded(fieldPadded, target.phrase)) {
+      if (target.tokens.length === 1) {
+        // Sinônimo de 1 palavra usa LITERAL_WEIGHTS (nunca supera o termo literal nem infla como frase multi-palavra)
+        if (matchTokenInPadded(fieldPadded, target.tokens[0])) {
+          if (isDistinctExpansion) matchedExpanded = true
+          const sc = LITERAL_WEIGHTS[fieldKey] * 0.85 * target.weightMultiplier
+          if (sc > bestFieldScore) bestFieldScore = sc
+        }
+      } else if (matchPhraseInPadded(fieldPadded, target.phrase)) {
         if (isDistinctExpansion) matchedExpanded = true
         const sc = PHRASE_WEIGHTS[fieldKey] * target.weightMultiplier
         if (sc > bestFieldScore) bestFieldScore = sc
@@ -825,12 +835,6 @@ function scoreConceptOnDoc(concept: QueryConcept, doc: PreparedDoc): number {
         if (allInField) {
           if (isDistinctExpansion) matchedExpanded = true
           const sc = PHRASE_WEIGHTS[fieldKey] * 0.65 * target.weightMultiplier
-          if (sc > bestFieldScore) bestFieldScore = sc
-        }
-      } else if (target.tokens.length === 1) {
-        if (matchTokenInPadded(fieldPadded, target.tokens[0])) {
-          if (isDistinctExpansion) matchedExpanded = true
-          const sc = PHRASE_WEIGHTS[fieldKey] * 0.85 * target.weightMultiplier
           if (sc > bestFieldScore) bestFieldScore = sc
         }
       }
