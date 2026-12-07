@@ -26,9 +26,9 @@ echo [5/5] Validando integridade do repositorio...
 "%PY%" scripts\validate.py
 if errorlevel 1 goto :erro
 
-git diff --quiet -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json
+git diff --quiet -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json referencia-base/ data/state_referencia.json
 if %errorlevel%==0 (
-    for /f %%i in ('git ls-files --others --exclude-standard -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json') do goto :commit
+    for /f %%i in ('git ls-files --others --exclude-standard -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json referencia-base/ data/state_referencia.json') do goto :commit
     echo.
     echo Nenhuma norma nova ou alterada encontrada. Repositorio ja esta atualizado!
     pause
@@ -38,7 +38,7 @@ if %errorlevel%==0 (
 :commit
 echo.
 echo Alteracoes detectadas! Fazendo commit e push (dispara rebuild automatico da Wiki no GitHub Pages)...
-git add -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json
+git add -- resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json referencia-base/ data/state_referencia.json
 for /f "tokens=1-3 delims=/ " %%a in ('date /t') do set "DATA_HOJE=%%c-%%b-%%a"
 git commit -m "chore(sync): atualiza acervos MPRJ e CNMP (%DATA_HOJE%)"
 git push origin main

@@ -8,6 +8,7 @@ Verifica:
   4. Links relativos válidos (./slug.md e ../<colecao>/slug.md) no corpo dos .md.
   5. Integridade de graph/relacoes.json e graph/INDICE.md.
   6. Idempotência opcional (--check-idempotency / --check-idempotency-with-sync).
+  7. Legislação Estruturante (referencia-base/): catálogo, YAML, âncoras #art-X, encoding e HTML residual.
 """
 
 from __future__ import annotations
@@ -30,8 +31,10 @@ from common import (
     RELACOES_PATH,
     REQUIRED_FRONTMATTER_KEYS,
     ROOT_DIR,
+    REFERENCIA_CATALOG_PATH,
     active_collections,
     collection_dir,
+    referencia_enabled,
     iter_collection_md_files,
     load_json,
     normalize_numero,
@@ -121,8 +124,84 @@ def validate_synonyms() -> list[str]:
     return errors
 
 
+OFFICIAL_HOST_RE = re.compile(r"^https?://(?:[a-z0-9-]+\.)*(?:planalto\.gov\.br|alerj\.rj\.gov\.br|rj\.gov\.br)/", re.IGNORECASE)
+REF_ANCHOR_SPAN_RE = re.compile(r'<span id="((?:adct-)?art-\d+(?:-[a-z])?)" class="mgp-ref-art-anchor"></span>')
+REF_MIN_ANCHORS = 5
+
+
+def validate_referencia() -> tuple[list[str], int]:
+    """Valida data/referencia_catalog.json e os .md de referencia-base/."""
+    errors: list[str] = []
+    if not referencia_enabled():
+        return errors, 0
+    try:
+        catalog = json.loads(REFERENCIA_CATALOG_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return [f"data/referencia_catalog.json inválido: {exc}"], 0
+    diplomas = catalog.get("diplomas") or []
+    slugs = [str(d.get("slug") or "") for d in diplomas]
+    dup = sorted({s for s in slugs if slugs.count(s) > 1})
+    if dup:
+        errors.append(f"referencia_catalog: slugs duplicados: {', '.join(dup)}")
+    required = ("slug", "bloco", "esfera", "tipo_ato", "tipo_chave", "ano", "titulo", "apelido", "fonte_url", "fonte_orgao")
+    for d in diplomas:
+        missing = [k for k in required if d.get(k) in (None, "")]
+        if missing:
+            errors.append(f"referencia_catalog [{d.get('slug')}]: campos ausentes {missing}")
+        if not OFFICIAL_HOST_RE.match(str(d.get("fonte_url") or "")):
+            errors.append(f"referencia_catalog [{d.get('slug')}]: fonte_url fora de host oficial: {d.get('fonte_url')}")
+        if d.get("bloco") not in ("A", "B", "C") or d.get("esfera") not in ("federal", "estadual"):
+            errors.append(f"referencia_catalog [{d.get('slug')}]: bloco/esfera inválidos")
+    by_slug = {d.get("slug"): d for d in diplomas}
+
+    ref_dir = collection_dir("referencia")
+    state = load_json(state_path_for("referencia"), {})
+    n = 0
+    for path in sorted(ref_dir.glob("*.md")) if ref_dir.exists() else []:
+        if path.name.lower() == "index.md":
+            continue
+        n += 1
+        rel = path.relative_to(ROOT_DIR).as_posix()
+        text = path.read_text(encoding="utf-8")
+        try:
+            fm, body = parse_frontmatter(text)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{rel}: YAML inválido: {exc}")
+            continue
+        if path.stem not in by_slug:
+            errors.append(f"{rel}: slug ausente do catálogo")
+        if path.stem not in state:
+            errors.append(f"{rel}: slug ausente de data/state_referencia.json")
+        if fm.get("colecao") != "referencia":
+            errors.append(f"{rel}: colecao deve ser 'referencia'")
+        for k in ("titulo", "ementa", "fonte_url", "hash_origem", "status"):
+            if not fm.get(k):
+                errors.append(f"{rel}: campo '{k}' ausente/vazio")
+        if not body.strip():
+            errors.append(f"{rel}: corpo vazio")
+        ids = REF_ANCHOR_SPAN_RE.findall(body)
+        if len(ids) < REF_MIN_ANCHORS:
+            errors.append(f"{rel}: apenas {len(ids)} âncoras id=\"art-\" (mínimo {REF_MIN_ANCHORS})")
+        dups = sorted({i for i in ids if ids.count(i) > 1})
+        if dups:
+            errors.append(f"{rel}: âncoras duplicadas: {', '.join(dups[:10])}")
+        residual = re.findall(r"<[a-zA-Z/][^>]*>", REF_ANCHOR_SPAN_RE.sub("", body))
+        if residual:
+            errors.append(f"{rel}: HTML residual no corpo: {residual[:3]}")
+        if "\ufffd" in body or re.search(r"Ã[§£¡©³ºª]|Â[º°ª§]", body):
+            errors.append(f"{rel}: encoding quebrado (U+FFFD ou mojibake)")
+    return errors, n
+
+
 def snapshot_hashes() -> dict[str, str]:
     targets: list[Path] = []
+    if referencia_enabled():
+        ref_dir = collection_dir("referencia")
+        if ref_dir.exists():
+            targets.extend(sorted(ref_dir.glob("*.md")))
+        for p in (state_path_for("referencia"), REFERENCIA_CATALOG_PATH):
+            if p.exists():
+                targets.append(p)
     for col_key in active_collections():
         col_dir = collection_dir(col_key)
         if col_dir.exists():
@@ -330,11 +409,14 @@ def main() -> int:
     args = parser.parse_args()
 
     errors, counts = validate_repo()
+    ref_errors, ref_count = validate_referencia()
+    errors.extend(ref_errors)
     if not errors and (args.check_idempotency or args.check_idempotency_with_sync):
         errors.extend(check_idempotency(include_sync=args.check_idempotency_with_sync))
 
     total_md = sum(counts.values())
     breakdown = ", ".join(f"{k}={counts.get(k, 0)}" for k in active_collections())
+    breakdown += f"; referencia-base={ref_count} diplomas"
     if errors:
         print(f"VALIDAÇÃO FALHOU ({len(errors)} erro(s) em {total_md} atos [{breakdown}]):", flush=True)
         for err in errors[:50]:

@@ -92,6 +92,7 @@ function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): b
     s === "conjuntas" ||
     s === "cnmp" ||
     s === "referencia-base" ||
+    s.startsWith("referencia-base/") ||
     s.endsWith("/index") ||
     /^areas\/.+/.test(s) ||
     /^temas\/.+/.test(s) ||

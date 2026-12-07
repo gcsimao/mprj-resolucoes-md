@@ -1,0 +1,218 @@
+{
+  "ref-cf-1988": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/constituicao/constituicaocompilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"17876a-661d30d36070b\"",
+    "hash_conteudo": "d8680c13bc5f8a124ca5be711d5cc0ad793c28bb25c4f53b362f9ac4799bbbf5",
+    "artigos": 428,
+    "data_coleta": "2026-12-07T17:45:21-03:00"
+  },
+  "ref-dec-rj-2479-1979": {
+    "fonte_url": "http://alerjln1.alerj.rj.gov.br/decest.nsf/968d5212a901f75f0325654c00612d5c/2caa8a7c2265c33b0325698a0068e8fb?OpenDocument",
+    "fonte_orgao": "ALERJ",
+    "content_type": "text/html; charset=iso-8859-1",
+    "etag": "",
+    "hash_conteudo": "181c9b28a0fd8f11f2deab8b59ca9a6c252e95e957d57f087747793433318d66",
+    "artigos": 364,
+    "data_coleta": "2026-12-07T18:07:32-03:00"
+  },
+  "ref-dl-rj-220-1975": {
+    "fonte_url": "http://alerjln1.alerj.rj.gov.br/decest.nsf/13a8832c3ad51674832569d0006c75a4/cb7fc6f032ee6e5683256eb40054bd0e?OpenDocument",
+    "fonte_orgao": "ALERJ",
+    "content_type": "text/html; charset=iso-8859-1",
+    "etag": "",
+    "hash_conteudo": "ead26b436f06de5929771da354cf2852ae3ebf862d9535ea171ebbac5b5c07cc",
+    "artigos": 88,
+    "data_coleta": "2026-12-07T18:07:31-03:00"
+  },
+  "ref-lc-101-2000": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp101.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"3de70-6610859ebe7a8\"",
+    "hash_conteudo": "3d11432649d57c0b37dd5875746fcb9857f24840199f68e8cf177e50952f1635",
+    "artigos": 83,
+    "data_coleta": "2026-12-07T17:55:00-03:00"
+  },
+  "ref-lc-75-1993": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp75.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"56089-65028c03787a3\"",
+    "hash_conteudo": "975729c776ed4ae43777ef71ba76ef082c8c01beeb6af8cd0c4fce255ac29fb3",
+    "artigos": 295,
+    "data_coleta": "2026-12-07T17:55:00-03:00"
+  },
+  "ref-lc-rj-106-2003": {
+    "fonte_url": "http://alerjln1.alerj.rj.gov.br/contlei.nsf/01017f90ba503d61032564fe0066ea5b/1f29578c748b110883256cc90049373b?OpenDocument",
+    "fonte_orgao": "ALERJ",
+    "content_type": "text/html; charset=iso-8859-1",
+    "etag": "",
+    "hash_conteudo": "c870ff5fcf0c346886de3ce00a20ce2f57066a22fc24721c9de3ed3ee9d5bf6a",
+    "artigos": 177,
+    "data_coleta": "2026-12-07T18:07:31-03:00"
+  },
+  "ref-lei-10741-2003": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/2003/l10.741compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"25eb5-65028bffb8073\"",
+    "hash_conteudo": "84a4770ca0dde65545668371d4396d6ba08f787b1e82da832fb33a8f94fa4d84",
+    "artigos": 118,
+    "data_coleta": "2026-12-07T17:55:12-03:00"
+  },
+  "ref-lei-11340-2006": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11340.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"4032c-659cf438fa7f7\"",
+    "hash_conteudo": "1b72ccf0c34d8ffb2f8901156bc54a95f40b0f7c99c870463d08fafa8bcadad7",
+    "artigos": 57,
+    "data_coleta": "2026-12-07T17:55:09-03:00"
+  },
+  "ref-lei-11788-2008": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2008/lei/l11788.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"a23d-650290ab2a705\"",
+    "hash_conteudo": "9ed0f88518a9f2eacc9e021f9fe3b1b2aa64edd80854f519882e864d7a147054",
+    "artigos": 22,
+    "data_coleta": "2026-12-07T17:55:05-03:00"
+  },
+  "ref-lei-12527-2011": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"1a59a-650290de7f4eb\"",
+    "hash_conteudo": "4ba857896deb7e0b5bbd17b4109f2801a8aefc920e629990674157785e28824f",
+    "artigos": 47,
+    "data_coleta": "2026-12-07T17:55:01-03:00"
+  },
+  "ref-lei-13146-2015": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13146.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"3b1bf-650291118ca48\"",
+    "hash_conteudo": "0c81a66b456995a931f3cc434681b34e91f37d52c8e570bee87068c924cbe88a",
+    "artigos": 129,
+    "data_coleta": "2026-12-07T17:55:10-03:00"
+  },
+  "ref-lei-13431-2017": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13431.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"c9b3-6502912c14a27\"",
+    "hash_conteudo": "eac845dbeb383289e603cda9538503f668e156d8e1c7c52065a95f3d910d76c0",
+    "artigos": 29,
+    "data_coleta": "2026-12-07T17:55:14-03:00"
+  },
+  "ref-lei-13709-2018": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"37fea-65029139c1daf\"",
+    "hash_conteudo": "4609731b15b9717cee1905f3ccbae7fcfed5cd8225a9e0dd2b9b4881a8f035cd",
+    "artigos": 79,
+    "data_coleta": "2026-12-07T17:45:22-03:00"
+  },
+  "ref-lei-14133-2021": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14133.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"9e3d2-659f3cdb2f9a7\"",
+    "hash_conteudo": "a01c5a3986ba1fb876f6000406144e17ae3e07e7d09645d4943095976d5481b7",
+    "artigos": 208,
+    "data_coleta": "2026-12-07T18:07:31-03:00"
+  },
+  "ref-lei-14344-2022": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/lei/l14344.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"16d4a-6502916dbc01c\"",
+    "hash_conteudo": "ee1c972db6e189afbc0e29d31ba29e11c290287141eff8613ef90ade16d7cc1a",
+    "artigos": 34,
+    "data_coleta": "2026-12-07T17:55:13-03:00"
+  },
+  "ref-lei-4320-1964": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l4320compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"1e0ce-650289dd4e32c\"",
+    "hash_conteudo": "963ac2a9af04a97b6745b5fc18dfb05736e022b2af66b7668d7db0635a917e44",
+    "artigos": 116,
+    "data_coleta": "2026-12-07T17:55:03-03:00"
+  },
+  "ref-lei-7210-1984": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l7210compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"3a75f-65270323ab477\"",
+    "hash_conteudo": "9ada06b522141de29b82b8695c4fab4092be1253a97f376646bf01a15fef4592",
+    "artigos": 218,
+    "data_coleta": "2026-12-07T17:55:15-03:00"
+  },
+  "ref-lei-7347-1985": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l7347compilada.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"5a7a-650289e2c03db\"",
+    "hash_conteudo": "c4981060c2b6f9178152f4dd14164e63c272db30138d77dfe4c03915dd6b39c2",
+    "artigos": 23,
+    "data_coleta": "2026-12-07T17:55:12-03:00"
+  },
+  "ref-lei-8069-1990": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"82440-6617b3f374664\"",
+    "hash_conteudo": "095a34ec890bcf5a176cfb06fb0bc95c4d86f8ce4d8f6d74c9c454e47614c4ec",
+    "artigos": 328,
+    "data_coleta": "2026-12-07T18:07:32-03:00"
+  },
+  "ref-lei-8112-1990": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8112compilado.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"5389e-650289e5bb2e3\"",
+    "hash_conteudo": "2c4f42d5cc20eaaa62b7cd5de24dcd2be01eee311e7323cf0630b54c0111dcff",
+    "artigos": 263,
+    "data_coleta": "2026-12-07T17:55:04-03:00"
+  },
+  "ref-lei-8159-1991": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8159.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"5007-650289e5e3f3b\"",
+    "hash_conteudo": "024a13228920e3e7d148d67c591ecff572a24d1e27cff961ba480a5b5e7f8ecb",
+    "artigos": 27,
+    "data_coleta": "2026-12-07T17:55:08-03:00"
+  },
+  "ref-lei-8429-1992": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8429compilada.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"2a154-6594303313cb6\"",
+    "hash_conteudo": "09e9ed9e1c3fc4b17c8e8f29bb32062db96de99f3e8ddb121b160026d09995ea",
+    "artigos": 34,
+    "data_coleta": "2026-12-07T17:55:11-03:00"
+  },
+  "ref-lei-8625-1993": {
+    "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8625.htm",
+    "fonte_orgao": "Planalto",
+    "content_type": "text/html",
+    "etag": "\"15e92-650289e7c6dcb\"",
+    "hash_conteudo": "85e9105c6099b4fa17b7fa6c92eae40e66b8be5f3af3f561b418ff7e658bd577",
+    "artigos": 84,
+    "data_coleta": "2026-12-07T17:54:59-03:00"
+  },
+  "ref-lei-rj-5891-2011": {
+    "fonte_url": "http://alerjln1.alerj.rj.gov.br/contlei.nsf/0/70a000aa12e1a2508325783e005a5425?OpenDocument",
+    "fonte_orgao": "ALERJ",
+    "content_type": "text/html; charset=iso-8859-1",
+    "etag": "",
+    "hash_conteudo": "3263d825be8b172de2db6af509bc03c5436ec7e9e43cb1acfdc10fc643288bd1",
+    "artigos": 50,
+    "data_coleta": "2026-12-07T17:55:03-03:00"
+  }
+}

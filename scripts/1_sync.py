@@ -4,6 +4,7 @@ Coleções suportadas (--collection):
   gpgj       Resoluções GPGJ do MPRJ (API JSONWS -> data/state.json, data/raw/)
   conjuntas  Resoluções Conjuntas GPGJ/CGMP do MPRJ (API JSONWS -> data/state_conjuntas.json, data/raw/conjuntas/)
   cnmp       Resoluções e Resoluções Conjuntas do CNMP (Portal HTML -> data/state_cnmp.json, data/raw/cnmp/)
+  referencia Legislação Estruturante (Planalto/ALERJ -> data/state_referencia.json, data/raw/referencia/)
   all        Todas as coleções ativas com isolamento de falhas de rede (padrão)
 
 Modos de execução:
@@ -40,6 +41,7 @@ from common import (
     USER_AGENT,
     active_collections,
     ensure_dirs,
+    referencia_enabled,
     load_json,
     normalize_numero,
     parse_cnmp_titulo_metadata,
@@ -1108,6 +1110,8 @@ def is_network_error(exc: Exception) -> bool:
 def run_sync(mode: str, delay: float, collection: str) -> int:
     ensure_dirs()
     targets = active_collections() if collection == "all" else [collection]
+    if collection == "all" and referencia_enabled():
+        targets.append("referencia")
 
     ok_cols: list[str] = []
     net_failed_cols: list[tuple[str, str]] = []
@@ -1120,6 +1124,10 @@ def run_sync(mode: str, delay: float, collection: str) -> int:
                 rc = sync_mprj_collection(col, mode=mode, delay=delay)
             elif col == "cnmp":
                 rc = sync_cnmp_collection(mode=mode, delay=delay)
+            elif col == "referencia":
+                from sync_referencia import sync_referencia_collection
+
+                rc = sync_referencia_collection(mode=mode, delay=delay, client_factory=lambda d: BaseHttpClient(delay=d))
             else:
                 print(f"[{col}] Coleção ainda em preparação (pulando).", flush=True)
                 continue
@@ -1174,9 +1182,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--collection",
-        choices=["all", *active_collections()],
+        choices=["all", *active_collections(), *(["referencia"] if referencia_enabled() else [])],
         default="all",
-        help="Coleção a sincronizar: gpgj, conjuntas, cnmp ou all (padrão: all).",
+        help="Coleção a sincronizar: gpgj, conjuntas, cnmp, referencia ou all (padrão: all).",
     )
     args = parser.parse_args()
 

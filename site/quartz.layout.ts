@@ -62,6 +62,14 @@ const isNormativePage = (page: any): boolean => {
   return true
 }
 
+// Diplomas da Legislação Estruturante (referencia-base/ref-*): tratados como página normativa
+// (cabeçalho .mgp-norma-header, Backlinks, TOC e CleanViewToggle), mas sem Grafo Local (evita super-nó).
+// O índice referencia-base/index continua como página de índice comum (isNormativePage = false).
+const isReferenciaPage = (page: any): boolean => {
+  const s = ((page?.fileData?.slug as string) ?? "").replace(/^\//, "").replace(/\/$/, "")
+  return /^referencia-base\/ref-[a-z0-9-]+$/.test(s)
+}
+
 // Ordenação do Explorer (100% autocontida, sem variáveis externas, pois o Quartz serializa sortFn.toString())
 const explorerSortFn = (a: any, b: any) => {
   const order: Record<string, number> = {
@@ -189,7 +197,7 @@ export const defaultContentPageLayout: PageLayout = {
           maxNodes: 140,
         },
       }),
-      condition: isNormativePage,
+      condition: (page) => isNormativePage(page) && !isReferenciaPage(page),
     }),
     Component.DesktopOnly(Component.TableOfContents()),
     Component.ConditionalRender({

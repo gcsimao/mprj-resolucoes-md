@@ -4,6 +4,7 @@ Coleções suportadas (--collection):
   gpgj       data/state.json           -> resolucoes/
   conjuntas  data/state_conjuntas.json -> conjuntas/
   cnmp       data/state_cnmp.json      -> cnmp/
+  referencia data/state_referencia.json -> referencia-base/ (Legislação Estruturante, ver scripts/referencia.py)
   all        Todas as coleções ativas com state disponível (padrão)
 """
 
@@ -23,6 +24,7 @@ from common import (
     ERROS_PATH,
     active_collections,
     collection_dir,
+    referencia_enabled,
     dump_frontmatter,
     ensure_dirs,
     format_numero_br,
@@ -422,6 +424,8 @@ def build_all(collection: str = "all", force: bool = False, only_slugs: set[str]
 
     tot_built = tot_skip = tot_ocr = tot_missing = 0
     for col in targets:
+        if col == "referencia":
+            continue
         b, s, o, m = build_collection(col, erros=erros, force=force, only_slugs=only_slugs)
         tot_built += b
         tot_skip += s
@@ -430,6 +434,14 @@ def build_all(collection: str = "all", force: bool = False, only_slugs: set[str]
 
     ordered_erros = {k: erros[k] for k in sorted(erros.keys())}
     write_json_if_changed(ERROS_PATH, ordered_erros)
+
+    if referencia_enabled() and collection in ("all", "referencia"):
+        from referencia import build_referencia_markdown
+
+        rb, rs, rm = build_referencia_markdown(only_slugs=only_slugs)
+        tot_built += rb
+        tot_skip += rs
+        tot_missing += rm
 
     print(
         f"\nResumo build_md (total): gerados_ou_atualizados={tot_built}, inalterados={tot_skip}, "
@@ -444,9 +456,9 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Reprocessa todos os arquivos ignorando cache de hash.")
     parser.add_argument(
         "--collection",
-        choices=["all", *active_collections()],
+        choices=["all", *active_collections(), *(["referencia"] if referencia_enabled() else [])],
         default="all",
-        help="Coleção a converter: gpgj, conjuntas, cnmp ou all (padrão: all).",
+        help="Coleção a converter: gpgj, conjuntas, cnmp, referencia ou all (padrão: all).",
     )
     parser.add_argument(
         "--slugs-file",

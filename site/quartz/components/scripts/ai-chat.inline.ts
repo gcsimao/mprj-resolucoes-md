@@ -1088,6 +1088,8 @@ function isNormativeSlug(rawSlug: string): boolean {
     s === "conjuntas" ||
     s === "cnmp" ||
     s === "referencia-base" ||
+    // Etapa 1 (FEAT-004): diplomas da Legislação Estruturante não entram no "Em tela" (texto longo, fora do ai-index)
+    s.startsWith("referencia-base/") ||
     /^(?:resolucoes|conjuntas|cnmp)\/\d{4}$/.test(s)
   ) {
     return false

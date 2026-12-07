@@ -30,6 +30,7 @@ COLLECTIONS: dict[str, dict[str, Any]] = {
         "state_file": "state.json",
         "raw_subdir": "",
         "group_by_year": True,
+        "kind": "normativa",
         "enabled": True,
     },
     "conjuntas": {
@@ -42,6 +43,7 @@ COLLECTIONS: dict[str, dict[str, Any]] = {
         "state_file": "state_conjuntas.json",
         "raw_subdir": "conjuntas",
         "group_by_year": True,
+        "kind": "normativa",
         "enabled": True,
     },
     "cnmp": {
@@ -54,6 +56,7 @@ COLLECTIONS: dict[str, dict[str, Any]] = {
         "state_file": "state_cnmp.json",
         "raw_subdir": "cnmp",
         "group_by_year": True,
+        "kind": "normativa",
         "enabled": True,
     },
     "referencia": {
@@ -64,16 +67,32 @@ COLLECTIONS: dict[str, dict[str, Any]] = {
         "origem_api": None,
         "tipo_de_ato_api": None,
         "state_file": "state_referencia.json",
-        "raw_subdir": "referencia-base",
+        "raw_subdir": "referencia",
         "group_by_year": False,
-        "enabled": False,
+        "kind": "referencia",
+        "enabled": True,
     },
 }
 
 
 def active_collections() -> list[str]:
-    """Retorna chaves das coleções ativas em ordem determinística."""
-    return [k for k, v in COLLECTIONS.items() if v.get("enabled")]
+    """Retorna chaves das coleções NORMATIVAS ativas (gpgj, conjuntas, cnmp) em ordem determinística.
+
+    A coleção de legislação de referência (`kind == "referencia"`) fica de fora de propósito:
+    leis federais/estaduais não entram no grafo de alterações/revogações, no ai-index (Etapa 1)
+    nem no loop de normas internas da wiki. Use `referencia_enabled()` para tratá-la à parte.
+    """
+    return [k for k, v in COLLECTIONS.items() if v.get("enabled") and v.get("kind", "normativa") == "normativa"]
+
+
+def normative_collections() -> list[str]:
+    """Alias explícito de `active_collections()` (somente coleções normativas internas)."""
+    return active_collections()
+
+
+def referencia_enabled() -> bool:
+    """Indica se a coleção de Legislação Estruturante (`referencia-base/`) está habilitada."""
+    return bool(COLLECTIONS["referencia"].get("enabled"))
 
 
 def state_path_for(col_key: str) -> Path:
@@ -123,6 +142,10 @@ CNMP_RESULTS_URL = (
     "?o=l.start_date&w1=after&d1=&w2=before&d2=&t[0]=2758&t[1]=2761"
 )
 USER_AGENT = "MPRJ-Resolucoes-MD-Bot/1.0 (+https://github.com/gcsimao/mprj-resolucoes-md)"
+# O WAF do Planalto derruba conexões cujo User-Agent não começa com "Mozilla/5.0 (compatible; ...)"
+# (ver docs/DISCOVERY.md §8.1); a identificação do bot é mantida dentro do token "compatible".
+REFERENCIA_USER_AGENT = "Mozilla/5.0 (compatible; MPRJ-Resolucoes-MD-Bot/1.0; +https://github.com/gcsimao/mprj-resolucoes-md)"
+REFERENCIA_CATALOG_PATH = DATA_DIR / "referencia_catalog.json"
 
 FRONTMATTER_KEY_ORDER = [
     "colecao",

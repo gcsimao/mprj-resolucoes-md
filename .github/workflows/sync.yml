@@ -78,7 +78,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          PATHS="resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json"
+          PATHS="resolucoes/ conjuntas/ cnmp/ graph/ data/state.json data/state_conjuntas.json data/state_cnmp.json data/erros.json referencia-base/ data/state_referencia.json"
           if git diff --quiet -- $PATHS && [ -z "$(git ls-files --others --exclude-standard -- $PATHS)" ]; then
             echo "Nenhuma alteração detectada."
             exit 0

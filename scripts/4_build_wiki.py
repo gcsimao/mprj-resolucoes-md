@@ -6,7 +6,9 @@ Funcionalidades:
     resolucoes/<ano>/res-XXXX.md
     conjuntas/<ano>/conj-XXXX.md
     cnmp/<ano>/cnmp-res-XXXX-AAAA.md | cnmp-conj-XXXX-AAAA.md
-  e preserva referencia-base/index.md ("Acervo em preparação").
+  e gera a Legislação Estruturante em páginas planas referencia-base/ref-*.md + índice por bloco
+  (ver scripts/wiki_referencia.py), com auto-links das resoluções para os artigos citados
+  (#art-X validado no diploma alvo; ver scripts/referencia_linker.py).
 - Converte links de PDFs oficiais (MPRJ GPGJ, Resoluções Conjuntas e CNMP) e menções em texto puro
   em links internos navegáveis do Quartz (com Popovers, Backlinks e Grafo Local), inclusive links
   cruzados reais entre GPGJ, Conjuntas e CNMP, com zero falsos positivos entre acervos.
@@ -40,8 +42,17 @@ from common import (
     normalize_numero,
     parse_frontmatter,
     sort_key_numero,
+    referencia_enabled,
     state_path_for,
 )
+from referencia import load_catalog
+from link_reanchor import LinkReanchor
+from referencia_linker import ReferenciaLinker
+from wiki_referencia import build_referencia_pages
+
+# Auto-linker da Legislação Estruturante (inicializado em build_wiki_content)
+_REF_LINKER: ReferenciaLinker | None = None
+_REANCHOR: LinkReanchor | None = None
 
 WIKI_CONTENT_DIR = ROOT_DIR / "site" / "content"
 
@@ -1137,6 +1148,9 @@ def rewrite_body_links_to_internal(
     # 1. Mescla links quebrados em múltiplas linhas apontando para a mesma URL e corrige 'AAAA.Palavra'
     body = merge_split_same_url_links(body, stats)
     body = fix_year_dot_spacing(body)
+    # 1b. Recoloca links externos de leis sobre a citação do diploma apontado (span-bleed do PDF)
+    if _REANCHOR is not None:
+        body = _REANCHOR.process(body, stats)
 
     repo_rel_re = re.compile(r"^(?:\./|\.\./(?:resolucoes|conjuntas|cnmp)/)([a-z0-9-]+)\.md$")
 
@@ -1168,6 +1182,16 @@ def rewrite_body_links_to_internal(
                 stats["cross_collection_links"] += 1
             rel_href = rel_wiki_link(from_dir, resolved["wiki_rel"])
             return trim_bleeding_link(label, rel_href, True, resolved["numero"], stats)
+
+        # Links oficiais (Planalto/ALERJ) para diplomas da Legislação Estruturante → link interno com #art-X
+        if _REF_LINKER is not None:
+            hit = _REF_LINKER.resolve_url(url)
+            if hit:
+                ref_slug, frag_anchor = hit
+                rewritten = _REF_LINKER.rewrite_existing_link(label, ref_slug, frag_anchor, from_dir, current_col, stats)
+                if rewritten is not None:
+                    return rewritten
+                # Rótulo vazado sem citação reconhecível deste diploma: mantém o link oficial externo
 
         return trim_bleeding_link(label, url, False, None, stats)
 
@@ -1286,7 +1310,15 @@ def rewrite_body_links_to_internal(
         else:
             rebuilt_parts.append(_autolink_cnmp_tail(_autolink_plain_segment(tok)))
 
-    return "".join(rebuilt_parts)
+    result = "".join(rebuilt_parts)
+    # Menções em texto plano à Legislação Estruturante (apenas fora de links e código)
+    if _REF_LINKER is not None:
+        ref_tokens = MD_TOKEN_RE.split(result)
+        result = "".join(
+            tok if idx % 2 == 1 else _REF_LINKER.link_plain(tok, from_dir, current_col, stats)
+            for idx, tok in enumerate(ref_tokens)
+        )
+    return result
 
 
 def clean_inline_italic_paragraph(para: str) -> str:
@@ -1538,6 +1570,10 @@ def generate_collection_year_indexes(
 
 
 def build_wiki_content() -> int:
+    global _REF_LINKER, _REANCHOR
+    _REF_LINKER = (
+        ReferenciaLinker(load_catalog(), ROOT_DIR / COLLECTIONS["referencia"]["dir"]) if referencia_enabled() else None
+    )
     collection_files = iter_collection_md_files(active_collections())
     if not collection_files:
         print("Nenhum arquivo .md encontrado nas coleções ativas.", flush=True)
@@ -1589,6 +1625,11 @@ def build_wiki_content() -> int:
             col_docs.sort(key=lambda d: sort_key_numero(d["numero"]), reverse=True)
 
     resolver = WikiLinkResolver(docs_by_slug, states_by_col)
+    _REANCHOR = LinkReanchor(load_catalog(), _REF_LINKER)
+    # Aprende sobre o mesmo texto que `process` verá (após mesclar links partidos e corrigir 'AAAA.Palavra')
+    reanchor_learned = _REANCHOR.learn(
+        fix_year_dot_spacing(merge_split_same_url_links(d["body"], Counter())) for d in docs_by_slug.values()
+    )
 
     by_area: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_tema_global: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1945,13 +1986,8 @@ def build_wiki_content() -> int:
                 for src_md in sorted(src_col_dir.glob("*.md")):
                     shutil.copy2(src_md, dst_col_dir / src_md.name)
 
-    # 3b. Preserva referencia-base/ ("em preparação") intacta
-    ref_src = ROOT_DIR / COLLECTIONS["referencia"]["dir"]
-    if ref_src.exists():
-        ref_dst = WIKI_CONTENT_DIR / COLLECTIONS["referencia"]["dir"]
-        ref_dst.mkdir(parents=True, exist_ok=True)
-        for src_md in sorted(ref_src.glob("*.md")):
-            shutil.copy2(src_md, ref_dst / src_md.name)
+    # 3b. Legislação Estruturante: páginas planas por diploma + índice por bloco (A, B, C)
+    ref_count = build_referencia_pages(WIKI_CONTENT_DIR) if referencia_enabled() else 0
 
     # 4. Gera páginas por Área Temática (MPRJ: GPGJ + Conjuntas)
     areas_dir = WIKI_CONTENT_DIR / "areas"
@@ -2208,7 +2244,13 @@ def build_wiki_content() -> int:
         "- [Índice Completo (todos os acervos)](./indice.md)",
         "- [Resoluções GPGJ por Ano](./resolucoes/index.md) · [Resoluções Conjuntas MPRJ](./conjuntas/index.md) · [Atos do CNMP](./cnmp/index.md)",
         "- [Navegar por Área Temática (MPRJ)](./areas/index.md) · [Navegar por Tema e Assunto](./temas/index.md)",
-        "- **Em preparação:** [Legislação Estruturante](./referencia-base/index.md)",
+        (
+            f"- [Legislação Estruturante](./referencia-base/index.md) — **{ref_count}** diplomas com texto compilado oficial; "
+            f"**{link_stats['referencia_links_rewritten'] + link_stats['referencia_plaintext']}** citações nas resoluções levam ao diploma "
+            f"(**{link_stats['referencia_anchor_links']}** direto no artigo citado)"
+            if ref_count
+            else "- **Em preparação:** [Legislação Estruturante](./referencia-base/index.md)"
+        ),
         "",
         f"**Anos recentes (GPGJ):** {year_quick} · [ver todos](./resolucoes/index.md)",
         "",
@@ -2257,7 +2299,13 @@ def build_wiki_content() -> int:
         f"vazamentos aparados={link_stats['bleeding_links_trimmed']}, vazamentos limpos={link_stats['bleeding_links_unwrapped']}, "
         f"autorreferências limpas={link_stats['self_links_unwrapped']}, detalhes reconstruídos={link_stats['detalhes_reconstructed']}, "
         f"headings promovidos={link_stats['headings_promoted']}, notas de título={link_stats['title_footnotes_linked']}, "
-        f"cabeçalhos PDF removidos={link_stats['pdf_page_headers_removed']}, parágrafos reagrupados={link_stats['broken_paragraphs_rejoined']}, temas={len(by_tema_global)}.",
+        f"cabeçalhos PDF removidos={link_stats['pdf_page_headers_removed']}, parágrafos reagrupados={link_stats['broken_paragraphs_rejoined']}, temas={len(by_tema_global)} | "
+        f"referencia-base: diplomas={ref_count}, links oficiais convertidos={link_stats['referencia_links_rewritten']}, "
+        f"menções auto-linkadas={link_stats['referencia_plaintext']}, com #art-X={link_stats['referencia_anchor_links']}, "
+        f"âncoras inexistentes (fallback topo)={link_stats['referencia_anchor_fallbacks']} | "
+        f"links de leis reposicionados: recortados={link_stats['reanchor_trimmed']}, estendidos={link_stats['reanchor_extended']}, "
+        f"movidos para a citação certa={link_stats['reanchor_moved']}, URLs trocadas={link_stats['reanchor_url_swapped']}, "
+        f"mantidos por divergência={link_stats['reanchor_mismatch_kept']}, identidades aprendidas={reanchor_learned}.",
         flush=True,
     )
     return 0

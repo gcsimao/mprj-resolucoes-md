@@ -115,3 +115,60 @@ Cada item retornado no campo JSON `result` contém metadados estruturados ricos:
 - **Incremental inteligente:** varre as páginas da listagem (19 requisições leves, ~15s), baixa detalhes de atos novos ou alterados e revalida páginas de detalhe de normas CNMP já existentes quando citadas em alteração/revogação por atos recém-publicados (capturando PDFs compilados atualizados in-place ou mudança de status para `Revogado`).
 - **Estado e cache bruto:** `data/state_cnmp.json` e `data/raw/cnmp/`.
 
+
+---
+
+## 8. Expansão v4 — Legislação Estruturante (`referencia-base/`, FEAT-004 Etapa 1)
+
+- **Data da inspeção:** 2026-12-07 (UTC-3), via `httpx` com intervalo ≥ 1 s entre requisições.
+- **Escopo:** 24 diplomas vigentes (Blocos A, B e C). A **Constituição do Estado do RJ (1989)** ficou para o Lote 2 (ver abaixo).
+
+### 8.1 Achados críticos
+1. **WAF do Planalto x User-Agent:** com `MPRJ-Resolucoes-MD-Bot/1.0 (+url)` a conexão é derrubada (`ReadError` / `ReadTimeout`), e o mesmo acontece com `python-httpx`. Com `Mozilla/5.0 (compatible; MPRJ-Resolucoes-MD-Bot/1.0; +https://github.com/gcsimao/mprj-resolucoes-md)` responde `HTTP 200`. Por isso a coleção `referencia` usa um UA próprio (`REFERENCIA_USER_AGENT`), que mantém a identificação do bot dentro do formato `compatible`.
+2. **Encoding:**
+   - **Planalto:** não declara charset (nem no header, nem em `<meta>`) e serve **cp1252**.
+   - **Lei nº 11.340/2006** (`l11340.htm`): chega em **UTF-16LE com BOM** (`FF FE`).
+   - **ALERJ:** `ISO-8859-1`, declarado no header.
+   - **Ordem de detecção:** BOM → charset do header → `<meta charset>` → UTF-8 estrito → cp1252.
+3. **Sem `*compilado.htm` (HTTP 404) para 11 leis do Planalto:** 8.625, LC 75, LC 101, 12.527, 14.133, 11.788, 8.159, 11.340, 13.146, 14.344 e 13.431. Nessas leis o `.htm` simples já é o texto atualizado: o Planalto edita o arquivo no lugar, com notas "(Redação dada…)" e "(Revogado…)".
+4. **Tachados:**
+   - **ALERJ:** abundantes, marcados com `<s>` (LC 106 = 322, DL 220 = 110, Dec. 2.479 = 51).
+   - **Planalto:** raros, marcados com `<strike>` ou `line-through`. A CF compilada tem só 3, porque a redação antiga costuma ser substituída pela nota "(Revogado pela EC…)".
+5. **Artigos duplicados na ALERJ:** o mesmo `Art. N` aparece primeiro com a redação antiga tachada e depois com a vigente (ex.: `Art. 99` da LC 106/2003). A âncora `art-N` vai na **primeira ocorrência não tachada**; se todas estiverem tachadas, vai na primeira.
+6. **Estrutura HTML:**
+   - **Planalto (FrontPage):** `<p>` + `<font>`. TÍTULO e CAPÍTULO ficam em `<p align=center>`. Os artigos aparecem como `Art.&nbsp;126.`, `Art. 126-A.` e `Art. 1o`/`1º`. A CF traz a seção "ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS", que gera as âncoras `adct-art-N`.
+   - **ALERJ (Lotus Notes):** o texto útil começa na âncora `_Section1` ("Texto da Lei … [Em Vigor]"). Os artigos vêm em `<br>` + `<b>Art. 1º - </b>`. As tabelas de metadados anteriores são descartadas.
+7. **Detecção de mudança:**
+   - **ALERJ:** `Last-Modified` é sempre o horário atual e não há `ETag`, por isso vale apenas o **SHA-256 do texto útil normalizado**.
+   - **Planalto:** há `ETag` estável.
+8. **CE-RJ/1989 (adiada para o Lote 2, `FEAT-009`):** `constest.nsf/PageConsEst` é apenas um menu. O texto está em cerca de 100 documentos Lotus, um por capítulo (`constest.nsf/1171c5bc55cc861b032568f50070cfb6/<id>?OpenDocument`). As views `IndiceInt` com `ExpandView`/`Count` derrubam a conexão. O PDF oficial (`www2.alerj.rj.gov.br/.../Constituicao_1989.pdf`) é de 14/06/2023.
+
+### 8.2 URLs oficiais validadas (HTTP 200)
+| Bloco | slug | URL |
+|---|---|---|
+| A | `ref-cf-1988` | `https://www.planalto.gov.br/ccivil_03/constituicao/constituicaocompilado.htm` |
+| A | `ref-lc-rj-106-2003` | `http://alerjln1.alerj.rj.gov.br/contlei.nsf/01017f90ba503d61032564fe0066ea5b/1f29578c748b110883256cc90049373b?OpenDocument` |
+| A | `ref-lei-8625-1993` | `https://www.planalto.gov.br/ccivil_03/leis/l8625.htm` |
+| A | `ref-lc-75-1993` | `https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp75.htm` |
+| B | `ref-lc-101-2000` | `https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp101.htm` |
+| B | `ref-lei-12527-2011` | `https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm` |
+| B | `ref-lei-13709-2018` | `https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm` |
+| B | `ref-lei-4320-1964` | `https://www.planalto.gov.br/ccivil_03/leis/l4320compilado.htm` |
+| B | `ref-lei-rj-5891-2011` | `http://alerjln1.alerj.rj.gov.br/contlei.nsf/0/70a000aa12e1a2508325783e005a5425?OpenDocument` |
+| B | `ref-lei-8112-1990` | `https://www.planalto.gov.br/ccivil_03/leis/l8112compilado.htm` |
+| B | `ref-lei-14133-2021` | `https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14133.htm` |
+| B | `ref-lei-11788-2008` | `https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2008/lei/l11788.htm` |
+| B | `ref-dl-rj-220-1975` | `http://alerjln1.alerj.rj.gov.br/decest.nsf/13a8832c3ad51674832569d0006c75a4/cb7fc6f032ee6e5683256eb40054bd0e?OpenDocument` |
+| B | `ref-dec-rj-2479-1979` | `http://alerjln1.alerj.rj.gov.br/decest.nsf/968d5212a901f75f0325654c00612d5c/2caa8a7c2265c33b0325698a0068e8fb?OpenDocument` |
+| B | `ref-lei-8159-1991` | `https://www.planalto.gov.br/ccivil_03/leis/l8159.htm` |
+| C | `ref-lei-8069-1990` | `https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm` |
+| C | `ref-lei-11340-2006` | `https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11340.htm` (UTF-16LE) |
+| C | `ref-lei-13146-2015` | `https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13146.htm` |
+| C | `ref-lei-8429-1992` | `https://www.planalto.gov.br/ccivil_03/leis/l8429compilada.htm` |
+| C | `ref-lei-7347-1985` | `https://www.planalto.gov.br/ccivil_03/leis/l7347compilada.htm` |
+| C | `ref-lei-10741-2003` | `https://www.planalto.gov.br/ccivil_03/leis/2003/l10.741compilado.htm` |
+| C | `ref-lei-14344-2022` | `https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/lei/l14344.htm` |
+| C | `ref-lei-13431-2017` | `https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13431.htm` |
+| C | `ref-lei-7210-1984` | `https://www.planalto.gov.br/ccivil_03/leis/l7210compilado.htm` |
+
+- **Estado e cache bruto:** `data/state_referencia.json` e `data/raw/referencia/` (fora do Git).

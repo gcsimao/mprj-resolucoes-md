@@ -2984,7 +2984,8 @@ article p.mgp-norma-note {
    ========================================================= */
 body[data-slug^="resolucoes/"]:not([data-slug$="/index"]):not([data-slug="resolucoes"]),
 body[data-slug^="conjuntas/"]:not([data-slug$="/index"]):not([data-slug="conjuntas"]),
-body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
+body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]),
+body[data-slug^="referencia-base/ref-"] {
   article h2 {
     font-size: 1.02rem;
     font-weight: 700;
@@ -3032,4 +3033,42 @@ body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
     overflow-y: auto;
     box-sizing: border-box;
   }
+}
+
+/* ==========================================================================
+   Legislação Estruturante (referencia-base/) — FEAT-004 Etapa 1
+   Âncoras por artigo (#art-X / #adct-art-X), destaque :target e selo de bloco.
+   ========================================================================== */
+.mgp-ref-art-anchor {
+  scroll-margin-top: 2rem;
+}
+
+article p:has(> .mgp-ref-art-anchor:target) {
+  background-color: var(--ds-brand-soft);
+  box-shadow: inset 3px 0 0 var(--ds-brand);
+  border-radius: var(--ds-radius-control);
+  padding: 0.35rem 0.6rem;
+  margin-left: -0.6rem;
+  margin-right: -0.6rem;
+  transition: background-color 0.4s ease;
+}
+
+.mgp-ref-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+article .mgp-norma-header .mgp-ref-bloco-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--ds-line-warm);
+  background-color: var(--ds-surface-2);
+  color: var(--ds-text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }
