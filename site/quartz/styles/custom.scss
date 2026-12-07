@@ -127,6 +127,7 @@
   --ds-brand-dark: #4A1A19;
   --ds-brand-soft: #F8EAEA;
   --ds-brand-soft-bd: #E5C7C6;
+  --ds-on-brand: #FFFFFF;
   --ds-gold: #B79266;
   --ds-gold-text: #8C6A42;
 
@@ -175,9 +176,11 @@
   --ds-warning-bg: #FDF1E2;
   --ds-warning-bd: #E5A45B;
   --ds-warning-fb: #BA5D01;
+  --ds-warning-tx: #7A3E06;
 
   --ds-error-bg: #FBEAEA;
   --ds-error-bd: #E08B86;
+  --ds-error-tx: #7D1610;
   --ds-danger: #D2190B;
 
   /* Forma e sombras quentes */
@@ -217,6 +220,7 @@
   --ds-brand-dark: #E8A6A3;
   --ds-brand-soft: rgba(216, 138, 135, 0.14);
   --ds-brand-soft-bd: rgba(216, 138, 135, 0.35);
+  --ds-on-brand: #1C1A19;
   --ds-gold: #C7A376;
   --ds-gold-text: #DDCBB6;
 
@@ -263,9 +267,11 @@
   --ds-warning-bg: rgba(186, 93, 1, 0.16);
   --ds-warning-bd: rgba(229, 164, 91, 0.38);
   --ds-warning-fb: #E5A45B;
+  --ds-warning-tx: #F5C38A;
 
   --ds-error-bg: rgba(210, 25, 11, 0.16);
   --ds-error-bd: rgba(224, 139, 134, 0.38);
+  --ds-error-tx: #F6B2AD;
   --ds-danger: #F07A72;
 
   --ds-shadow-card-warm: 0 1px 3px rgba(0, 0, 0, 0.32);
@@ -912,6 +918,72 @@ a.internal.tag-link[href*="/tags/mgp/finalizador"] {
   background-color: var(--ds-tertiary-bg) !important;
   color: var(--ds-tertiary-tx) !important;
   border-color: var(--ds-tertiary-bd) !important;
+}
+
+/* =========================================================
+   6b. ETIQUETAS SEMÂNTICAS DO ACERVO NORMATIVO (MPRJ + CNMP)
+   Cores distintas por categoria: acervo, status, ano, area, tema, assunto
+   ========================================================= */
+a.internal.tag-link[href*="/tags/acervo/"] {
+  background-color: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
+  border-color: var(--ds-brand-soft-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/status/vigente"] {
+  background-color: var(--ds-success-bg) !important;
+  color: var(--ds-success-tx) !important;
+  border-color: var(--ds-success-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/status/alterada"],
+a.internal.tag-link[href*="/tags/status/parcial"] {
+  background-color: var(--ds-warning-bg) !important;
+  color: var(--ds-warning-tx) !important;
+  border-color: var(--ds-warning-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/status/exaurida"] {
+  background-color: var(--ds-neutral-bg) !important;
+  color: var(--ds-neutral-tx) !important;
+  border-color: var(--ds-neutral-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/status/revogada"] {
+  background-color: var(--ds-error-bg) !important;
+  color: var(--ds-error-tx) !important;
+  border-color: var(--ds-error-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/ano/"] {
+  background-color: var(--ds-surface-2) !important;
+  color: var(--ds-text-muted) !important;
+  border-color: var(--ds-line-warm-strong) !important;
+  font-family: var(--codeFont);
+  font-size: 0.72rem;
+}
+
+a.internal.tag-link[href*="/tags/area/"] {
+  background-color: var(--ds-info-solid-bg) !important;
+  color: var(--ds-petroleo) !important;
+  border-color: var(--ds-info-solid-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/tema/"] {
+  background-color: var(--ds-secondary-bg) !important;
+  color: var(--ds-secondary-tx) !important;
+  border-color: var(--ds-secondary-bd) !important;
+}
+
+a.internal.tag-link[href*="/tags/assunto/"] {
+  background-color: var(--ds-teal-bg) !important;
+  color: var(--ds-teal-tx) !important;
+  border-color: var(--ds-teal-bd) !important;
 }
 
 /* =========================================================
@@ -1817,6 +1889,12 @@ footer {
     color: #7A3E06;
   }
 
+  &.res-status-exaurida {
+    background: var(--ds-neutral-bg);
+    border-color: var(--ds-neutral-bd);
+    color: var(--ds-neutral-tx);
+  }
+
   &.res-status-revogada {
     background: var(--ds-error-bg);
     border-color: var(--ds-error-bd);
@@ -1835,6 +1913,128 @@ footer {
     padding-left: 0.34rem;
     margin-left: 0.1rem;
     border-left: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  }
+}
+
+/* =========================================================
+   BOTÃO "VISUALIZAÇÃO LIMPA" (LEITURA SEM TACHADO — REVOGADAS)
+   ========================================================= */
+.clean-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 0.65rem;
+  margin: -0.25rem 0 0.9rem;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.clean-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.3rem 0.76rem;
+  border-radius: 999px;
+  border: 1px solid var(--ds-line-warm-strong);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-family: inherit;
+  font-size: 0.79rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+
+  &:hover {
+    border-color: var(--ds-brand);
+    color: var(--ds-brand);
+    background: var(--ds-brand-soft);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &.is-active {
+    background: var(--ds-brand);
+    border-color: var(--ds-brand);
+    color: var(--ds-on-brand);
+  }
+}
+
+.clean-view-hint {
+  font-size: 0.76rem;
+  color: var(--ds-text-muted);
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+/* Remove o risco de tachado em normas revogadas ou no parágrafo selecionado */
+article.clean-view-unstrike del,
+article.clean-view-unstrike del *,
+.clean-para-unstrike del,
+.clean-para-unstrike del * {
+  text-decoration: none !important;
+  color: inherit !important;
+  opacity: 1 !important;
+}
+
+article.clean-view-unstrike del a.internal,
+.clean-para-unstrike del a.internal {
+  color: var(--ds-brand) !important;
+  text-decoration: underline !important;
+  text-decoration-color: rgba(112, 40, 38, 0.36) !important;
+}
+
+article.clean-view-unstrike del a.external,
+.clean-para-unstrike del a.external {
+  color: var(--ds-petroleo) !important;
+  text-decoration: underline !important;
+  text-decoration-color: rgba(60, 95, 116, 0.38) !important;
+}
+
+/* Ícone discreto do olho ao final de parágrafos tachados em normas alteradas/vigentes */
+.clean-para-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  margin-left: 0.38rem;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--ds-line-warm-strong);
+  background: var(--ds-surface);
+  color: var(--ds-text-muted);
+  vertical-align: middle;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+  &:hover {
+    opacity: 1;
+    border-color: var(--ds-brand);
+    color: var(--ds-brand);
+    background: var(--ds-brand-soft);
+  }
+
+  &:focus-visible {
+    outline: none;
+    opacity: 1;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &.is-active {
+    opacity: 1;
+    background: var(--ds-brand);
+    border-color: var(--ds-brand);
+    color: var(--ds-on-brand);
   }
 }
 

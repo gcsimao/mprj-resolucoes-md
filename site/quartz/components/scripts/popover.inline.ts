@@ -120,6 +120,13 @@ async function mouseEnterHandler(
       const contents = await response.text()
       const html = p.parseFromString(contents, "text/html")
       normalizeRelativeURLs(html, targetUrl)
+      // Rebase âncoras internas (#...) para apontarem para a página do popover (ex.: clicar em um Assunto no preview do Tema)
+      html.querySelectorAll('a[href^="#"]').forEach((anchorEl) => {
+        const h = anchorEl.getAttribute("href")
+        if (h && h.length > 1) {
+          anchorEl.setAttribute("href", `${targetUrl.pathname}${h}`)
+        }
+      })
       // prepend all IDs inside popovers to prevent duplicates
       html.querySelectorAll("[id]").forEach((el) => {
         const targetID = `popover-internal-${el.id}`
@@ -130,6 +137,13 @@ async function mouseEnterHandler(
 
       elts.forEach((elt) => popoverInner.appendChild(elt))
   }
+
+  popoverElement.addEventListener("click", (ev) => {
+    const clickedLink = (ev.target as HTMLElement | null)?.closest("a[href]")
+    if (clickedLink) {
+      clearActivePopover()
+    }
+  })
 
   if (!!document.getElementById(popoverId)) {
     return

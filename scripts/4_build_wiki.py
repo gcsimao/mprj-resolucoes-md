@@ -47,7 +47,8 @@ WIKI_CONTENT_DIR = ROOT_DIR / "site" / "content"
 STATUS_LABELS_LONG = {
     "vigente": "Vigente",
     "alterada": "Vigente (alterada)",
-    "revogada": "Revogada / Eficácia exaurida",
+    "exaurida": "Eficácia exaurida",
+    "revogada": "Revogada",
     "parcial": "Revogada parcialmente",
     "inexistente": "Ato inexistente",
 }
@@ -55,6 +56,7 @@ STATUS_LABELS_LONG = {
 STATUS_LABELS_SHORT = {
     "vigente": "Vigente",
     "alterada": "Alterada",
+    "exaurida": "Exaurida",
     "revogada": "Revogada",
     "parcial": "Parcial",
     "inexistente": "Inexistente",
@@ -62,6 +64,50 @@ STATUS_LABELS_SHORT = {
 
 MD_TOKEN_RE = re.compile(r"(\[[^\]]*\]\([^)]*\)|`[^`]*`)")
 MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
+
+# Saneamento de links quebrados por linha e vazamento de span do pymupdf4llm
+MERGE_STRIKE_RE = re.compile(r"~~\[([^\]]+)\]\(([^)\s]+)\)~~[ \t]*\n[ \t]*~~\[([^\]]+)\]\(\2\)~~")
+MERGE_ITALIC_RE = re.compile(r"_\[([^\]]+)\]\(([^)\s]+)\)_[ \t]*\n[ \t]*_\[([^\]]+)\]\(\2\)_")
+MERGE_BOLD_RE = re.compile(r"\*\*\[([^\]]+)\]\(([^)\s]+)\)\*\*[ \t]*\n[ \t]*\*\*\[([^\]]+)\]\(\2\)\*\*")
+MERGE_PLAIN_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)[ \t]*\n[ \t]*\[([^\]]+)\]\(\2\)")
+MERGE_INLINE_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)[ \t]+\[([^\]]+)\]\(\2\)")
+
+_CIT_DATE_OPT = (
+    r"(?:"
+    r"\s*/\s*\d{2,4}"
+    r"|\s*,?\s*de\s+\d{1,2}[º°]?\s+de\s+[a-zçãõáéíóú]+\s+de\s+\d{4}"
+    r"|\s*,?\s*de\s+\d{1,2}[./]\d{1,2}[./]\d{2,4}"
+    r")"
+)
+RES_CIT_TRIM_RE = re.compile(
+    r"(?:Resolu[çc](?:[ãa]o|[õo]es)|Res\.?)"
+    r"(?:\s+(?:Conjuntas?|GPGJ|PGJ|CGMP|CNMP|CNJ|CSMP|OECPJ|PRESI|CN|GPGJ\s*/\s*CGMP|CNJ[-/]CNMP|CNMP[-/]CNJ|PRESI[-/]CN|GPGJ[-/]PRE|d[oa]\s+(?:CNMP|CNJ|GPGJ|PGJ|MPRJ))){0,5}"
+    r"\s+n[º°o\.]*\s*(?P<num>[\d\.]+(?:-[A-Za-z])?)"
+    rf"{_CIT_DATE_OPT}?"
+    r"(?:(?:\s*,\s*|\s+e\s+)(?:(?:Resolu[çc](?:[ãa]o|[õo]es)|Res\.?)\s*(?:(?:Conjuntas?|GPGJ|PGJ|CGMP|CNMP|CNJ|GPGJ\s*/\s*CGMP)\s*){0,3})?"
+    rf"n[º°o\.]*\s*[\d\.]+(?:-[A-Za-z])?{_CIT_DATE_OPT}?)*",
+    flags=re.IGNORECASE,
+)
+EXT_CIT_TRIM_RE = re.compile(
+    r"(?:"
+    r"Lei(?:\s+Complementar)?(?:\s+(?:Federal|Estadual|Est\.|Org[âa]nica(?:\s+d[oa]\s+(?:Minist[ée]rio\s+P[úu]blico|Assist[êe]ncia\s+Judici[áa]ria)(?:\s+do\s+Estado\s+do\s+Rio\s+de\s+Janeiro)?)?))?"
+    r"|Decreto(?:-Lei)?(?:\s+(?:Federal|Estadual|Legislativo))?"
+    r"|Medida\s+Provis[óo]ria"
+    r"|Emenda\s+Constitucional"
+    r"|Portaria(?:\s+(?:Conjunta|GPGJ|PGJ|CGMP|CNMP|SGMP))?"
+    r"|Delibera[çc][ãa]o(?:\s+(?:OECPJ|CSMP))?"
+    r"|Ato(?:\s+(?:Normativo|Regulamentar|GPGJ))?"
+    r"|Recomenda[çc][ãa]o(?:\s+(?:Conjunta|GPGJ|CGMP|CNMP))?"
+    r"|Instru[çc][ãa]o\s+Normativa"
+    r"|Provimento(?:\s+(?:CGJ|CNJ))?"
+    r"|Enunciado"
+    r"|S[úu]mula(?:\s+Vinculante)?"
+    r")"
+    r"\s+n[º°o\.]*\s*(?P<num>[\d\.]+(?:-[A-Za-z])?)"
+    rf"{_CIT_DATE_OPT}?",
+    flags=re.IGNORECASE,
+)
+YEAR_DOT_WORD_RE = re.compile(r"(\b(?:19|20)\d{2})\.([A-ZÀ-Ý][a-zà-ÿ]{2,})")
 
 # Padrões de nomes de arquivos PDF no portal MPRJ e CNMP
 MPRJ_GPGJ_PDF_RE = re.compile(
@@ -317,17 +363,162 @@ class WikiLinkResolver:
         return None
 
 
+def _smart_join_link_text(a: str, b: str) -> str:
+    a_r = a.rstrip()
+    b_l = b.lstrip()
+    if not a_r:
+        return b_l
+    if not b_l:
+        return a_r
+    if a_r.endswith(("-", "/")) or b_l.startswith(("/", ",", ".", ";", ":", ")", "]")):
+        return f"{a_r}{b_l}"
+    return f"{a_r} {b_l}"
+
+
+def fix_year_dot_spacing(text: str) -> str:
+    """Corrige ausência de espaço após ponto seguido de nova frase após ano (ex.: '2011.Contudo' -> '2011. Contudo')."""
+    parts = MD_TOKEN_RE.split(text)
+    out: list[str] = []
+    for idx, tok in enumerate(parts):
+        if idx % 2 == 1 and tok.startswith("[") and "](" in tok:
+            # Aplica apenas no rótulo do link, nunca na URL
+            m = MD_LINK_RE.match(tok)
+            if m:
+                fixed_lbl = YEAR_DOT_WORD_RE.sub(r"\1. \2", m.group(1))
+                out.append(f"[{fixed_lbl}]({m.group(2)})")
+            else:
+                out.append(tok)
+        else:
+            out.append(YEAR_DOT_WORD_RE.sub(r"\1. \2", tok))
+    return "".join(out)
+
+
+def merge_split_same_url_links(text: str, stats: Counter[str]) -> str:
+    """Mescla links adjacentes divididos por quebra de linha/espaço que apontam para a mesma URL."""
+    for _ in range(8):
+        changed = False
+        for pat, wrap in (
+            (MERGE_STRIKE_RE, "~~"),
+            (MERGE_ITALIC_RE, "_"),
+            (MERGE_BOLD_RE, "**"),
+            (MERGE_PLAIN_RE, ""),
+            (MERGE_INLINE_RE, ""),
+        ):
+            def _rep(m: re.Match[str], w: str = wrap) -> str:
+                nonlocal changed
+                changed = True
+                stats["split_links_merged"] += 1
+                joined = _smart_join_link_text(m.group(1), m.group(3))
+                return f"{w}[{joined}]({m.group(2)}){w}"
+
+            text = pat.sub(_rep, text)
+        if not changed:
+            break
+    return text
+
+
+def trim_bleeding_link(
+    label: str,
+    target_url: str,
+    is_resolution_link: bool,
+    target_num: str | None,
+    stats: Counter[str],
+) -> str:
+    """Recorta links que vazaram para o restante da linha no PDF (span-bleed do pymupdf4llm),
+    mantendo o link apenas sobre a citação normativa exata e preservando 100% do texto ao redor.
+    """
+    if len(label) < 28:
+        return f"[{label}]({target_url})"
+
+    if is_resolution_link:
+        matches = list(RES_CIT_TRIM_RE.finditer(label))
+        if not matches:
+            # Se o link de resolução vazou em um fragmento longo sem 'Resolução' (ex.: 'de 6 de outubro..., Decreto nº 560'),
+            # remove o link indevido mantendo o texto intacto (o auto-linker ligará a menção real de Resolução).
+            if len(label) > 35 and not re.match(
+                r"^(?:Ver\b|Vide\b|Anexo\b|Nota\b|Tacitamente\b|Revogad|Alterad|Resolu[çc]|Res\.)",
+                label.strip(),
+                flags=re.IGNORECASE,
+            ):
+                stats["bleeding_links_unwrapped"] += 1
+                return label
+            return f"[{label}]({target_url})"
+
+        chosen = None
+        if target_num:
+            tgt_digits = re.sub(r"\D", "", target_num).lstrip("0")
+            for cm in matches:
+                cnum = re.sub(r"\D", "", cm.group("num")).lstrip("0")
+                if cnum == tgt_digits:
+                    chosen = cm
+                    break
+        if chosen is None:
+            chosen = matches[0]
+    else:
+        url_low = target_url.lower()
+        is_ext_law_url = any(
+            tok in url_low
+            for tok in (
+                "planalto.gov.br",
+                "alerj.rj.gov.br",
+                "pesquisaatosdoexecutivo",
+                "camara.leg.br",
+                "senado.leg.br",
+                "lei_",
+                "decreto_",
+                "del",
+                "/lcp",
+            )
+        )
+        if not is_ext_law_url:
+            return f"[{label}]({target_url})"
+
+        matches = list(EXT_CIT_TRIM_RE.finditer(label))
+        if not matches:
+            return f"[{label}]({target_url})"
+
+        url_fname = url_low.rsplit("/", 1)[-1]
+        url_num_m = re.search(r"(?:del|lcp|lc|lei[_-]?|decreto[_-]?|l|d)0*(\d+)", url_fname)
+        url_num = url_num_m.group(1) if url_num_m else None
+        chosen = None
+        if url_num:
+            for cm in matches:
+                cnum = re.sub(r"\D", "", cm.group("num")).lstrip("0")
+                if cnum == url_num:
+                    chosen = cm
+                    break
+        if chosen is None:
+            chosen = matches[0]
+
+    prefix = label[: chosen.start()]
+    cit = label[chosen.start() : chosen.end()]
+    suffix = label[chosen.end() :]
+
+    # Só recorta se houver texto real vazado antes ou depois (além de pontuação simples)
+    if not prefix.strip() and len(suffix.strip()) <= 1:
+        return f"[{label}]({target_url})"
+
+    stats["bleeding_links_trimmed"] += 1
+    if suffix.startswith(".") and len(suffix) > 1 and suffix[1].isalpha():
+        suffix = ". " + suffix[1:]
+    return f"{prefix}[{cit}]({target_url}){suffix}"
+
+
 def rewrite_body_links_to_internal(
     body: str,
     current_doc: dict[str, Any],
     resolver: WikiLinkResolver,
     stats: Counter[str],
 ) -> str:
-    """Reescreve links internos e auto-linka menções a normas de GPGJ, Conjuntas e CNMP no corpo."""
+    """Reescreve links internos, corrige links quebrados/vazados do PDF e auto-linka menções."""
     current_slug = current_doc["slug"]
     current_col = current_doc["colecao"]
     current_num = current_doc["numero"]
     from_dir = current_doc["wiki_dir"]
+
+    # 1. Mescla links quebrados em múltiplas linhas apontando para a mesma URL e corrige 'AAAA.Palavra'
+    body = merge_split_same_url_links(body, stats)
+    body = fix_year_dot_spacing(body)
 
     repo_rel_re = re.compile(r"^(?:\./|\.\./(?:resolucoes|conjuntas|cnmp)/)([a-z0-9-]+)\.md$")
 
@@ -346,7 +537,8 @@ def rewrite_body_links_to_internal(
         if m_rel:
             tgt = resolver.docs.get(m_rel.group(1))
             if tgt:
-                return f"[{label}]({rel_wiki_link(from_dir, tgt['wiki_rel'])})"
+                rel_href = rel_wiki_link(from_dir, tgt["wiki_rel"])
+                return trim_bleeding_link(label, rel_href, True, tgt["numero"], stats)
 
         resolved = resolver.resolve_external_url(url)
         if resolved:
@@ -356,9 +548,10 @@ def rewrite_body_links_to_internal(
             stats["pdf_links_converted"] += 1
             if resolved["colecao"] != current_col:
                 stats["cross_collection_links"] += 1
-            return f"[{label}]({rel_wiki_link(from_dir, resolved['wiki_rel'])})"
+            rel_href = rel_wiki_link(from_dir, resolved["wiki_rel"])
+            return trim_bleeding_link(label, rel_href, True, resolved["numero"], stats)
 
-        return m.group(0)
+        return trim_bleeding_link(label, url, False, None, stats)
 
     step1 = MD_LINK_RE.sub(_replace_existing_link, body)
 
@@ -484,7 +677,7 @@ def extract_situacao_and_opening_callout(
     if m_sit:
         raw_detail = m_sit.group(1).strip()
         cleaned_detail = re.sub(
-            r"^(?:Vigente(?:\s*\(com alterações\))?\.?|Revogada(?:\s*/\s*Eficácia exaurida)?\s*\(conforme portal oficial do (?:MPRJ|CNMP)\)\.?)\s*",
+            r"^(?:Vigente(?:\s*\(com alterações\))?\.?|Eficácia exaurida\s*\(conforme texto consolidado oficial do (?:MPRJ|CNMP)\)\.?|Revogada(?:\s*/\s*Eficácia exaurida)?\s*\(conforme portal oficial do (?:MPRJ|CNMP)\)\.?)\s*",
             "",
             raw_detail,
             flags=re.IGNORECASE,
@@ -562,6 +755,59 @@ def extract_situacao_and_opening_callout(
     return situacao_detail, callout_title, "\n>\n> ".join(callout_body_lines), remaining_body
 
 
+def split_multi_taxonomy(raw: str) -> list[str]:
+    """Separa campos taxonômicos compostos por ';' preservando ordem e removendo duplicatas."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in (raw or "").split(";"):
+        clean = re.sub(r"\s+", " ", part).strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            out.append(clean)
+    return out
+
+
+DETALHES_SPLIT_RE = re.compile(r"\n\*\*Detalhes do Ato Normativo\*\*\s*\n", flags=re.IGNORECASE)
+ESTRUTURA_URL_HINTS = (
+    "intranet.mprj.mp.br",
+    "seguro.mprj.mp.br",
+    "mprj.mp.br/conheca-o-mprj",
+    "mprj.mp.br/areas-de-atuacao",
+    "mprj.mp.br/web/",
+)
+
+
+def extract_and_clean_detalhes_tail(raw_body: str, stats: Counter[str]) -> tuple[str, bool, list[tuple[str, str]]]:
+    """Remove o bloco bruto 'Detalhes do Ato Normativo' extraído com quebras pelo pymupdf4llm
+    e preserva apenas os links institucionais válidos de Estruturas Correlatas.
+    """
+    m = DETALHES_SPLIT_RE.search(raw_body)
+    if not m:
+        return raw_body, False, []
+
+    main_part = raw_body[: m.start()].rstrip()
+    tail_raw = raw_body[m.end() :]
+    # Mescla links quebrados por linha dentro do tail para manter nomes completos das estruturas
+    tail_merged = merge_split_same_url_links(tail_raw, Counter())
+
+    estruturas: list[tuple[str, str]] = []
+    seen_urls: set[str] = set()
+    for lm in MD_LINK_RE.finditer(tail_merged):
+        lbl = re.sub(r"\s+", " ", lm.group(1).replace("**", "").replace("_", "").replace("~~", "")).strip(" /·-–")
+        url = lm.group(2).strip()
+        url_low = url.lower()
+        if not lbl or not url_low.startswith("http"):
+            continue
+        if any(h in url_low for h in ESTRUTURA_URL_HINTS):
+            key = f"{lbl.lower()}|{url_low}"
+            if key not in seen_urls:
+                seen_urls.add(key)
+                estruturas.append((lbl, url))
+
+    stats["detalhes_reconstructed"] += 1
+    return main_part, True, estruturas
+
+
 def generate_collection_year_indexes(
     col_key: str,
     col_docs: list[dict[str, Any]],
@@ -591,14 +837,14 @@ def generate_collection_year_indexes(
     overview_lines = [
         intro,
         "",
-        "| Ano | Total | Vigentes | Alteradas | Revogadas |",
-        "|---|---:|---:|---:|---:|",
+        "| Ano | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
     for ano in sorted_years:
         year_docs = by_year[ano]
         c = Counter(str(d["fm"].get("status") or "vigente") for d in year_docs)
         overview_lines.append(
-            f"| [{ano}](./{ano}/index.md) | {len(year_docs)} | {c['vigente']} | {c['alterada']} | {c['revogada']} |"
+            f"| [{ano}](./{ano}/index.md) | {len(year_docs)} | {c['vigente']} | {c['alterada']} | {c['exaurida']} | {c['revogada']} |"
         )
 
         if col_key == "cnmp":
@@ -620,9 +866,10 @@ def generate_collection_year_indexes(
             year_title = f"Atos do CNMP de {ano}"
             year_desc = f"Resoluções e Resoluções Conjuntas do CNMP editadas em {ano}."
         else:
+            exaur_part = f", {c['exaurida']} eficácia exaurida" if c["exaurida"] else ""
             year_lines = [
                 f"Total de resoluções em **{ano}**: **{len(year_docs)}** "
-                f"({c['vigente']} vigentes, {c['alterada']} alteradas, {c['revogada']} revogadas).",
+                f"({c['vigente']} vigentes, {c['alterada']} alteradas{exaur_part}, {c['revogada']} revogadas).",
                 "",
                 "| Nº | Publicação | Status | Tema / Assunto | Ementa |",
                 "|---|---|---|---|---|",
@@ -712,6 +959,8 @@ def build_wiki_content() -> int:
     resolver = WikiLinkResolver(docs_by_slug, states_by_col)
 
     by_area: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_tema_global: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    tema_area_counts: dict[str, Counter[str]] = defaultdict(Counter)
     status_counter: Counter[str] = Counter()
     status_by_col: dict[str, Counter[str]] = defaultdict(Counter)
     link_stats: Counter[str] = Counter()
@@ -735,24 +984,33 @@ def build_wiki_content() -> int:
         status_by_col[col][status] += 1
 
         area = str(fm.get("area") or ("Sem classificação" if col != "cnmp" else doc["tipo_ato"]))
-        tema = str(fm.get("tema") or "")
-        assunto = str(fm.get("assunto") or "")
-        ementa = str(fm.get("ementa") or "")
+        temas_list = split_multi_taxonomy(str(fm.get("tema") or ""))
+        assuntos_list = split_multi_taxonomy(str(fm.get("assunto") or ""))
+        ementa = fix_year_dot_spacing(str(fm.get("ementa") or ""))
         data_pub = str(fm.get("data_publicacao") or "")
         fonte_url = str(fm.get("fonte_url") or "")
 
         if col in ("gpgj", "conjuntas"):
             by_area[area].append(doc)
+            for t_name in temas_list:
+                by_tema_global[t_name].append(doc)
+                if area and area != "Sem classificação":
+                    tema_area_counts[t_name][area] += 1
 
         tags = [f"acervo/{slugify_tag(col)}", f"status/{slugify_tag(status)}"]
         if ano.isdigit():
             tags.append(f"ano/{ano}")
         area_slug = slugify_tag(area)
-        if area_slug:
+        if area_slug and area != "Sem classificação":
             tags.append(f"area/{area_slug}")
-        tema_slug = slugify_tag(tema)
-        if tema_slug:
-            tags.append(f"tema/{tema_slug}")
+        for t_name in temas_list:
+            t_slug = slugify_tag(t_name)
+            if t_slug and f"tema/{t_slug}" not in tags:
+                tags.append(f"tema/{t_slug}")
+        for s_name in assuntos_list:
+            s_slug = slugify_tag(s_name)
+            if s_slug and f"assunto/{s_slug}" not in tags:
+                tags.append(f"assunto/{s_slug}")
 
         title = format_doc_title(doc)
         aliases = [slug]
@@ -770,6 +1028,13 @@ def build_wiki_content() -> int:
             del quartz_fm["date"]
 
         clean_body = re.sub(r"^#\s+.+\n+", "", body.lstrip("\n"), count=1)
+
+        # Remove o bloco final bruto 'Detalhes do Ato Normativo' (evita linhas cortadas pelo pymupdf4llm)
+        had_detalhes = False
+        estruturas_links: list[tuple[str, str]] = []
+        if col in ("gpgj", "conjuntas"):
+            clean_body, had_detalhes, estruturas_links = extract_and_clean_detalhes_tail(clean_body, link_stats)
+
         clean_body = rewrite_body_links_to_internal(
             body=clean_body,
             current_doc=doc,
@@ -785,6 +1050,33 @@ def build_wiki_content() -> int:
 
         pill = status_pill_html(status, short=False)
         situacao_md = f"{pill} &nbsp; {situacao_detail}" if situacao_detail else pill
+
+        # Monta classificação clicável (Área › Tema › Assunto) para atos do MPRJ
+        classificacao_md = "-"
+        if col in ("gpgj", "conjuntas"):
+            clf_parts: list[str] = []
+            if area and area != "Sem classificação" and area_slug:
+                clf_parts.append(f"[{area}]({rel_wiki_link(from_dir, f'areas/{area_slug}.md')})")
+            elif area:
+                clf_parts.append(area)
+            if temas_list:
+                t_links = [
+                    f"[{t_name}]({rel_wiki_link(from_dir, f'temas/{slugify_tag(t_name)}.md')})"
+                    for t_name in temas_list
+                ]
+                clf_parts.append(" · ".join(t_links))
+            if assuntos_list:
+                if temas_list:
+                    first_t_slug = slugify_tag(temas_list[0])
+                    s_links = [
+                        f"[{s_name}]({rel_wiki_link(from_dir, f'temas/{first_t_slug}.md')}#assunto-{slugify_tag(s_name)})"
+                        for s_name in assuntos_list
+                    ]
+                    clf_parts.append(" · ".join(s_links))
+                else:
+                    clf_parts.append(" · ".join(assuntos_list))
+            if clf_parts:
+                classificacao_md = " › ".join(clf_parts)
 
         st_rec = states_by_col.get(col, {}).get(slug, {})
         meta_lines = [
@@ -805,7 +1097,7 @@ def build_wiki_content() -> int:
                 else:
                     meta_lines.append(f"- **Fonte oficial:** [{tipo_texto}]({fonte_url})")
         else:
-            meta_lines.append(f"- **Classificação:** {' / '.join(x for x in (area, tema, assunto) if x) or '-'}")
+            meta_lines.append(f"- **Classificação:** {classificacao_md}")
             if fonte_url:
                 tipo_texto = "Texto Consolidado (PDF oficial)" if fm.get("texto_compilado") else "Documento Oficial (PDF)"
                 meta_lines.append(f"- **Fonte oficial:** [{tipo_texto}]({fonte_url})")
@@ -827,7 +1119,11 @@ def build_wiki_content() -> int:
 
         header_box = "\n".join(meta_lines)
 
-        callout_type = "danger" if status == "revogada" else ("warning" if status == "alterada" else "note")
+        callout_type = (
+            "danger"
+            if status == "revogada"
+            else ("info" if status == "exaurida" else ("warning" if status == "alterada" else "note"))
+        )
         opening_callout = (
             f"> [!{callout_type}] {callout_title}\n> {callout_content}"
             if callout_content
@@ -837,6 +1133,25 @@ def build_wiki_content() -> int:
         parts = [header_box, opening_callout]
         if remaining_body:
             parts.append(remaining_body)
+
+        # Reconstrói 'Detalhes do Ato Normativo' em callout recolhível 100% íntegro (sem cortes de linha)
+        if had_detalhes and (ementa or estruturas_links):
+            det_lines = ["> [!abstract]- Detalhes do Ato Normativo"]
+            if ementa:
+                ementa_linked = rewrite_body_links_to_internal(
+                    body=ementa,
+                    current_doc=doc,
+                    resolver=resolver,
+                    stats=Counter(),
+                )
+                det_lines.append(f"> - **Resumo oficial:** {ementa_linked}")
+            if classificacao_md != "-":
+                det_lines.append(f"> - **Classificação:** {classificacao_md}")
+            if estruturas_links:
+                estr_md = " · ".join(f"[{lbl}]({u})" for lbl, u in estruturas_links)
+                det_lines.append(f"> - **Estruturas correlatas:** {estr_md}")
+            parts.append("\n".join(det_lines))
+
         page_body = "\n\n".join(parts)
 
         out_path = WIKI_CONTENT_DIR / doc["wiki_rel"]
@@ -872,8 +1187,8 @@ def build_wiki_content() -> int:
     areas_overview_lines = [
         "Consulte o acervo do MPRJ (Resoluções GPGJ e Resoluções Conjuntas) organizado pela taxonomia oficial (**Área → Tema**).",
         "",
-        "| Área | Total | Vigentes | Alteradas | Revogadas |",
-        "|---|---:|---:|---:|---:|",
+        "| Área | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
+        "|---|---:|---:|---:|---:|---:|",
     ]
 
     for area_name in sorted(by_area.keys()):
@@ -881,24 +1196,31 @@ def build_wiki_content() -> int:
         area_slug = slugify_tag(area_name) or "sem-classificacao"
         c = Counter(str(d["fm"].get("status") or "vigente") for d in area_docs)
         areas_overview_lines.append(
-            f"| [{area_name}](./{area_slug}.md) | {len(area_docs)} | {c['vigente']} | {c['alterada']} | {c['revogada']} |"
+            f"| [{area_name}](./{area_slug}.md) | {len(area_docs)} | {c['vigente']} | {c['alterada']} | {c['exaurida']} | {c['revogada']} |"
         )
 
         by_tema: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in area_docs:
-            by_tema[str(d["fm"].get("tema") or "Geral")].append(d)
+            t_items = split_multi_taxonomy(str(d["fm"].get("tema") or "")) or ["Geral"]
+            for t_name in t_items:
+                by_tema[t_name].append(d)
 
+        exaur_part = f", {c['exaurida']} eficácia exaurida" if c["exaurida"] else ""
         area_lines = [
             f"Total nesta área: **{len(area_docs)}** atos "
-            f"({c['vigente']} vigentes, {c['alterada']} alteradas, {c['revogada']} revogadas).",
+            f"({c['vigente']} vigentes, {c['alterada']} alteradas{exaur_part}, {c['revogada']} revogadas).",
             "",
         ]
         for tema_name in sorted(by_tema.keys()):
             t_docs = by_tema[tema_name]
+            t_slug = slugify_tag(tema_name)
             area_lines.append(f"## {tema_name} ({len(t_docs)})")
+            if tema_name != "Geral" and t_slug:
+                area_lines.append("")
+                area_lines.append(f"→ [Abrir página dedicada do tema (agrupada por assunto)](../temas/{t_slug}.md)")
             area_lines.append("")
-            area_lines.append("| Ato | Data | Status | Ementa |")
-            area_lines.append("|---|---|---|---|")
+            area_lines.append("| Ato | Data | Status | Assunto | Ementa |")
+            area_lines.append("|---|---|---|---|---|")
             for d in t_docs:
                 fm = d["fm"]
                 lbl = format_short_table_label(d, include_collection=False)
@@ -906,6 +1228,7 @@ def build_wiki_content() -> int:
                     f"| [{lbl}]({rel_wiki_link('areas', d['wiki_rel'])}) | "
                     f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
                     f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
+                    f"{escape_cell(str(fm.get('assunto') or '-'))} | "
                     f"{escape_cell(str(fm.get('ementa') or ''))} |"
                 )
             area_lines.append("")
@@ -923,6 +1246,92 @@ def build_wiki_content() -> int:
         render_md_with_frontmatter(
             {"title": "Resoluções por Área Temática", "description": "Navegação temática do acervo normativo do MPRJ."},
             "\n".join(areas_overview_lines),
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # 4b. Gera seção dedicada por Tema -> Assunto (site/content/temas/)
+    temas_dir = WIKI_CONTENT_DIR / "temas"
+    temas_dir.mkdir(parents=True, exist_ok=True)
+    temas_overview_lines = [
+        f"Consulte os **{len(by_tema_global)} temas oficiais** do acervo normativo do MPRJ, cada um detalhado internamente por **Assunto**.",
+        "",
+        "| Tema | Área principal | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+
+    for tema_name in sorted(by_tema_global.keys(), key=lambda x: slugify_tag(x)):
+        t_docs = by_tema_global[tema_name]
+        t_slug = slugify_tag(tema_name)
+        c = Counter(str(d["fm"].get("status") or "vigente") for d in t_docs)
+        main_area = tema_area_counts[tema_name].most_common(1)[0][0] if tema_area_counts[tema_name] else "-"
+        main_area_md = (
+            f"[{main_area}](../areas/{slugify_tag(main_area)}.md)"
+            if main_area != "-"
+            else "-"
+        )
+        temas_overview_lines.append(
+            f"| [{tema_name}](./{t_slug}.md) | {main_area_md} | {len(t_docs)} | {c['vigente']} | {c['alterada']} | {c['exaurida']} | {c['revogada']} |"
+        )
+
+        by_assunto: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for d in t_docs:
+            s_items = split_multi_taxonomy(str(d["fm"].get("assunto") or "")) or ["Geral"]
+            for s_name in s_items:
+                by_assunto[s_name].append(d)
+
+        exaur_part = f", {c['exaurida']} eficácia exaurida" if c["exaurida"] else ""
+        tema_lines = [
+            f"- **Área principal:** {main_area_md}",
+            f"- **Total neste tema:** **{len(t_docs)}** atos ({c['vigente']} vigentes, {c['alterada']} alteradas{exaur_part}, {c['revogada']} revogadas).",
+            "",
+        ]
+        sorted_assuntos = sorted(
+            by_assunto.keys(),
+            key=lambda x: (1 if x == "Geral" else 0, -len(by_assunto[x]), slugify_tag(x)),
+        )
+        if len(sorted_assuntos) > 1 or (len(sorted_assuntos) == 1 and sorted_assuntos[0] != "Geral"):
+            quick_assuntos = " · ".join(
+                f"[{s_name}](#assunto-{slugify_tag(s_name)}) ({len(by_assunto[s_name])})"
+                for s_name in sorted_assuntos
+            )
+            tema_lines.append(f"**Assuntos neste tema:** {quick_assuntos}")
+            tema_lines.append("")
+
+        for s_name in sorted_assuntos:
+            s_docs = by_assunto[s_name]
+            s_slug = slugify_tag(s_name)
+            tema_lines.append(f'<a id="assunto-{s_slug}"></a>')
+            tema_lines.append("")
+            tema_lines.append(f"## {s_name} ({len(s_docs)})")
+            tema_lines.append("")
+            tema_lines.append("| Ato | Data | Status | Ementa |")
+            tema_lines.append("|---|---|---|---|")
+            for d in s_docs:
+                fm = d["fm"]
+                lbl = format_short_table_label(d, include_collection=False)
+                tema_lines.append(
+                    f"| [{lbl}]({rel_wiki_link('temas', d['wiki_rel'])}) | "
+                    f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
+                    f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
+                    f"{escape_cell(str(fm.get('ementa') or ''))} |"
+                )
+            tema_lines.append("")
+
+        (temas_dir / f"{t_slug}.md").write_text(
+            render_md_with_frontmatter(
+                {"title": tema_name, "description": f"Atos normativos do MPRJ no tema {tema_name}, agrupados por assunto."},
+                "\n".join(tema_lines),
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    (temas_dir / "index.md").write_text(
+        render_md_with_frontmatter(
+            {"title": "Resoluções por Tema e Assunto", "description": "Índice completo dos temas oficiais do MPRJ, detalhados por assunto."},
+            "\n".join(temas_overview_lines),
         ),
         encoding="utf-8",
         newline="\n",
@@ -986,14 +1395,19 @@ def build_wiki_content() -> int:
         f"- [{area_name}](./areas/{slugify_tag(area_name) or 'sem-classificacao'}.md) ({len(by_area[area_name])} atos)"
         for area_name in sorted(by_area.keys())
     ]
+    top_temas = sorted(by_tema_global.keys(), key=lambda t: (-len(by_tema_global[t]), slugify_tag(t)))[:12]
+    tema_quick = " · ".join(
+        f"[{t}](./temas/{slugify_tag(t)}.md) ({len(by_tema_global[t])})"
+        for t in top_temas
+    )
     year_quick = " · ".join(f"[{y}](./resolucoes/{y}/index.md)" for y in gpgj_years[:12])
 
     acervos_table = [
-        "| Acervo | Total | Período | Vigentes | Alteradas | Revogadas |",
-        "|---|---:|---|---:|---:|---:|",
-        f"| [Resoluções GPGJ (MPRJ)](./resolucoes/index.md) | **{len(gpgj_docs)}** | {_year_range(gpgj_docs)} | {status_by_col['gpgj']['vigente']} | {status_by_col['gpgj']['alterada']} | {status_by_col['gpgj']['revogada']} |",
-        f"| [Resoluções Conjuntas GPGJ/CGMP (MPRJ)](./conjuntas/index.md) | **{len(conj_docs)}** | {_year_range(conj_docs)} | {status_by_col['conjuntas']['vigente']} | {status_by_col['conjuntas']['alterada']} | {status_by_col['conjuntas']['revogada']} |",
-        f"| [Atos e Normas do CNMP](./cnmp/index.md) | **{len(cnmp_docs)}** | {_year_range(cnmp_docs)} | {status_by_col['cnmp']['vigente']} | {status_by_col['cnmp']['alterada']} | {status_by_col['cnmp']['revogada']} |",
+        "| Acervo | Total | Período | Vigentes | Alteradas | Exauridas | Revogadas |",
+        "|---|---:|---|---:|---:|---:|---:|",
+        f"| [Resoluções GPGJ (MPRJ)](./resolucoes/index.md) | **{len(gpgj_docs)}** | {_year_range(gpgj_docs)} | {status_by_col['gpgj']['vigente']} | {status_by_col['gpgj']['alterada']} | {status_by_col['gpgj']['exaurida']} | {status_by_col['gpgj']['revogada']} |",
+        f"| [Resoluções Conjuntas GPGJ/CGMP (MPRJ)](./conjuntas/index.md) | **{len(conj_docs)}** | {_year_range(conj_docs)} | {status_by_col['conjuntas']['vigente']} | {status_by_col['conjuntas']['alterada']} | {status_by_col['conjuntas']['exaurida']} | {status_by_col['conjuntas']['revogada']} |",
+        f"| [Atos e Normas do CNMP](./cnmp/index.md) | **{len(cnmp_docs)}** | {_year_range(cnmp_docs)} | {status_by_col['cnmp']['vigente']} | {status_by_col['cnmp']['alterada']} | {status_by_col['cnmp']['exaurida']} | {status_by_col['cnmp']['revogada']} |",
     ]
 
     home_sections = [
@@ -1009,6 +1423,8 @@ def build_wiki_content() -> int:
         f'<span class="res-status-sep" aria-hidden="true">|</span>'
         f"{status_pill_html('alterada', short=True, count=status_counter['alterada'])}"
         f'<span class="res-status-sep" aria-hidden="true">|</span>'
+        f"{status_pill_html('exaurida', short=True, count=status_counter['exaurida'])}"
+        f'<span class="res-status-sep" aria-hidden="true">|</span>'
         f"{status_pill_html('revogada', short=True, count=status_counter['revogada'])}",
         f"- **Grafo normativo:** **{total_alt}** alterações e **{total_rev}** revogações mapeadas bidirecionalmente (+ **{link_stats['pdf_links_converted'] + link_stats['plaintext_autolinked']}** remissões internas navegáveis, incluindo **{link_stats['cross_collection_links']}** links cruzados entre acervos)",
         "- **Busca e Assistente IA:** use a busca na lateral esquerda (`Ctrl+K`) ou o botão **Assistente IA** no canto inferior direito (com sua própria chave de API).",
@@ -1019,10 +1435,12 @@ def build_wiki_content() -> int:
         "",
         "- [Índice Completo (todos os acervos)](./indice.md)",
         "- [Resoluções GPGJ por Ano](./resolucoes/index.md) · [Resoluções Conjuntas MPRJ](./conjuntas/index.md) · [Atos do CNMP](./cnmp/index.md)",
-        "- [Navegar por Área Temática (MPRJ)](./areas/index.md)",
+        "- [Navegar por Área Temática (MPRJ)](./areas/index.md) · [Navegar por Tema e Assunto](./temas/index.md)",
         "- **Em preparação:** [Legislação Estruturante](./referencia-base/index.md)",
         "",
         f"**Anos recentes (GPGJ):** {year_quick} · [ver todos](./resolucoes/index.md)",
+        "",
+        f"**Principais temas (MPRJ):** {tema_quick} · [ver todos os {len(by_tema_global)} temas](./temas/index.md)",
         "",
         "## Áreas Temáticas (MPRJ)",
         "",
@@ -1063,7 +1481,9 @@ def build_wiki_content() -> int:
         f"Wiki content gerado em site/content/: {len(all_docs_ordered)} atos "
         f"(gpgj={len(gpgj_docs)}, conjuntas={len(conj_docs)}, cnmp={len(cnmp_docs)}) | "
         f"links PDF convertidos={link_stats['pdf_links_converted']}, menções auto-linkadas={link_stats['plaintext_autolinked']}, "
-        f"links cruzados={link_stats['cross_collection_links']}, autorreferências limpas={link_stats['self_links_unwrapped']}.",
+        f"links cruzados={link_stats['cross_collection_links']}, links mesclados={link_stats['split_links_merged']}, "
+        f"vazamentos aparados={link_stats['bleeding_links_trimmed']}, vazamentos limpos={link_stats['bleeding_links_unwrapped']}, "
+        f"autorreferências limpas={link_stats['self_links_unwrapped']}, detalhes reconstruídos={link_stats['detalhes_reconstructed']}, temas={len(by_tema_global)}.",
         flush=True,
     )
     return 0

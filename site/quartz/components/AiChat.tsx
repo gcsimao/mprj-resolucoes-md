@@ -185,7 +185,7 @@ export default (() => {
           <div class="ai-chat-toolbar">
             <label class="ai-checkbox-row ai-checkbox-compact">
               <input type="checkbox" id="ai-include-revoked" />
-              <span>Incluir resoluções revogadas na busca</span>
+              <span>Incluir revogadas e de eficácia exaurida</span>
             </label>
             <span id="ai-index-status" class="ai-index-status"></span>
           </div>

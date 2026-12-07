@@ -30,6 +30,7 @@ type GraphicsInfo = {
 type NodeData = {
   id: SimpleSlug
   text: string
+  shortText: string
   tags: string[]
 } & SimulationNodeDatum
 
@@ -50,6 +51,16 @@ type LinkRenderData = GraphicsInfo & {
 type NodeRenderData = GraphicsInfo & {
   simulationData: NodeData
   label: Text
+}
+
+function compactNodeLabel(fullTitle: string): string {
+  return (fullTitle || "")
+    .replace(/^Resolução Conjunta GPGJ\/CGMP nº\s*/i, "Conj. ")
+    .replace(/^Resolução Conjunta CNMP nº\s*/i, "CNMP Conj. ")
+    .replace(/^Resolução CNMP nº\s*/i, "CNMP ")
+    .replace(/^Resolução GPGJ nº\s*/i, "GPGJ ")
+    .replace(/^Resolução nº\s*/i, "Res. ")
+    .trim()
 }
 
 const localStorageKey = "graph-visited"
@@ -76,12 +87,14 @@ function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): b
     s === "indice" ||
     s === "graph/INDICE" ||
     s === "areas" ||
+    s === "temas" ||
     s === "resolucoes" ||
     s === "conjuntas" ||
     s === "cnmp" ||
     s === "referencia-base" ||
     s.endsWith("/index") ||
     /^areas\/.+/.test(s) ||
+    /^temas\/.+/.test(s) ||
     /^(?:resolucoes|conjuntas|cnmp)\/\d{4}(?:\/index)?$/.test(s) ||
     /^anos(?:\/\d{4})?(?:\/index)?$/.test(s)
   ) {
@@ -97,7 +110,16 @@ function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): b
   return false
 }
 
-async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
+async function renderGraph(
+  graph: HTMLElement,
+  fullSlug: FullSlug,
+  opts: {
+    depthOverride?: number
+    captionEl?: HTMLElement | null
+    defaultCaption?: string
+    statsEl?: HTMLElement | null
+  } = {},
+) {
   const slug = simplifySlug(fullSlug)
   const visited = getVisited()
   removeAllChildren(graph)
@@ -117,7 +139,13 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     focusOnHover,
     enableRadial,
     excludePatterns = [],
+    maxNodes = 140,
   } = JSON.parse(graph.dataset["cfg"]!) as D3Config
+
+  if (typeof opts.depthOverride === "number") {
+    depth = opts.depthOverride
+  }
+  const requestedDepth = depth
 
   const data: Map<SimpleSlug, ContentDetails> = new Map(
     Object.entries<ContentDetails>(await fetchData)
@@ -153,18 +181,30 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
 
   const neighbourhood = new Set<SimpleSlug>()
   const wl: (SimpleSlug | "__SENTINEL")[] = [slug, "__SENTINEL"]
+  let capped = false
   if (depth >= 0) {
     while (depth >= 0 && wl.length > 0) {
-      // compute neighbours
       const cur = wl.shift()!
       if (cur === "__SENTINEL") {
         depth--
-        wl.push("__SENTINEL")
+        if (wl.length > 0) wl.push("__SENTINEL")
       } else {
+        if (neighbourhood.has(cur)) continue
+        if (neighbourhood.size >= maxNodes) {
+          capped = true
+          break
+        }
         neighbourhood.add(cur)
-        const outgoing = links.filter((l) => l.source === cur)
-        const incoming = links.filter((l) => l.target === cur)
-        wl.push(...outgoing.map((l) => l.target), ...incoming.map((l) => l.source))
+        if (depth > 0) {
+          const outgoing = links.filter((l) => l.source === cur)
+          const incoming = links.filter((l) => l.target === cur)
+          for (const l of outgoing) {
+            if (!neighbourhood.has(l.target)) wl.push(l.target)
+          }
+          for (const l of incoming) {
+            if (!neighbourhood.has(l.source)) wl.push(l.source)
+          }
+        }
       }
     }
   } else {
@@ -177,6 +217,7 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     return {
       id: url,
       text,
+      shortText: compactNodeLabel(text),
       tags: data.get(url)?.tags ?? [],
     }
   })
@@ -190,15 +231,22 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
       })),
   }
 
-  const width = graph.offsetWidth
-  const height = Math.max(graph.offsetHeight, 250)
+  if (opts.statsEl) {
+    const depthTxt = requestedDepth >= 0 ? ` · prof. ${requestedDepth}` : ""
+    const capTxt = capped ? ` (limite ${maxNodes})` : ""
+    opts.statsEl.textContent = `${graphData.nodes.length} norma(s) · ${graphData.links.length} conexão(ões)${depthTxt}${capTxt}`
+  }
 
-  // we virtualize the simulation and use pixi to actually render it
+  const width = Math.max(graph.offsetWidth, 240)
+  const height = Math.max(graph.offsetHeight, 240)
+
+  // Física suave: menos gravidade central para arrastar e organizar nós sem voltarem bruscamente
   const simulation: Simulation<NodeData, LinkData> = forceSimulation<NodeData>(graphData.nodes)
-    .force("charge", forceManyBody().strength(-100 * repelForce))
+    .velocityDecay(0.45)
+    .force("charge", forceManyBody().strength(-110 * repelForce))
     .force("center", forceCenter().strength(centerForce))
-    .force("link", forceLink(graphData.links).distance(linkDistance))
-    .force("collide", forceCollide<NodeData>((n) => nodeRadius(n)).iterations(3))
+    .force("link", forceLink(graphData.links).distance(linkDistance).strength(0.35))
+    .force("collide", forceCollide<NodeData>((n) => nodeRadius(n) + 8).iterations(3))
 
   const radius = (Math.min(width, height) / 2) * 0.8
   if (enableRadial) simulation.force("radial", forceRadial(radius).strength(0.2))
@@ -238,7 +286,8 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     const numLinks = graphData.links.filter(
       (l) => l.source.id === d.id || l.target.id === d.id,
     ).length
-    return 2 + Math.sqrt(numLinks)
+    const base = d.id === slug ? 6.5 : 4.8
+    return Math.min(14, base + Math.sqrt(numLinks) * 1.35)
   }
 
   let hoveredNodeId: string | null = null
@@ -304,12 +353,20 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     })
   }
 
+  function zoomLabelAlpha(k: number): number {
+    // Texto oculto por padrão no zoom 1.0 (evita embolar); aparece gradualmente ao dar zoom
+    const threshold = 1.35
+    if (k < threshold) return 0
+    return Math.min(1, ((k - threshold) * opacityScale) / 1.2)
+  }
+
   function renderLabels() {
     tweens.get("label")?.stop()
     const tweenGroup = new TweenGroup()
 
     const defaultScale = 1 / scale
-    const activeScale = defaultScale * 1.1
+    const activeScale = defaultScale * 1.08
+    const zoomAlpha = zoomLabelAlpha(currentTransform.k)
     for (const n of nodeRenderData) {
       const nodeId = n.simulationData.id
 
@@ -327,7 +384,7 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
         tweenGroup.add(
           new Tweened<Text>(n.label).to(
             {
-              alpha: n.label.alpha,
+              alpha: hoveredNodeId ? 0 : zoomAlpha,
               scale: { x: defaultScale, y: defaultScale },
             },
             100,
@@ -400,45 +457,54 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
   const linkContainer = new Container<Graphics>({ zIndex: 1, isRenderGroup: true })
   stage.addChild(nodesContainer, labelsContainer, linkContainer)
 
+  // Labels começam ocultos (alpha 0) e aparecem apenas no hover ou ao dar zoom >= 1.35
   for (const n of graphData.nodes) {
     const nodeId = n.id
+    const isCurrentNode = nodeId === slug
 
     const label = new Text({
       interactive: false,
       eventMode: "none",
-      text: n.text,
+      text: n.shortText,
       alpha: 0,
-      anchor: { x: 0.5, y: 1.2 },
+      anchor: { x: 0.5, y: 1.35 },
       style: {
         fontSize: fontSize * 15,
-        fill: computedStyleMap["--dark"],
+        fontWeight: isCurrentNode ? "700" : "500",
+        fill: isCurrentNode ? computedStyleMap["--secondary"] : computedStyleMap["--dark"],
         fontFamily: computedStyleMap["--bodyFont"],
       },
       resolution: window.devicePixelRatio * 4,
     })
     label.scale.set(1 / scale)
 
-    let oldLabelOpacity = 0
     const isTagNode = nodeId.startsWith("tags/")
+    const r = nodeRadius(n)
     const gfx = new Graphics({
       interactive: true,
       label: nodeId,
       eventMode: "static",
-      hitArea: new Circle(0, 0, nodeRadius(n)),
+      hitArea: new Circle(0, 0, Math.max(r + 5, 11)),
       cursor: "pointer",
     })
-      .circle(0, 0, nodeRadius(n))
+      .circle(0, 0, r)
       .fill({ color: isTagNode ? computedStyleMap["--light"] : color(n) })
       .on("pointerover", (e) => {
         updateHoverInfo(e.target.label)
-        oldLabelOpacity = label.alpha
+        if (opts.captionEl) {
+          opts.captionEl.textContent = isCurrentNode ? `${n.text} (atual)` : n.text
+          opts.captionEl.classList.add("is-highlighted")
+        }
         if (!dragging) {
           renderPixiFromD3()
         }
       })
       .on("pointerleave", () => {
         updateHoverInfo(null)
-        label.alpha = oldLabelOpacity
+        if (opts.captionEl) {
+          opts.captionEl.textContent = opts.defaultCaption || "Passe o mouse em um nó"
+          opts.captionEl.classList.remove("is-highlighted")
+        }
         if (!dragging) {
           renderPixiFromD3()
         }
@@ -485,7 +551,7 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
         .container(() => app.canvas)
         .subject(() => graphData.nodes.find((n) => n.id === hoveredNodeId))
         .on("start", function dragstarted(event) {
-          if (!event.active) simulation.alphaTarget(1).restart()
+          if (!event.active) simulation.alphaTarget(0.25).restart()
           event.subject.fx = event.subject.x
           event.subject.fy = event.subject.y
           event.subject.__initialDragPos = {
@@ -493,27 +559,32 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
             y: event.subject.y,
             fx: event.subject.fx,
             fy: event.subject.fy,
+            evX: event.x,
+            evY: event.y,
           }
           dragStartTime = Date.now()
           dragging = true
         })
         .on("drag", function dragged(event) {
           const initPos = event.subject.__initialDragPos
-          event.subject.fx = initPos.x + (event.x - initPos.x) / currentTransform.k
-          event.subject.fy = initPos.y + (event.y - initPos.y) / currentTransform.k
+          event.subject.fx = initPos.x + (event.x - initPos.evX) / currentTransform.k
+          event.subject.fy = initPos.y + (event.y - initPos.evY) / currentTransform.k
         })
         .on("end", function dragended(event) {
           if (!event.active) simulation.alphaTarget(0)
-          event.subject.fx = null
-          event.subject.fy = null
+          const initPos = event.subject.__initialDragPos
+          const dist = Math.hypot(event.x - initPos.evX, event.y - initPos.evY)
           dragging = false
 
-          // if the time between mousedown and mouseup is short, we consider it a click
-          if (Date.now() - dragStartTime < 500) {
+          // Clique curto sem arrastar -> navega para a norma
+          if (Date.now() - dragStartTime < 400 && dist < 6) {
+            event.subject.fx = null
+            event.subject.fy = null
             const node = graphData.nodes.find((n) => n.id === event.subject.id) as NodeData
             const targ = resolveRelative(fullSlug, node.id)
             window.spaNavigate(new URL(targ, window.location.toString()))
           }
+          // Se o usuário realmente arrastou (dist >= 6px), mantém o nó onde foi solto para organizar livremente!
         }),
     )
   } else {
@@ -538,14 +609,13 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
           stage.scale.set(transform.k, transform.k)
           stage.position.set(transform.x, transform.y)
 
-          // zoom adjusts opacity of labels too
-          const scale = transform.k * opacityScale
-          let scaleOpacity = Math.max((scale - 1) / 3.75, 0)
-          const activeNodes = nodeRenderData.filter((n) => n.active).flatMap((n) => n.label)
-
-          for (const label of labelsContainer.children) {
-            if (!activeNodes.includes(label)) {
-              label.alpha = scaleOpacity
+          // Labels só aparecem ao dar zoom (ou no hover)
+          const scaleOpacity = zoomLabelAlpha(transform.k)
+          for (const n of nodeRenderData) {
+            if (hoveredNodeId === n.simulationData.id) {
+              n.label.alpha = 1
+            } else {
+              n.label.alpha = hoveredNodeId ? 0 : scaleOpacity
             }
           }
         }),
@@ -557,7 +627,8 @@ async function renderGraph(graph: HTMLElement, fullSlug: FullSlug) {
     if (stopAnimation) return
     for (const n of nodeRenderData) {
       const { x, y } = n.simulationData
-      if (!x || !y) continue
+      // Atenção: x === 0 e y === 0 são válidos (nó único centralizado!) — nunca usar `!x || !y`
+      if (x == null || y == null) continue
       n.gfx.position.set(x + width / 2, y + height / 2)
       if (n.label) {
         n.label.position.set(x + width / 2, y + height / 2)
@@ -610,7 +681,14 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
     cleanupLocalGraphs()
     const localGraphContainers = document.getElementsByClassName("graph-container")
     for (const container of localGraphContainers) {
-      localGraphCleanups.push(await renderGraph(container as HTMLElement, slug))
+      const outer = container.closest(".graph-outer")
+      const captionEl = outer?.querySelector(".graph-hover-caption") as HTMLElement | null
+      localGraphCleanups.push(
+        await renderGraph(container as HTMLElement, slug, {
+          captionEl,
+          defaultCaption: "Passe o mouse em um nó",
+        }),
+      )
     }
   }
 
@@ -626,8 +704,54 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
 
   const containers = [...document.getElementsByClassName("global-graph-outer")] as HTMLElement[]
   if (containers.length > 0) {
-    async function renderGlobalGraph() {
-      const slug = getFullSlug(window)
+    let activeModalDepth = 1
+
+    function updateDepthButtons(container: HTMLElement, selectedDepth: number) {
+      const buttons = container.querySelectorAll<HTMLButtonElement>(".graph-depth-btn")
+      buttons.forEach((b) => {
+        const d = Number(b.dataset.depth || "1")
+        const isSel = d === selectedDepth
+        b.classList.toggle("is-active", isSel)
+        b.setAttribute("aria-pressed", String(isSel))
+      })
+    }
+
+    let lastFocusedEl: HTMLElement | null = null
+
+    function attachFocusTrap(container: HTMLElement): () => void {
+      const trapHandler = (e: KeyboardEvent) => {
+        if (e.key !== "Tab") return
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null)
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+      container.addEventListener("keydown", trapHandler)
+      return () => container.removeEventListener("keydown", trapHandler)
+    }
+
+    async function renderExpandedGraph(depthOverride?: number) {
+      const wasOpen = containers.some((c) => c.classList.contains("active"))
+      if (!wasOpen && document.activeElement instanceof HTMLElement) {
+        lastFocusedEl = document.activeElement
+      }
+      cleanupGlobalGraphs()
+      const currentFullSlug = getFullSlug(window)
+      if (typeof depthOverride === "number") {
+        activeModalDepth = depthOverride
+      }
+
       for (const container of containers) {
         container.classList.add("active")
         const sidebar = container.closest(".sidebar") as HTMLElement
@@ -635,15 +759,32 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
           sidebar.style.zIndex = "1"
         }
 
-        const graphContainer = container.querySelector(".global-graph-container") as HTMLElement
-        registerEscapeHandler(container, hideGlobalGraph)
+        const graphContainer = container.querySelector(".global-graph-container") as HTMLElement | null
+        const captionEl = container.querySelector(".graph-hover-caption-modal") as HTMLElement | null
+        const statsEl = container.querySelector(".global-graph-stats") as HTMLElement | null
+        updateDepthButtons(container, activeModalDepth)
+        registerEscapeHandler(container, hideExpandedGraph)
+        globalGraphCleanups.push(attachFocusTrap(container))
+        if (!wasOpen) {
+          const closeBtn = container.querySelector(".global-graph-close") as HTMLElement | null
+          closeBtn?.focus({ preventScroll: true })
+        }
         if (graphContainer) {
-          globalGraphCleanups.push(await renderGraph(graphContainer, slug))
+          const cfg = JSON.parse(graphContainer.dataset["cfg"] || "{}") as D3Config
+          const useDepth = cfg.depth === -1 ? -1 : activeModalDepth
+          globalGraphCleanups.push(
+            await renderGraph(graphContainer, currentFullSlug, {
+              depthOverride: useDepth,
+              captionEl,
+              defaultCaption: "Passe o mouse em um nó · arraste para organizar · scroll para zoom · clique para abrir",
+              statsEl,
+            }),
+          )
         }
       }
     }
 
-    function hideGlobalGraph() {
+    function hideExpandedGraph() {
       cleanupGlobalGraphs()
       for (const container of containers) {
         container.classList.remove("active")
@@ -652,28 +793,60 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
           sidebar.style.zIndex = ""
         }
       }
+      if (lastFocusedEl && lastFocusedEl.isConnected) {
+        lastFocusedEl.focus({ preventScroll: true })
+      }
+      lastFocusedEl = null
     }
 
     async function shortcutHandler(e: HTMLElementEventMap["keydown"]) {
       if (e.key === "g" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
         e.preventDefault()
-        const anyGlobalGraphOpen = containers.some((container) =>
-          container.classList.contains("active"),
-        )
-        anyGlobalGraphOpen ? hideGlobalGraph() : renderGlobalGraph()
+        const anyOpen = containers.some((container) => container.classList.contains("active"))
+        anyOpen ? hideExpandedGraph() : void renderExpandedGraph(1)
       }
     }
 
     const containerIcons = document.getElementsByClassName("global-graph-icon")
     Array.from(containerIcons).forEach((icon) => {
-      icon.addEventListener("click", renderGlobalGraph)
-      window.addCleanup(() => icon.removeEventListener("click", renderGlobalGraph))
+      const openHandler = () => {
+        activeModalDepth = 1
+        void renderExpandedGraph(1)
+      }
+      icon.addEventListener("click", openHandler)
+      window.addCleanup(() => icon.removeEventListener("click", openHandler))
     })
+
+    for (const container of containers) {
+      const closeBtn = container.querySelector(".global-graph-close")
+      if (closeBtn) {
+        closeBtn.addEventListener("click", hideExpandedGraph)
+        window.addCleanup(() => closeBtn.removeEventListener("click", hideExpandedGraph))
+      }
+
+      const onBackdropClick = (ev: MouseEvent) => {
+        if (ev.target === container) hideExpandedGraph()
+      }
+      container.addEventListener("click", onBackdropClick)
+      window.addCleanup(() => container.removeEventListener("click", onBackdropClick))
+
+      const depthBtns = container.querySelectorAll<HTMLButtonElement>(".graph-depth-btn")
+      depthBtns.forEach((btn) => {
+        const onDepthClick = () => {
+          const d = Number(btn.dataset.depth || "1")
+          if (d !== activeModalDepth) {
+            void renderExpandedGraph(d)
+          }
+        }
+        btn.addEventListener("click", onDepthClick)
+        window.addCleanup(() => btn.removeEventListener("click", onDepthClick))
+      })
+    }
 
     document.addEventListener("keydown", shortcutHandler)
     window.addCleanup(() => {
       document.removeEventListener("keydown", shortcutHandler)
-      cleanupGlobalGraphs()
+      hideExpandedGraph()
     })
   }
 

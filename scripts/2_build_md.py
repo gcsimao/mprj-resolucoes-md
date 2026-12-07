@@ -37,12 +37,57 @@ from common import (
 )
 
 
+_BULLETS_PATCHED = False
+_BAD_PT_BULLETS = {"o", "O", "*", "¶", ">", "†", "‡"}
+
+
+def _patch_pymupdf4llm_bullets() -> None:
+    """Remove caracteres que corrompem português jurídico (ex.: artigo 'o ' virando '- ') de BULLETS do pymupdf4llm."""
+    global _BULLETS_PATCHED
+    if _BULLETS_PATCHED:
+        return
+    import pymupdf4llm.helpers.pymupdf_rag as rag
+    import pymupdf4llm.helpers.utils as rag_utils
+
+    clean_bullets = tuple(b for b in rag_utils.BULLETS if b not in _BAD_PT_BULLETS)
+    rag_utils.BULLETS = clean_bullets
+    rag.BULLETS = clean_bullets
+    _BULLETS_PATCHED = True
+
+
 def extract_pdf_markdown(pdf_path: Path) -> str:
-    """Extrai texto estruturado de PDF usando pymupdf4llm."""
+    """Extrai texto estruturado de PDF usando pymupdf4llm com proteção contra perda de texto e falsos bullets."""
+    import pymupdf
     import pymupdf4llm
 
-    md_text = pymupdf4llm.to_markdown(str(pdf_path))
-    return clean_extracted_markdown(md_text)
+    _patch_pymupdf4llm_bullets()
+    md_default = clean_extracted_markdown(pymupdf4llm.to_markdown(str(pdf_path)))
+
+    # Guarda de fidelidade: compara cobertura de caracteres úteis contra o texto bruto do PyMuPDF
+    doc = pymupdf.open(str(pdf_path))
+    raw_text = "\n".join(pg.get_text("text") for pg in doc)
+    doc.close()
+    # Ignora eventual bloco final 'Detalhes do Ato Normativo' do MPRJ na comparação de cobertura
+    raw_main = raw_text.split("Detalhes do Ato Normativo", 1)[0]
+    md_main = md_default.split("**Detalhes do Ato Normativo**", 1)[0]
+
+    raw_useful = useful_char_count(raw_main)
+    md_useful = useful_char_count(md_main)
+    if raw_useful > 200 and md_useful < raw_useful * 0.92:
+        md_alt = clean_extracted_markdown(
+            pymupdf4llm.to_markdown(str(pdf_path), ignore_graphics=True, table_strategy="lines_strict")
+        )
+        alt_useful = useful_char_count(md_alt.split("**Detalhes do Ato Normativo**", 1)[0])
+        if alt_useful > md_useful:
+            md_default = md_alt
+            md_useful = alt_useful
+        # Se ainda perder >15% do texto útil (PDF com layout complexo), usa extração direta de texto do PyMuPDF
+        if md_useful < raw_useful * 0.85:
+            md_fallback = clean_extracted_markdown(raw_text)
+            if useful_char_count(md_fallback.split("Detalhes do Ato Normativo", 1)[0]) > md_useful:
+                return md_fallback
+
+    return md_default
 
 
 def extract_html_markdown(html_path: Path) -> str:
@@ -73,6 +118,22 @@ def clean_extracted_markdown(text: str) -> str:
             continue
         cleaned_lines.append(line)
     result = "\n".join(cleaned_lines)
+    # Mescla links adjacentes divididos por quebra de linha apontando para a mesma URL (artefato do pymupdf4llm)
+    for pat, wrap in (
+        (re.compile(r"~~\[([^\]]+)\]\(([^)\s]+)\)~~[ \t]*\n[ \t]*~~\[([^\]]+)\]\(\2\)~~"), "~~"),
+        (re.compile(r"_\[([^\]]+)\]\(([^)\s]+)\)_[ \t]*\n[ \t]*_\[([^\]]+)\]\(\2\)_"), "_"),
+        (re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)[ \t]*\n[ \t]*\[([^\]]+)\]\(\2\)"), ""),
+    ):
+        for _ in range(5):
+            def _join_m(m: re.Match[str], w: str = wrap) -> str:
+                a, url, b = m.group(1).rstrip(), m.group(2), m.group(3).lstrip()
+                sep = "" if (a.endswith(("-", "/")) or b.startswith(("/", ",", ".", ";", ":", ")"))) else " "
+                return f"{w}[{a}{sep}{b}]({url}){w}"
+            new_res = pat.sub(_join_m, result)
+            if new_res == result:
+                break
+            result = new_res
+    # Colapsa mais de 2 linhas em branco consecutivas
     result = re.sub(r"\n{3,}", "\n\n", result)
     return result.strip()
 
@@ -108,7 +169,12 @@ def default_situacao_block(col_key: str, status: str) -> str:
     return "> **Situação normativa:** Vigente."
 
 
-def build_collection(col_key: str, erros: dict[str, dict[str, Any]], force: bool = False) -> tuple[int, int, int, int]:
+def build_collection(
+    col_key: str,
+    erros: dict[str, dict[str, Any]],
+    force: bool = False,
+    only_slugs: set[str] | None = None,
+) -> tuple[int, int, int, int]:
     state_path = state_path_for(col_key)
     state: dict[str, dict[str, Any]] = load_json(state_path, {})
     if not state:
@@ -138,6 +204,8 @@ def build_collection(col_key: str, erros: dict[str, dict[str, Any]], force: bool
         )
 
     for idx, slug in enumerate(slugs, start=1):
+        if only_slugs is not None and slug not in only_slugs:
+            continue
         rec = state[slug]
         if rec.get("erro"):
             skipped_count += 1
@@ -347,14 +415,14 @@ def build_collection(col_key: str, erros: dict[str, dict[str, Any]], force: bool
     return built_count, skipped_count, ocr_count, missing_raw_count
 
 
-def build_all(collection: str = "all", force: bool = False) -> int:
+def build_all(collection: str = "all", force: bool = False, only_slugs: set[str] | None = None) -> int:
     ensure_dirs()
     erros: dict[str, dict[str, Any]] = load_json(ERROS_PATH, {})
     targets = active_collections() if collection == "all" else [collection]
 
     tot_built = tot_skip = tot_ocr = tot_missing = 0
     for col in targets:
-        b, s, o, m = build_collection(col, erros=erros, force=force)
+        b, s, o, m = build_collection(col, erros=erros, force=force, only_slugs=only_slugs)
         tot_built += b
         tot_skip += s
         tot_ocr += o
@@ -380,8 +448,18 @@ def main() -> int:
         default="all",
         help="Coleção a converter: gpgj, conjuntas, cnmp ou all (padrão: all).",
     )
+    parser.add_argument(
+        "--slugs-file",
+        type=str,
+        default="",
+        help="Arquivo texto (1 slug por linha) para reprocessar seletivamente apenas esses atos.",
+    )
     args = parser.parse_args()
-    return build_all(collection=args.collection, force=args.force)
+    only_slugs: set[str] | None = None
+    if args.slugs_file:
+        lines = Path(args.slugs_file).read_text(encoding="utf-8").splitlines()
+        only_slugs = {l.strip() for l in lines if l.strip()}
+    return build_all(collection=args.collection, force=args.force, only_slugs=only_slugs)
 
 
 if __name__ == "__main__":

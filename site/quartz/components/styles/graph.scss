@@ -7,34 +7,73 @@
   }
 
   & > .graph-outer {
-    border-radius: 5px;
-    border: 1px solid var(--lightgray);
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--ds-line-warm, var(--lightgray));
+    background: var(--ds-surface, var(--light));
     box-sizing: border-box;
-    height: 250px;
+    min-height: 290px;
     margin: 0.5em 0;
     position: relative;
     overflow: hidden;
 
-    & > .global-graph-icon {
-      cursor: pointer;
-      background: none;
-      border: none;
-      color: var(--dark);
-      opacity: 0.5;
-      width: 24px;
-      height: 24px;
-      position: absolute;
-      padding: 0.2rem;
-      margin: 0.3rem;
-      top: 0;
-      right: 0;
-      border-radius: 4px;
-      background-color: transparent;
-      transition: background-color 0.5s ease;
-      cursor: pointer;
-      &:hover {
-        background-color: var(--lightgray);
+    & > .graph-canvas-wrap {
+      position: relative;
+      height: 254px;
+      width: 100%;
+      flex: 0 0 auto;
+
+      & > .graph-container {
+        width: 100%;
+        height: 100%;
       }
+
+      & > .global-graph-icon {
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
+        color: var(--ds-text-muted, var(--dark));
+        width: 28px;
+        height: 28px;
+        position: absolute;
+        padding: 0;
+        margin: 0.4rem;
+        top: 0;
+        right: 0;
+        border-radius: 6px;
+        background-color: var(--ds-surface, var(--light));
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+
+        &:hover {
+          background-color: var(--ds-brand-soft, var(--lightgray));
+          border-color: var(--ds-brand, var(--secondary));
+          color: var(--ds-brand, var(--secondary));
+        }
+      }
+    }
+  }
+
+  .graph-hover-caption {
+    padding: 0.36rem 0.6rem;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    color: var(--ds-text-muted, var(--darkgray));
+    background: var(--ds-canvas, #f6f4f1);
+    border-top: 1px solid var(--ds-line-warm, var(--lightgray));
+    white-space: normal;
+    word-break: break-word;
+    min-height: 1.85rem;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+
+    &.is-highlighted {
+      color: var(--ds-brand, var(--secondary));
+      font-weight: 600;
     }
   }
 
@@ -44,30 +83,159 @@
     left: 0;
     top: 0;
     width: 100vw;
-    height: 100%;
+    height: 100vh;
+    background: rgba(25, 22, 20, 0.42);
     backdrop-filter: blur(4px);
     display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 1.25rem;
+    box-sizing: border-box;
     overflow: hidden;
 
     &.active {
-      display: inline-block;
+      display: flex;
+    }
+  }
+
+  .global-graph-modal {
+    display: flex;
+    flex-direction: column;
+    width: min(92vw, 1280px);
+    height: 85vh;
+    background-color: var(--ds-surface, var(--light));
+    border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+    overflow: hidden;
+
+    @media all and not ($desktop) {
+      width: 96vw;
+      height: 86vh;
+    }
+  }
+
+  .global-graph-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+    padding: 0.7rem 1rem;
+    background: var(--ds-canvas, #f6f4f1);
+    border-bottom: 1px solid var(--ds-line-warm, var(--lightgray));
+  }
+
+  .global-graph-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
+    min-width: 0;
+  }
+
+  .global-graph-title {
+    font-size: 0.94rem;
+    color: var(--ds-text, var(--dark));
+  }
+
+  .global-graph-stats {
+    font-size: 0.78rem;
+    color: var(--ds-text-muted, var(--darkgray));
+  }
+
+  .global-graph-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .graph-depth-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    padding: 0.18rem 0.35rem;
+    border-radius: 999px;
+    background: var(--ds-surface, #ffffff);
+    border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
+  }
+
+  .graph-depth-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--ds-text-muted, var(--darkgray));
+    padding: 0 0.3rem;
+  }
+
+  .graph-depth-btn {
+    min-width: 1.7rem;
+    height: 1.55rem;
+    padding: 0 0.45rem;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ds-text, var(--dark));
+    font-family: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      background: var(--ds-surface-2, #f3f0ec);
+      color: var(--ds-brand, var(--secondary));
     }
 
-    & > .global-graph-container {
-      border: 1px solid var(--lightgray);
-      background-color: var(--light);
-      border-radius: 5px;
-      box-sizing: border-box;
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      height: 80vh;
-      width: 80vw;
+    &.is-active {
+      background: var(--ds-brand, var(--secondary));
+      color: var(--ds-on-brand);
+    }
+  }
 
-      @media all and not ($desktop) {
-        width: 90%;
+  .global-graph-close {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 6px;
+    border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
+    background: var(--ds-surface, #ffffff);
+    color: var(--ds-text-muted, var(--dark));
+    font-size: 0.95rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    &:hover {
+      border-color: var(--ds-brand, var(--secondary));
+      color: var(--ds-brand, var(--secondary));
+      background: var(--ds-brand-soft, #f8eaea);
+    }
+  }
+
+  .global-graph-body {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+
+    & > .global-graph-canvas-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: 100%;
+      position: relative;
+
+      & > .global-graph-container {
+        width: 100%;
+        height: 100%;
       }
     }
+  }
+
+  .graph-hover-caption-modal {
+    padding: 0.45rem 0.9rem;
+    font-size: 0.82rem;
+    min-height: 2.1rem;
   }
 }

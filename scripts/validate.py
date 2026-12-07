@@ -37,7 +37,7 @@ from common import (
     state_path_for,
 )
 
-VALID_STATUSES = {"vigente", "alterada", "revogada", "parcial", "inexistente"}
+VALID_STATUSES = {"vigente", "alterada", "exaurida", "revogada", "parcial", "inexistente"}
 
 
 def snapshot_hashes() -> dict[str, str]:

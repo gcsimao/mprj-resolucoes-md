@@ -94,6 +94,9 @@ def build_ai_index() -> int:
 
         counts_by_col[col_key] = counts_by_col.get(col_key, 0) + 1
 
+        tema_clean = " · ".join(p.strip() for p in str(fm.get("tema") or "").split(";") if p.strip())
+        assunto_clean = " · ".join(p.strip() for p in str(fm.get("assunto") or "").split(";") if p.strip())
+
         entry: dict[str, Any] = {
             "slug": wiki_slug_for_doc(col_cfg, slug, ano),
             "id": slug,
@@ -104,8 +107,8 @@ def build_ai_index() -> int:
             "titulo": titulo,
             "status": str(fm.get("status") or "vigente"),
             "area": str(fm.get("area") or ""),
-            "tema": str(fm.get("tema") or ""),
-            "assunto": str(fm.get("assunto") or ""),
+            "tema": tema_clean,
+            "assunto": assunto_clean,
             "ementa": re.sub(r"\s+", " ", str(fm.get("ementa") or "")).strip(),
             "altera": [str(x) for x in (fm.get("altera") or [])],
             "alterada_por": [str(x) for x in (fm.get("alterada_por") or [])],

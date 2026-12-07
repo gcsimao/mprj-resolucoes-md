@@ -142,6 +142,15 @@ def strip_situacao_blockquote(body: str) -> str:
     return re.sub(r"^>\s*\*\*Situação normativa:\*\*.*$", "", body, flags=re.MULTILINE)
 
 
+def has_eficacia_exaurida_note(body: str) -> bool:
+    """Detecta se o cabeçalho editorial do PDF oficial classifica a norma como 'Eficácia Exaurida'."""
+    body_pdf = strip_situacao_blockquote(body)
+    body_pdf = re.sub(r"^#\s+.+$", "", body_pdf, count=1, flags=re.MULTILINE)
+    head = re.sub(r"[*_~]+", " ", body_pdf.lstrip()[:800])
+    head = re.sub(r"\s+", " ", head)
+    return bool(re.search(r"\befic[áa]cia\s+exaurida\b", head, flags=re.IGNORECASE))
+
+
 class CollectionResolver:
     """Resolve menções normativas para slugs inequívocos sem falsos positivos entre acervos."""
 
@@ -401,7 +410,12 @@ def build_situacao_blockquote(
         return f"> **Situação normativa:** Ato inexistente no portal oficial do {org}."
 
     parts: list[str] = []
-    if status == "revogada":
+    if status == "exaurida":
+        parts.append(f"Eficácia exaurida (conforme texto consolidado oficial do {org}).")
+        if alterada_por_slugs:
+            links = ", ".join(format_doc_link(s, src_dir, docs) for s in alterada_por_slugs)
+            parts.append(f"Alterada anteriormente por {links}.")
+    elif status == "revogada":
         if revogada_por_slugs:
             links = ", ".join(format_doc_link(s, src_dir, docs) for s in revogada_por_slugs)
             parts.append(f"Revogada por {links}.")
@@ -668,7 +682,10 @@ def run_link_graph() -> int:
         if portal_status == "inexistente":
             final_status = "inexistente"
         elif portal_status == "revogada":
-            final_status = "revogada"
+            if not rev_by_s and has_eficacia_exaurida_note(doc["body"]):
+                final_status = "exaurida"
+            else:
+                final_status = "revogada"
         else:
             final_status = "alterada" if (alt_by_s or rev_by_s) else "vigente"
 

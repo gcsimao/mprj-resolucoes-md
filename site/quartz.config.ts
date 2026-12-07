@@ -66,7 +66,11 @@ const config: QuartzConfig = {
       Plugin.ObsidianFlavoredMarkdown({ enableInHtmlEmbed: false, mermaid: false }),
       Plugin.GitHubFlavoredMarkdown(),
       Plugin.TableOfContents(),
-      Plugin.CrawlLinks({ markdownLinkResolution: "relative", prettyLinks: false }),
+      Plugin.CrawlLinks({
+        markdownLinkResolution: "relative",
+        prettyLinks: false,
+        openLinksInNewTab: true,
+      }),
       Plugin.Description(),
     ],
     filters: [Plugin.RemoveDrafts()],

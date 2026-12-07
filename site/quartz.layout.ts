@@ -48,6 +48,8 @@ const isNormativePage = (page: any): boolean => {
     s.startsWith("tags/") ||
     s.startsWith("areas/") ||
     s === "areas" ||
+    s.startsWith("temas/") ||
+    s === "temas" ||
     s.endsWith("/index") ||
     s === "resolucoes" ||
     s === "conjuntas" ||
@@ -65,10 +67,11 @@ const explorerSortFn = (a: any, b: any) => {
   const order: Record<string, number> = {
     resolucoes: 1,
     areas: 2,
-    conjuntas: 3,
-    cnmp: 4,
-    "referencia-base": 5,
-    indice: 6,
+    temas: 3,
+    conjuntas: 4,
+    cnmp: 5,
+    "referencia-base": 6,
+    indice: 7,
   }
   const segA = (a?.slugSegment ?? a?.displayName ?? "") as string
   const segB = (b?.slugSegment ?? b?.displayName ?? "") as string
@@ -122,6 +125,10 @@ export const defaultContentPageLayout: PageLayout = {
       condition: (page) => page.fileData.slug !== "index",
     }),
     Component.TagList(),
+    Component.ConditionalRender({
+      component: Component.CleanViewToggle(),
+      condition: isNormativePage,
+    }),
   ],
   left: [
     Component.PageTitle(),
@@ -146,19 +153,36 @@ export const defaultContentPageLayout: PageLayout = {
     Component.ConditionalRender({
       component: Component.Graph({
         enableGlobalGraph: false,
+        enableFullscreenLocal: true,
         localGraph: {
           drag: true,
           zoom: true,
           depth: 1,
-          scale: 1.15,
-          repelForce: 0.5,
-          centerForce: 0.3,
-          linkDistance: 32,
-          fontSize: 0.62,
-          opacityScale: 1,
+          scale: 1.0,
+          repelForce: 0.65,
+          centerForce: 0.05,
+          linkDistance: 58,
+          fontSize: 0.82,
+          opacityScale: 1.6,
           showTags: false,
-          removeTags: ["status/vigente", "status/alterada", "status/revogada"],
-          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*"],
+          focusOnHover: true,
+          removeTags: ["status/vigente", "status/alterada", "status/exaurida", "status/revogada"],
+          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*", "temas/*"],
+          maxNodes: 80,
+        },
+        globalGraph: {
+          depth: 1,
+          scale: 1.0,
+          repelForce: 0.85,
+          centerForce: 0.04,
+          linkDistance: 84,
+          fontSize: 0.9,
+          opacityScale: 1.8,
+          showTags: false,
+          focusOnHover: true,
+          removeTags: ["status/vigente", "status/alterada", "status/exaurida", "status/revogada"],
+          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*", "temas/*"],
+          maxNodes: 140,
         },
       }),
       condition: isNormativePage,

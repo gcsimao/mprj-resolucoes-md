@@ -551,7 +551,7 @@ function searchIndex(
 
   for (const item of index.items) {
     const isExactNum = item.numero && qNumbers.has(item.numero)
-    if (!includeRevoked && item.status === "revogada" && !isExactNum) {
+    if (!includeRevoked && (item.status === "revogada" || item.status === "exaurida") && !isExactNum) {
       continue
     }
 
@@ -567,15 +567,19 @@ function searchIndex(
       const originNorm = normalizeText(getActOriginLabel(item))
       const tituloNorm = normalizeText(`${originNorm} ${item.titulo}`)
       const ementaNorm = normalizeText(item.ementa)
-      const taxNorm = normalizeText(`${item.area} ${item.tema} ${item.assunto}`)
+      const areaNorm = normalizeText(item.area)
+      const temaNorm = normalizeText(item.tema)
+      const assuntoNorm = normalizeText(item.assunto)
       const excertoNorm = normalizeText(item.excerto)
 
       let matchedTokens = 0
       for (const tok of qTokens) {
         let tokenScore = 0
+        if (assuntoNorm.includes(tok)) tokenScore += 6.5
         if (tituloNorm.includes(tok)) tokenScore += 6
-        if (taxNorm.includes(tok)) tokenScore += 5
+        if (temaNorm.includes(tok)) tokenScore += 6
         if (ementaNorm.includes(tok)) tokenScore += 4.5
+        if (areaNorm.includes(tok)) tokenScore += 3
         if (excertoNorm.includes(tok)) tokenScore += 2
         if (tokenScore > 0) {
           matchedTokens++
@@ -701,6 +705,8 @@ function isNormativeSlug(rawSlug: string): boolean {
     s.startsWith("tags/") ||
     s.startsWith("areas/") ||
     s === "areas" ||
+    s.startsWith("temas/") ||
+    s === "temas" ||
     s.endsWith("/index") ||
     s === "resolucoes" ||
     s === "conjuntas" ||
@@ -1378,7 +1384,7 @@ function initAiChat() {
         history[history.length - 1] = {
           role: "assistant",
           content:
-            "Não encontrei normas diretamente correspondentes a esses termos no índice atual. Tente reformular a busca ou marcar **Incluir resoluções revogadas**.",
+            "Não encontrei normas diretamente correspondentes a esses termos no índice atual. Tente reformular a busca ou marcar **Incluir revogadas/exauridas**.",
         }
         saveHistory(history)
         renderMessages()
@@ -1399,13 +1405,14 @@ function initAiChat() {
           const originLabel = getActOriginLabel(currentItem)
           const altBy = currentItem.alterada_por.length ? ` | Alterada por: ${currentItem.alterada_por.join(", ")}` : ""
           const revBy = currentItem.revogada_por.length ? ` | Revogada por: ${currentItem.revogada_por.join(", ")}` : ""
+          const clf = [currentItem.area, currentItem.tema, currentItem.assunto].filter(Boolean).join(" › ") || "-"
           contextBlocks.push(
             `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
               `### [${originLabel}] ${currentItem.titulo}\n` +
               `- Acervo / Origem: ${originLabel} (coleção: ${currentItem.colecao})\n` +
               `- Link interno: [${currentItem.titulo}](${currentItem.slug}.html)\n` +
               `- Status de vigência: ${currentItem.status}${altBy}${revBy}\n` +
-              `- Classificação: ${currentItem.area} / ${currentItem.tema} / ${currentItem.assunto}\n` +
+              `- Classificação (Área › Tema › Assunto): ${clf}\n` +
               `- Ementa: ${currentItem.ementa}\n` +
               `- Texto integral da página aberta: ${liveText || currentItem.excerto}`,
           )
@@ -1425,12 +1432,13 @@ function initAiChat() {
         const originLabel = getActOriginLabel(item)
         const altBy = item.alterada_por.length ? ` | Alterada por: ${item.alterada_por.join(", ")}` : ""
         const revBy = item.revogada_por.length ? ` | Revogada por: ${item.revogada_por.join(", ")}` : ""
+        const clf = [item.area, item.tema, item.assunto].filter(Boolean).join(" › ") || "-"
         contextBlocks.push(
           `### [${originLabel}] ${item.titulo}\n` +
             `- Acervo / Origem: ${originLabel} (coleção: ${item.colecao})\n` +
             `- Link interno: [${item.titulo}](${item.slug}.html)\n` +
             `- Status de vigência: ${item.status}${altBy}${revBy}\n` +
-            `- Classificação: ${item.area} / ${item.tema} / ${item.assunto}\n` +
+            `- Classificação (Área › Tema › Assunto): ${clf}\n` +
             `- Ementa: ${item.ementa}\n` +
             `- Texto: ${fullTxt}`,
         )
@@ -1452,7 +1460,7 @@ function initAiChat() {
         "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
         "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
         "3. Sempre identifique explicitamente o tipo/origem de cada norma (Resolução GPGJ, Resolução Conjunta GPGJ/CGMP, Resolução CNMP ou Resolução Conjunta CNMP), nunca confundindo normas de mesmo número pertencentes a acervos diferentes.\n" +
-        "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada ou revogada) e alerte caso exista alteração ou revogação posterior.\n" +
+        "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada, revogada ou eficácia exaurida) e alerte caso exista alteração, revogação ou exaurimento posterior.\n" +
         "5. Formate TODA citação de norma como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)).\n" +
         "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
 

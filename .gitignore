@@ -25,3 +25,4 @@ site/public/
 site/content/
 site/quartz/static/ai-index.json
 **/.quartz-cache/
+*.tsbuildinfo

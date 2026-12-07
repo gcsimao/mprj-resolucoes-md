@@ -996,8 +996,7 @@ _Emenda Regimental nº 01/2009)._
 
 § 1º. A sustentação oral terá o prazo de até quinze minutos. Havendo vários interessados com
 pretensões convergentes, o tempo máximo será dividido igualmente entre os do mesmo grupo, se não
-
-- convencionarem diversamente. _(Alterado pela Emenda Regimental nº 01/2009)._
+o convencionarem diversamente. _(Alterado pela Emenda Regimental nº 01/2009)._
 
 § 2º. Poderão ainda ocupar a tribuna, pelo prazo de quinze minutos, autoridades, técnicos ou peritos
 que, a critério do Presidente, possam contribuir para o julgamento do caso com o esclarecimento de
@@ -1092,8 +1091,7 @@ autos e permanecendo o original na Secretaria do Conselho Nacional, quando entã
 terá preferência absoluta sobre os demais.
 
 § 8º. Não sendo apresentados os autos na sessão seguinte, o Presidente do Conselho poderá requisitar
-
-- processo, abrindo o julgamento na sessão subsequente, com a publicação da pauta.
+o processo, abrindo o julgamento na sessão subsequente, com a publicação da pauta.
 
 Art. 67. Considera-se aprovada a matéria que receber o voto da maioria dos Conselheiros.
 
@@ -1658,8 +1656,7 @@ Plenário, observado, caso procedente a remoção por interesse público, o voto
 membros e, desde logo, indicando, se houver vaga, a futura classificação do removido.
 
 §10. Inexistindo cargo vago disponível no momento do julgamento da remoção por interesse público,
-
-- membro do Ministério Público ficará à disposição da Procuradoria-Geral de Justiça ou da
+o membro do Ministério Público ficará à disposição da Procuradoria-Geral de Justiça ou da
 Procuradoria-Geral do Ministério Público da União, a qual está vinculado, até seu adequado
 aproveitamento na primeira vaga que abrir após a decisão.
 
@@ -2382,7 +2379,7 @@ Nas Sessões - Art. 26, III
 
 **Ordem de condução de pessoas; Testemunha** - Art. 50
 **Organização;** **Órgãos internos; Aprovação pelo Plenário** - Art. 19, VIII
-**Órgãos do Conselh** - - Art. 17; Art. 19, VIII; Art. 29, XIX
+**Órgãos do Conselh** o - Art. 17; Art. 19, VIII; Art. 29, XIX
 **Órgãos inspecionados; Autoridades responsáveis** **–** Art. 70
 
 **P**
