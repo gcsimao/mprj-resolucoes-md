@@ -29,7 +29,7 @@ body {
   border-radius: 5px;
 }
 ::selection {
-  background: color-mix(in srgb, var(--tertiary) 60%, rgba(255, 255, 255, 0));
+  background: var(--ds-selection-bg);
   color: var(--darkgray);
 }
 
@@ -488,7 +488,7 @@ pre {
         margin-right: 1rem;
         display: inline-block;
         text-align: right;
-        color: rgba(115, 138, 148, 0.6);
+        color: var(--ds-code-line-num);
       }
     }
 

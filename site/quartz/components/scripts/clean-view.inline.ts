@@ -29,14 +29,14 @@ function initCleanViewToggle() {
   if (isRevoked) {
     if (!bar || !btn) return
 
-    const firstCallout = article.querySelector(".callout")
-    if (firstCallout && firstCallout.parentElement) {
-      firstCallout.insertAdjacentElement("afterend", bar)
-    } else {
-      const firstList = article.querySelector("ul")
-      if (firstList && firstList.parentElement) {
-        firstList.insertAdjacentElement("afterend", bar)
-      }
+    const normaHeader = article.querySelector(".mgp-norma-header")
+    const alertAfterHeader =
+      normaHeader && normaHeader.nextElementSibling?.classList.contains("callout")
+        ? normaHeader.nextElementSibling
+        : null
+    const anchor = alertAfterHeader || normaHeader || article.querySelector(".callout") || article.querySelector("ul")
+    if (anchor && anchor.parentElement) {
+      anchor.insertAdjacentElement("afterend", bar)
     }
 
     bar.hidden = false
@@ -74,8 +74,8 @@ function initCleanViewToggle() {
 
   const struckBlocks = new Set<HTMLElement>()
   for (const delEl of delNodes) {
-    // Ignora eventual tachado dentro do callout de abertura
-    if (delEl.closest(".callout")) continue
+    // Ignora eventual tachado dentro do cabeçalho normativo ou callout de alerta
+    if (delEl.closest(".mgp-norma-header, .callout")) continue
     const block = delEl.closest("p, li") as HTMLElement | null
     if (block && article.contains(block)) {
       struckBlocks.add(block)

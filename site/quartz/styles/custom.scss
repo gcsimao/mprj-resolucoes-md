@@ -89,21 +89,21 @@
 }
 
 /* =========================================================
-   DESIGN SYSTEM MGP PRO / INTEGRA (ADAPTADO PARA QUARTZ)
-   Tokens espelhados de extensao/mgp-compat/ds.css
-   Paleta quente areia/papel · Tipografia Inter · Vinho contido
+   DESIGN SYSTEM PRÓPRIO — RESOLUÇÕES MPRJ / CNMP
+   Paleta quente areia/papel (Light) e chumbo quente (Dark)
+   Regra estrita: cores literais existem APENAS neste bloco raiz
    ========================================================= */
 
 :root {
-  /* Superfícies quentes (ADR-025) */
+  /* Superfícies quentes */
   --ds-canvas: #F6F4F1;
   --ds-bg: #FAF9F7;
   --ds-surface: #FFFFFF;
   --ds-surface-subtle: #FCFBF9;
   --ds-surface-2: #F3F0EC;
   --ds-surface-3: #EAE9E9;
-  --ds-h2-bg: #F6F4F1;          /* Tom clarinho (--ds-canvas) sobre o cartão #FFFFFF, fiel à leveza de .mgp-ds-subsecao */
-  --ds-search-mark-bg: #FEF08A; /* Amarelo pastel clássico para marcação de busca */
+  --ds-h2-bg: #F6F4F1;
+  --ds-search-mark-bg: #FEF08A;
   --ds-search-mark-tx: #2B2A29;
   --ds-zebra: #FBFBF9;
   --mgp-surface-reading-hover: #F8F7F3;
@@ -113,7 +113,7 @@
   --ds-line-warm-strong: #D4CDC4;
   --ds-line-strong: #797774;
 
-  /* Textos quentes */
+  /* Textos quentes (WCAG AA+) */
   --ds-text: #2B2A29;
   --ds-text-2: #454442;
   --ds-text-muted: #5F5D5B;
@@ -121,22 +121,59 @@
   --ds-placeholder: #6B6966;
   --ds-page-title: #725636;
   --ds-subsecao-tx: #6B4E46;
+  --ds-code-line-num: rgba(115, 138, 148, 0.6);
 
-  /* Marca (vinho institucional reservado a marca, foco e item ativo) */
+  /* Marca (vinho institucional — contraste AA+ nos dois temas) */
   --ds-brand: #702826;
   --ds-brand-dark: #4A1A19;
   --ds-brand-soft: #F8EAEA;
+  --ds-brand-soft-subtle: rgba(112, 40, 38, 0.05);
   --ds-brand-soft-bd: #E5C7C6;
   --ds-on-brand: #FFFFFF;
+  --ds-on-brand-muted: rgba(255, 255, 255, 0.35);
   --ds-gold: #B79266;
   --ds-gold-text: #8C6A42;
 
-  /* Links sóbrios (azul petróleo do DS — 6,8:1 sobre branco/papel, sem excesso de vermelho) */
+  /* Links sóbrios (azul petróleo 6,8:1 sobre branco/papel) */
   --ds-petroleo: #3C5F74;
   --ds-petroleo-hover: #223641;
   --ds-petroleo-soft: rgba(60, 95, 116, 0.09);
+  --ds-link-underline-brand: rgba(112, 40, 38, 0.36);
+  --ds-link-underline-petroleo: rgba(60, 95, 116, 0.38);
+  --ds-selection-bg: rgba(183, 146, 102, 0.28);
 
-  /* Paleta semântica & badges (ds.css) */
+  /* 5 Estados de Vigência Normativa (Light — AA+/AAA) */
+  --ds-status-vigente-bg: #EFF5EC;
+  --ds-status-vigente-bd: #A6CA98;
+  --ds-status-vigente-tx: #2E5B24;
+  --ds-status-vigente-hover: #E0EEDA;
+  --ds-status-vigente-accent: #4E7D3E;
+
+  --ds-status-alterada-bg: #FDF1E2;
+  --ds-status-alterada-bd: #E5A45B;
+  --ds-status-alterada-tx: #7A3E06;
+  --ds-status-alterada-hover: #FAE4C8;
+  --ds-status-alterada-accent: #BA5D01;
+
+  --ds-status-exaurida-bg: #EEF2F7;
+  --ds-status-exaurida-bd: #AEBECD;
+  --ds-status-exaurida-tx: #2F465E;
+  --ds-status-exaurida-hover: #E0E8F1;
+  --ds-status-exaurida-accent: #4E6D8C;
+
+  --ds-status-revogada-bg: #FBEAEA;
+  --ds-status-revogada-bd: #E08B86;
+  --ds-status-revogada-tx: #7D1610;
+  --ds-status-revogada-hover: #F5D5D4;
+  --ds-status-revogada-accent: #B82920;
+
+  --ds-status-inexistente-bg: #EAE9E9;
+  --ds-status-inexistente-bd: #C4C3C2;
+  --ds-status-inexistente-tx: #454442;
+  --ds-status-inexistente-hover: #DEDCDD;
+  --ds-status-inexistente-accent: #797774;
+
+  /* Paleta semântica geral, callouts & badges */
   --ds-secondary-bg: #F6F1EB;
   --ds-secondary-bd: #D0B89B;
   --ds-secondary-tx: #725636;
@@ -155,7 +192,8 @@
 
   --ds-success-bg: #EFF5EC;
   --ds-success-bd: #A6CA98;
-  --ds-success-tx: #416333;
+  --ds-success-tx: #2E5B24;
+  --ds-success-accent: #4E7D3E;
 
   --ds-neutral-bg: #EAE9E9;
   --ds-neutral-bd: #C4C3C2;
@@ -168,10 +206,12 @@
   --ds-info-solid-bg: #F4F6F9;
   --ds-info-solid-bd: #DCE2EB;
   --ds-info-fb: #4E739E;
+  --ds-info-tx: #1F3A56;
 
   --ds-note-bg: #FCFAF5;
   --ds-note-border: #E8DFD1;
   --ds-note-accent: #B8843F;
+  --ds-note-tx: #725636;
 
   --ds-warning-bg: #FDF1E2;
   --ds-warning-bd: #E5A45B;
@@ -181,14 +221,41 @@
   --ds-error-bg: #FBEAEA;
   --ds-error-bd: #E08B86;
   --ds-error-tx: #7D1610;
-  --ds-danger: #D2190B;
+  --ds-danger: #B82920;
 
-  /* Forma e sombras quentes */
+  --ds-example-bg: #F5F1FA;
+  --ds-example-bd: #D6C7E8;
+  --ds-example-tx: #52347A;
+
+  /* Controles de formulário (checkbox, switch, input, select) */
+  --ds-control-bg: #FFFFFF;
+  --ds-control-bd: #C8BFB4;
+  --ds-control-bd-hover: #9C9187;
+  --ds-control-disabled-bg: #F3F0EC;
+  --ds-control-disabled-tx: #8F877F;
+  --ds-control-check-bg: #702826;
+  --ds-control-check-fg: #FFFFFF;
+
+  /* Forma, sombras quentes e overlays */
   --ds-radius-card: 10px;
   --ds-radius-box: 8px;
   --ds-radius-control: 6px;
   --ds-shadow-card-warm: 0 1px 2px rgba(38, 35, 34, 0.05), 0 3px 10px rgba(38, 35, 34, 0.03);
-  --ds-focus-halo: 0 0 0 2px rgba(112, 40, 38, 0.14);
+  --ds-shadow-sm: 0 1px 3px rgba(43, 42, 41, 0.1);
+  --ds-shadow-md: 0 6px 20px rgba(43, 42, 41, 0.18);
+  --ds-shadow-lg: 0 8px 24px rgba(43, 42, 41, 0.24);
+  --ds-shadow-drawer: -8px 0 28px rgba(38, 35, 34, 0.16);
+  --ds-shadow-modal: 0 18px 48px rgba(38, 35, 34, 0.22);
+  --ds-shadow-popover: 0 8px 24px rgba(43, 42, 41, 0.18);
+  --ds-shadow-search: 0 14px 50px rgba(38, 35, 34, 0.14), 0 8px 24px rgba(38, 35, 34, 0.12);
+  --ds-shadow-zoom: 0 12px 40px rgba(0, 0, 0, 0.48);
+  --ds-focus-halo: 0 0 0 2px rgba(112, 40, 38, 0.16);
+  --ds-overlay-backdrop: rgba(28, 26, 25, 0.36);
+  --ds-overlay-strong: rgba(43, 42, 41, 0.86);
+  --ds-overlay-toolbar: rgba(43, 42, 41, 0.92);
+  --ds-overlay-toolbar-bd: rgba(255, 255, 255, 0.18);
+  --ds-overlay-toolbar-tx: #FAF9F7;
+  --ds-overlay-toolbar-hover: rgba(255, 255, 255, 0.16);
 }
 
 :root[saved-theme="dark"] {
@@ -215,18 +282,55 @@
   --ds-placeholder: #8F877F;
   --ds-page-title: #DDCBB6;
   --ds-subsecao-tx: #D0B89B;
+  --ds-code-line-num: rgba(163, 155, 147, 0.55);
 
   --ds-brand: #D88A87;
   --ds-brand-dark: #E8A6A3;
   --ds-brand-soft: rgba(216, 138, 135, 0.14);
+  --ds-brand-soft-subtle: rgba(216, 138, 135, 0.08);
   --ds-brand-soft-bd: rgba(216, 138, 135, 0.35);
   --ds-on-brand: #1C1A19;
+  --ds-on-brand-muted: rgba(28, 26, 25, 0.35);
   --ds-gold: #C7A376;
   --ds-gold-text: #DDCBB6;
 
   --ds-petroleo: #8AB7D1;
   --ds-petroleo-hover: #B2D4E8;
   --ds-petroleo-soft: rgba(138, 183, 209, 0.14);
+  --ds-link-underline-brand: rgba(216, 138, 135, 0.42);
+  --ds-link-underline-petroleo: rgba(138, 183, 209, 0.42);
+  --ds-selection-bg: rgba(199, 163, 118, 0.26);
+
+  /* 5 Estados de Vigência Normativa (Dark — AA+/AAA) */
+  --ds-status-vigente-bg: rgba(87, 132, 69, 0.22);
+  --ds-status-vigente-bd: rgba(166, 202, 152, 0.42);
+  --ds-status-vigente-tx: #B6DCA7;
+  --ds-status-vigente-hover: rgba(87, 132, 69, 0.34);
+  --ds-status-vigente-accent: #7FB56B;
+
+  --ds-status-alterada-bg: rgba(186, 93, 1, 0.18);
+  --ds-status-alterada-bd: rgba(229, 164, 91, 0.42);
+  --ds-status-alterada-tx: #F5C38A;
+  --ds-status-alterada-hover: rgba(186, 93, 1, 0.3);
+  --ds-status-alterada-accent: #E5A45B;
+
+  --ds-status-exaurida-bg: rgba(92, 126, 166, 0.22);
+  --ds-status-exaurida-bd: rgba(148, 178, 212, 0.42);
+  --ds-status-exaurida-tx: #BFD5EC;
+  --ds-status-exaurida-hover: rgba(92, 126, 166, 0.34);
+  --ds-status-exaurida-accent: #82A8D1;
+
+  --ds-status-revogada-bg: rgba(210, 25, 11, 0.18);
+  --ds-status-revogada-bd: rgba(224, 139, 134, 0.42);
+  --ds-status-revogada-tx: #F6B2AD;
+  --ds-status-revogada-hover: rgba(210, 25, 11, 0.3);
+  --ds-status-revogada-accent: #E8766E;
+
+  --ds-status-inexistente-bg: rgba(163, 155, 147, 0.16);
+  --ds-status-inexistente-bd: rgba(163, 155, 147, 0.35);
+  --ds-status-inexistente-tx: #D8D2CB;
+  --ds-status-inexistente-hover: rgba(163, 155, 147, 0.26);
+  --ds-status-inexistente-accent: #A39B93;
 
   --ds-secondary-bg: rgba(208, 184, 155, 0.14);
   --ds-secondary-bd: rgba(208, 184, 155, 0.35);
@@ -247,6 +351,7 @@
   --ds-success-bg: rgba(87, 132, 69, 0.2);
   --ds-success-bd: rgba(166, 202, 152, 0.4);
   --ds-success-tx: #B6DCA7;
+  --ds-success-accent: #7FB56B;
 
   --ds-neutral-bg: rgba(163, 155, 147, 0.16);
   --ds-neutral-bd: rgba(163, 155, 147, 0.35);
@@ -259,10 +364,12 @@
   --ds-info-solid-bg: rgba(78, 115, 158, 0.14);
   --ds-info-solid-bd: rgba(156, 184, 216, 0.28);
   --ds-info-fb: #7AA2CE;
+  --ds-info-tx: #C2D9F0;
 
   --ds-note-bg: rgba(184, 132, 63, 0.12);
   --ds-note-border: rgba(184, 132, 63, 0.3);
   --ds-note-accent: #C7995B;
+  --ds-note-tx: #DDCBB6;
 
   --ds-warning-bg: rgba(186, 93, 1, 0.16);
   --ds-warning-bd: rgba(229, 164, 91, 0.38);
@@ -274,8 +381,35 @@
   --ds-error-tx: #F6B2AD;
   --ds-danger: #F07A72;
 
+  --ds-example-bg: rgba(140, 102, 196, 0.16);
+  --ds-example-bd: rgba(184, 155, 224, 0.35);
+  --ds-example-tx: #D8C4F2;
+
+  /* Controles de formulário (Dark) */
+  --ds-control-bg: #22201E;
+  --ds-control-bd: #564E48;
+  --ds-control-bd-hover: #7D736B;
+  --ds-control-disabled-bg: #2B2724;
+  --ds-control-disabled-tx: #78706A;
+  --ds-control-check-bg: #D88A87;
+  --ds-control-check-fg: #1C1A19;
+
   --ds-shadow-card-warm: 0 1px 3px rgba(0, 0, 0, 0.32);
-  --ds-focus-halo: 0 0 0 2px rgba(216, 138, 135, 0.22);
+  --ds-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --ds-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
+  --ds-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.52);
+  --ds-shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.45);
+  --ds-shadow-modal: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --ds-shadow-popover: 0 8px 26px rgba(0, 0, 0, 0.48);
+  --ds-shadow-search: 0 14px 50px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.38);
+  --ds-shadow-zoom: 0 12px 40px rgba(0, 0, 0, 0.65);
+  --ds-focus-halo: 0 0 0 2px rgba(216, 138, 135, 0.24);
+  --ds-overlay-backdrop: rgba(12, 11, 10, 0.56);
+  --ds-overlay-strong: rgba(18, 16, 15, 0.9);
+  --ds-overlay-toolbar: rgba(34, 32, 30, 0.94);
+  --ds-overlay-toolbar-bd: rgba(231, 226, 220, 0.16);
+  --ds-overlay-toolbar-tx: #FAF9F7;
+  --ds-overlay-toolbar-hover: rgba(231, 226, 220, 0.14);
 }
 
 /* =========================================================
@@ -346,11 +480,11 @@ a.skip-link {
   padding: 0.5rem 0.9rem;
   border-radius: var(--ds-radius-control);
   background-color: var(--ds-brand);
-  color: #FFFFFF !important;
+  color: var(--ds-on-brand) !important;
   font-size: 0.85rem;
   font-weight: 600;
   text-decoration: none !important;
-  box-shadow: 0 4px 14px rgba(43, 42, 41, 0.25);
+  box-shadow: var(--ds-shadow-md);
   transition: top 0.14s ease;
 
   &:focus {
@@ -441,7 +575,7 @@ article img:focus-visible {
   width: 100% !important;
   min-width: 0 !important;
   max-width: 100% !important;
-  background-color: var(--ds-surface); /* #FFFFFF sobre canvas areia #F6F4F1 (padrão .mgp-ds-card) */
+  background-color: var(--ds-surface); /* Cartão de leitura sobre canvas areia */
   border: 1px solid var(--ds-line-warm);
   border-radius: var(--ds-radius-card);
   box-shadow: var(--ds-shadow-card-warm);
@@ -698,7 +832,7 @@ mark,
   font-size: 0.76rem;
   font-weight: 500;
   line-height: 1.25;
-  box-shadow: 0 2px 8px rgba(43, 42, 41, 0.16);
+  box-shadow: var(--ds-shadow-sm);
   pointer-events: none;
   white-space: nowrap;
   opacity: 0;
@@ -745,7 +879,7 @@ article {
   h1 {
     font-size: 1.85rem;
     font-weight: 700;
-    color: var(--ds-page-title); /* #725636 marrom institucional do DS */
+    color: var(--ds-page-title); /* Marrom institucional do DS */
     letter-spacing: -0.02em;
     line-height: 1.25;
     margin-top: 0.35rem;
@@ -763,15 +897,15 @@ article {
     margin-top: 2.1rem;
     margin-bottom: 0.9rem;
     padding: 0.38rem 0.8rem;
-    border-left: 3px solid var(--ds-gold); /* Filete dourado sóbrio (ADR-026) */
-    background-color: var(--ds-h2-bg);     /* #F6F4F1: faixa clara suave sobre o cartão #FFFFFF */
+    border-left: 3px solid var(--ds-gold); /* Filete dourado sóbrio */
+    background-color: var(--ds-h2-bg);     /* Faixa clara suave sobre o cartão */
     border-radius: 0 var(--ds-radius-control) var(--ds-radius-control) 0;
   }
 
   h3 {
     font-size: 1.08rem;
     font-weight: 600;
-    color: var(--ds-subsecao-tx); /* #6B4E46 subseção quente do DS */
+    color: var(--ds-subsecao-tx); /* Subseção quente do DS */
     margin-top: 1.55rem;
     margin-bottom: 0.55rem;
     line-height: 1.35;
@@ -795,7 +929,7 @@ article a.internal:not(.tag-link) {
   background-color: transparent !important;
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgba(112, 40, 38, 0.36);
+  text-decoration-color: var(--ds-link-underline-brand);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
   border-radius: 3px;
@@ -815,7 +949,7 @@ article a.external {
   background-color: transparent !important;
   font-weight: 500;
   text-decoration: underline;
-  text-decoration-color: rgba(60, 95, 116, 0.38);
+  text-decoration-color: var(--ds-link-underline-petroleo);
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
   padding: 0 1px;
@@ -932,31 +1066,38 @@ a.internal.tag-link[href*="/tags/acervo/"] {
 }
 
 a.internal.tag-link[href*="/tags/status/vigente"] {
-  background-color: var(--ds-success-bg) !important;
-  color: var(--ds-success-tx) !important;
-  border-color: var(--ds-success-bd) !important;
+  background-color: var(--ds-status-vigente-bg) !important;
+  color: var(--ds-status-vigente-tx) !important;
+  border-color: var(--ds-status-vigente-bd) !important;
   font-weight: 600;
 }
 
 a.internal.tag-link[href*="/tags/status/alterada"],
 a.internal.tag-link[href*="/tags/status/parcial"] {
-  background-color: var(--ds-warning-bg) !important;
-  color: var(--ds-warning-tx) !important;
-  border-color: var(--ds-warning-bd) !important;
+  background-color: var(--ds-status-alterada-bg) !important;
+  color: var(--ds-status-alterada-tx) !important;
+  border-color: var(--ds-status-alterada-bd) !important;
   font-weight: 600;
 }
 
 a.internal.tag-link[href*="/tags/status/exaurida"] {
-  background-color: var(--ds-neutral-bg) !important;
-  color: var(--ds-neutral-tx) !important;
-  border-color: var(--ds-neutral-bd) !important;
+  background-color: var(--ds-status-exaurida-bg) !important;
+  color: var(--ds-status-exaurida-tx) !important;
+  border-color: var(--ds-status-exaurida-bd) !important;
   font-weight: 600;
 }
 
 a.internal.tag-link[href*="/tags/status/revogada"] {
-  background-color: var(--ds-error-bg) !important;
-  color: var(--ds-error-tx) !important;
-  border-color: var(--ds-error-bd) !important;
+  background-color: var(--ds-status-revogada-bg) !important;
+  color: var(--ds-status-revogada-tx) !important;
+  border-color: var(--ds-status-revogada-bd) !important;
+  font-weight: 600;
+}
+
+a.internal.tag-link[href*="/tags/status/inexistente"] {
+  background-color: var(--ds-status-inexistente-bg) !important;
+  color: var(--ds-status-inexistente-tx) !important;
+  border-color: var(--ds-status-inexistente-bd) !important;
   font-weight: 600;
 }
 
@@ -1099,11 +1240,16 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   }
 }
 
-/* Sumário da página (direita) — sem corte de texto, sem barra horizontal e com contraste nítido */
+/* Sumário "Nesta página" (barra lateral direita) — sticky confortável, destaque ativo em vinho */
 .toc {
   overflow: hidden !important;
   max-width: 100%;
   box-sizing: border-box;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card-warm);
 }
 
 .toc ul.toc-content,
@@ -1112,11 +1258,12 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   width: 100%;
   max-width: 100%;
   border-left: 2px solid var(--ds-line-warm);
-  padding-left: 0.7rem;
-  padding-right: 0.4rem;
+  padding-left: 0;
+  padding-right: 0.2rem;
   margin-top: 0.5rem;
   overflow-x: hidden !important;
   overflow-y: auto;
+  max-height: 50vh;
   mask-image: none !important;
   -webkit-mask-image: none !important;
 
@@ -1124,43 +1271,48 @@ a.internal.tag-link[href*="/tags/assunto/"] {
     box-sizing: border-box;
     width: 100%;
     max-width: 100%;
-    margin: 0.28rem 0;
+    margin: 0.14rem 0;
     min-width: 0;
   }
 
-  /* Recuos mais compactos para dar espaço confortável aos subtítulos */
+  /* Recuos compactos para hierarquia legislativa (## e ###) */
   .depth-0 { padding-left: 0 !important; }
   .depth-1 { padding-left: 0.65rem !important; }
-  .depth-2 { padding-left: 1.25rem !important; }
-  .depth-3 { padding-left: 1.85rem !important; }
-  .depth-4 { padding-left: 2.35rem !important; }
+  .depth-2 { padding-left: 1.2rem !important; }
+  .depth-3 { padding-left: 1.7rem !important; }
+  .depth-4 { padding-left: 2.1rem !important; }
 
   li > a {
     box-sizing: border-box;
     display: block;
     width: 100%;
     max-width: 100%;
+    padding: 0.24rem 0.45rem 0.24rem 0.68rem;
+    margin-left: -2px;
+    border-left: 2px solid transparent;
+    border-radius: 0 var(--ds-radius-control) var(--ds-radius-control) 0;
     color: var(--ds-text-muted) !important;
     opacity: 1 !important;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 450;
-    line-height: 1.4;
+    line-height: 1.38;
     background: transparent !important;
     white-space: normal !important;
     overflow-wrap: anywhere;
     word-break: break-word;
     text-decoration: none;
-    transition: color 0.14s ease;
+    transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 
     &:hover {
       color: var(--ds-text) !important;
-      text-decoration: underline;
-      text-underline-offset: 2px;
+      background-color: var(--ds-surface-2) !important;
     }
 
     &.in-view {
       color: var(--ds-brand) !important;
       font-weight: 600;
+      border-left-color: var(--ds-brand);
+      background-color: var(--ds-brand-soft-subtle) !important;
       opacity: 1 !important;
     }
   }
@@ -1330,7 +1482,7 @@ article table {
 }
 
 /* =========================================================
-   9. CALLOUTS NA PALETA QUENTE DO DS (INCLUINDO TÍTULO E ÍCONE)
+   9. CALLOUTS NA PALETA QUENTE DO DS (100% TOKENS --ds-*)
    ========================================================= */
 .callout {
   border-radius: var(--ds-radius-box);
@@ -1339,8 +1491,9 @@ article table {
   box-shadow: none;
   padding: 0.2rem 1rem;
 
-  &[data-callout="info"] {
-    --color: #1F3A56;
+  &[data-callout="info"],
+  &[data-callout="abstract"] {
+    --color: var(--ds-info-tx);
     --border: var(--ds-info-solid-bd);
     --bg: var(--ds-info-solid-bg);
     background-color: var(--ds-info-solid-bg);
@@ -1350,7 +1503,7 @@ article table {
 
   &[data-callout="tip"],
   &[data-callout="note"] {
-    --color: #725636;
+    --color: var(--ds-note-tx);
     --border: var(--ds-note-border);
     --bg: var(--ds-note-bg);
     background-color: var(--ds-note-bg);
@@ -1364,12 +1517,12 @@ article table {
     --bg: var(--ds-success-bg);
     background-color: var(--ds-success-bg);
     border-color: var(--ds-success-bd);
-    border-left-color: #578445;
+    border-left-color: var(--ds-success-accent);
   }
 
   &[data-callout="warning"],
   &[data-callout="caution"] {
-    --color: #7A3E06;
+    --color: var(--ds-warning-tx);
     --border: var(--ds-warning-bd);
     --bg: var(--ds-warning-bg);
     background-color: var(--ds-warning-bg);
@@ -1380,7 +1533,7 @@ article table {
   &[data-callout="danger"],
   &[data-callout="failure"],
   &[data-callout="error"] {
-    --color: #7D1610;
+    --color: var(--ds-error-tx);
     --border: var(--ds-error-bd);
     --bg: var(--ds-error-bg);
     background-color: var(--ds-error-bg);
@@ -1401,14 +1554,14 @@ article img,
   border: 1px solid var(--ds-line-warm);
   border-radius: var(--ds-radius-box);
   box-shadow: var(--ds-shadow-card-warm);
-  background-color: #FFFFFF;
+  background-color: var(--ds-surface);
   padding: 3px;
   cursor: zoom-in !important;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 
   &:hover {
     transform: scale(1.008);
-    box-shadow: 0 6px 18px rgba(38, 35, 34, 0.12);
+    box-shadow: var(--ds-shadow-md);
   }
 }
 
@@ -1579,7 +1732,7 @@ footer {
   background-color: var(--ds-surface);
   border: 1px solid var(--ds-line-warm-strong);
   border-radius: var(--ds-radius-box);
-  box-shadow: 0 8px 24px rgba(43, 42, 41, 0.18);
+  box-shadow: var(--ds-shadow-popover);
 }
 
 /* =========================================================
@@ -1591,7 +1744,7 @@ footer {
   inset: 0;
   width: 100vw;
   height: 100vh;
-  background-color: rgba(43, 42, 41, 0.86); /* --ds-overlay-forte mais fechado */
+  background-color: var(--ds-overlay-strong);
   backdrop-filter: blur(6px);
   z-index: 999999;
   cursor: zoom-out;
@@ -1609,18 +1762,18 @@ footer {
     display: flex;
     align-items: center;
     gap: 0.55rem;
-    background-color: rgba(43, 42, 41, 0.9);
+    background-color: var(--ds-overlay-toolbar);
     padding: 0.35rem 0.75rem;
     border-radius: 999px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.38);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: var(--ds-shadow-lg);
+    border: 1px solid var(--ds-overlay-toolbar-bd);
     z-index: 1000000;
     cursor: default;
 
     .zoom-btn {
       background: none;
       border: none;
-      color: #FAF9F7;
+      color: var(--ds-overlay-toolbar-tx);
       font-size: 1.2rem;
       font-weight: 600;
       width: 2.15rem;
@@ -1634,13 +1787,13 @@ footer {
       line-height: 1;
 
       &:hover {
-        background-color: rgba(255, 255, 255, 0.16);
+        background-color: var(--ds-overlay-toolbar-hover);
         transform: scale(1.08);
       }
 
       &.zoom-btn-close:hover {
         background-color: var(--ds-brand);
-        color: #FFFFFF;
+        color: var(--ds-on-brand);
       }
     }
 
@@ -1664,9 +1817,9 @@ footer {
     max-height: 84vh;
     object-fit: contain;
     border-radius: var(--ds-radius-box);
-    background-color: #FFFFFF;
+    background-color: var(--ds-surface);
     padding: 4px;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    box-shadow: var(--ds-shadow-zoom);
     user-select: none;
     transition: transform 0.08s ease-out;
   }
@@ -1687,7 +1840,7 @@ footer {
   &.is-success {
     background-color: var(--ds-success-bg);
     border-color: var(--ds-success-bd);
-    border-left: 3px solid #578445;
+    border-left: 3px solid var(--ds-success-accent);
 
     .pf-thanks {
       display: flex;
@@ -1705,7 +1858,7 @@ footer {
         flex: 0 0 16px;
         width: 16px;
         height: 16px;
-        background-color: #578445;
+        background-color: var(--ds-success-accent);
         -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 11.08V12a10 10 0 1 1-5.93-9.14'/%3E%3Cpolyline points='22 4 12 14.01 9 11.01'/%3E%3C/svg%3E");
         mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 11.08V12a10 10 0 1 1-5.93-9.14'/%3E%3Cpolyline points='22 4 12 14.01 9 11.01'/%3E%3C/svg%3E");
         -webkit-mask-repeat: no-repeat;
@@ -1758,7 +1911,7 @@ footer {
     &:hover {
       border-color: var(--ds-brand);
       color: var(--ds-brand);
-      background-color: #FFFFFF;
+      background-color: var(--ds-surface);
     }
 
     &:focus-visible {
@@ -1768,7 +1921,7 @@ footer {
 
     &.pf-btn-yes:hover,
     &.pf-btn-yes.is-selected {
-      border-color: #578445;
+      border-color: var(--ds-success-accent);
       background-color: var(--ds-success-bg);
       color: var(--ds-success-tx);
     }
@@ -1777,7 +1930,7 @@ footer {
     &.pf-btn-no.is-selected {
       border-color: var(--ds-danger);
       background-color: var(--ds-error-bg);
-      color: #7D1610;
+      color: var(--ds-error-tx);
     }
   }
 
@@ -1819,7 +1972,7 @@ footer {
     &:hover {
       border-color: var(--ds-brand);
       color: var(--ds-brand);
-      background-color: rgba(112, 40, 38, 0.05);
+      background-color: var(--ds-brand-soft-subtle);
     }
 
     &:focus-visible {
@@ -1877,34 +2030,34 @@ footer {
   }
 
   &.res-status-vigente {
-    background: var(--ds-success-bg);
-    border-color: var(--ds-success-bd);
-    color: var(--ds-success-tx);
+    background: var(--ds-status-vigente-bg);
+    border-color: var(--ds-status-vigente-bd);
+    color: var(--ds-status-vigente-tx);
   }
 
   &.res-status-alterada,
   &.res-status-parcial {
-    background: var(--ds-warning-bg);
-    border-color: var(--ds-warning-bd);
-    color: #7A3E06;
+    background: var(--ds-status-alterada-bg);
+    border-color: var(--ds-status-alterada-bd);
+    color: var(--ds-status-alterada-tx);
   }
 
   &.res-status-exaurida {
-    background: var(--ds-neutral-bg);
-    border-color: var(--ds-neutral-bd);
-    color: var(--ds-neutral-tx);
+    background: var(--ds-status-exaurida-bg);
+    border-color: var(--ds-status-exaurida-bd);
+    color: var(--ds-status-exaurida-tx);
   }
 
   &.res-status-revogada {
-    background: var(--ds-error-bg);
-    border-color: var(--ds-error-bd);
-    color: #7D1610;
+    background: var(--ds-status-revogada-bg);
+    border-color: var(--ds-status-revogada-bd);
+    color: var(--ds-status-revogada-tx);
   }
 
   &.res-status-inexistente {
-    background: var(--ds-neutral-bg);
-    border-color: var(--ds-neutral-bd);
-    color: var(--ds-neutral-tx);
+    background: var(--ds-status-inexistente-bg);
+    border-color: var(--ds-status-inexistente-bd);
+    color: var(--ds-status-inexistente-tx);
   }
 
   .res-status-count {
@@ -1989,14 +2142,14 @@ article.clean-view-unstrike del a.internal,
 .clean-para-unstrike del a.internal {
   color: var(--ds-brand) !important;
   text-decoration: underline !important;
-  text-decoration-color: rgba(112, 40, 38, 0.36) !important;
+  text-decoration-color: var(--ds-link-underline-brand) !important;
 }
 
 article.clean-view-unstrike del a.external,
 .clean-para-unstrike del a.external {
   color: var(--ds-petroleo) !important;
   text-decoration: underline !important;
-  text-decoration-color: rgba(60, 95, 116, 0.38) !important;
+  text-decoration-color: var(--ds-link-underline-petroleo) !important;
 }
 
 /* Ícone discreto do olho ao final de parágrafos tachados em normas alteradas/vigentes */
@@ -2064,4 +2217,527 @@ article.clean-view-unstrike del a.external,
 /* Mantém colunas de número e status legíveis e sem quebra feia nas tabelas */
 table td:first-child a.internal {
   white-space: nowrap;
+}
+
+
+/* =========================================================
+   13. CONTROLES DE FORMULÁRIO PADRONIZADOS (.mgp-*)
+   Base reutilizável para Chat IA, filtros e futuras modais (FEAT-002/003)
+   ========================================================= */
+.mgp-checkbox {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  position: relative !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px !important;
+  height: 16px !important;
+  margin: 0 !important;
+  margin-inline-start: 0 !important;
+  margin-inline-end: 0 !important;
+  padding: 0;
+  transform: none !important;
+  border: 1.5px solid var(--ds-control-bd);
+  border-radius: 4px;
+  background-color: var(--ds-control-bg);
+  color: var(--ds-control-check-fg);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+
+  &:hover:not(:disabled) {
+    border-color: var(--ds-brand);
+    background-color: var(--ds-brand-soft);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--ds-brand);
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &:checked {
+    border-color: var(--ds-control-check-bg);
+    background-color: var(--ds-control-check-bg);
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      border: none;
+      border-width: 0;
+      transform: none;
+      background-color: var(--ds-control-check-fg);
+      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3.2 8.4 6.5 11.7 12.8 4.6'/%3E%3C/svg%3E");
+      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3.2 8.4 6.5 11.7 12.8 4.6'/%3E%3C/svg%3E");
+      -webkit-mask-repeat: no-repeat;
+      mask-repeat: no-repeat;
+      -webkit-mask-position: center;
+      mask-position: center;
+      -webkit-mask-size: 12px 12px;
+      mask-size: 12px 12px;
+    }
+
+    &:hover:not(:disabled) {
+      border-color: var(--ds-brand-dark);
+      background-color: var(--ds-brand-dark);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    background-color: var(--ds-control-disabled-bg);
+    border-color: var(--ds-line-warm);
+  }
+}
+
+.mgp-switch {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  position: relative !important;
+  display: inline-block;
+  flex-shrink: 0;
+  width: 34px !important;
+  height: 20px !important;
+  margin: 0 !important;
+  padding: 0;
+  transform: none !important;
+  border-radius: 999px;
+  border: 1px solid var(--ds-control-bd);
+  background-color: var(--ds-surface-2);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: none;
+    background-color: var(--ds-surface);
+    box-shadow: var(--ds-shadow-sm);
+    transform: none;
+    transition: transform 0.16s ease, background-color 0.16s ease;
+  }
+
+  &:hover:not(:disabled) {
+    border-color: var(--ds-brand);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &:checked {
+    border-color: var(--ds-brand);
+    background-color: var(--ds-brand);
+
+    &::after {
+      border: none;
+      background-color: var(--ds-on-brand);
+      transform: translateX(14px);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.mgp-input,
+.mgp-select {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 0.38rem 0.62rem;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--ds-control-bd);
+  background-color: var(--ds-control-bg);
+  color: var(--ds-text);
+  font-family: inherit;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+
+  &::placeholder {
+    color: var(--ds-placeholder);
+  }
+
+  &:hover:not(:disabled) {
+    border-color: var(--ds-control-bd-hover);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--ds-brand);
+    box-shadow: var(--ds-focus-halo);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background-color: var(--ds-control-disabled-bg);
+    color: var(--ds-control-disabled-tx);
+  }
+}
+
+.mgp-btn-primary,
+.mgp-btn-secondary,
+.mgp-btn-tertiary,
+.mgp-btn-utility,
+.mgp-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  border-radius: var(--ds-radius-control);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &:disabled,
+  &[aria-disabled="true"] {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+}
+
+.mgp-btn-primary {
+  padding: 0.42rem 0.85rem;
+  border: 1px solid var(--ds-brand);
+  background-color: var(--ds-brand);
+  color: var(--ds-on-brand);
+
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--ds-brand-dark);
+    border-color: var(--ds-brand-dark);
+  }
+}
+
+.mgp-btn-secondary {
+  padding: 0.42rem 0.85rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-text);
+
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--ds-surface-2);
+    border-color: var(--ds-control-bd-hover);
+  }
+}
+
+.mgp-btn-tertiary {
+  padding: 0.36rem 0.65rem;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ds-text-2);
+  font-weight: 500;
+
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+}
+
+.mgp-btn-utility {
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ds-text-muted);
+
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--ds-brand-soft);
+    color: var(--ds-brand);
+  }
+}
+
+.mgp-btn-danger {
+  padding: 0.42rem 0.85rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  background-color: transparent;
+  color: var(--ds-error-tx);
+  font-weight: 500;
+
+  &:hover:not(:disabled):not([aria-disabled="true"]) {
+    background-color: var(--ds-error-bg);
+    border-color: var(--ds-error-bd);
+  }
+}
+
+/* =========================================================
+   14. REDESENHO PROPOSTA A — CABEÇALHO NORMATIVO E METADADOS
+   Aplicado uniformemente em resolucoes/, conjuntas/ e cnmp/
+   ========================================================= */
+.mgp-norma-header {
+  margin: 0.2rem 0 1.15rem;
+  padding: 1.15rem 1.35rem 1.05rem;
+  border-radius: var(--ds-radius-card);
+  border: 1px solid var(--ds-line-warm);
+  border-left: 4px solid var(--ds-brand);
+  background-color: var(--ds-note-bg);
+  box-shadow: var(--ds-shadow-card-warm);
+
+  &.is-status-vigente {
+    border-left-color: var(--ds-brand);
+  }
+
+  &.is-status-alterada,
+  &.is-status-parcial {
+    border-left-color: var(--ds-status-alterada-accent);
+  }
+
+  &.is-status-exaurida {
+    border-left-color: var(--ds-status-exaurida-accent);
+  }
+
+  &.is-status-revogada {
+    border-left-color: var(--ds-status-revogada-accent);
+  }
+
+  &.is-status-inexistente {
+    border-left-color: var(--ds-status-inexistente-accent);
+  }
+
+  @media all and (max-width: 640px) {
+    padding: 0.95rem 1rem 0.9rem;
+  }
+}
+
+.mgp-norma-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+article a.internal.mgp-norma-acervo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.16rem 0.55rem;
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--ds-line-warm-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-brand);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none !important;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+  &:hover {
+    background-color: var(--ds-brand-soft) !important;
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand-dark);
+  }
+}
+
+/* Pílula de status clicável no canto superior direito do callout */
+article a.internal.mgp-status-pill-link {
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+
+  &:hover {
+    transform: translateY(-1px);
+  }
+
+  &.res-status-vigente:hover {
+    background-color: var(--ds-status-vigente-hover) !important;
+    color: var(--ds-status-vigente-tx);
+  }
+
+  &.res-status-alterada:hover,
+  &.res-status-parcial:hover {
+    background-color: var(--ds-status-alterada-hover) !important;
+    color: var(--ds-status-alterada-tx);
+  }
+
+  &.res-status-exaurida:hover {
+    background-color: var(--ds-status-exaurida-hover) !important;
+    color: var(--ds-status-exaurida-tx);
+  }
+
+  &.res-status-revogada:hover {
+    background-color: var(--ds-status-revogada-hover) !important;
+    color: var(--ds-status-revogada-tx);
+  }
+
+  &.res-status-inexistente:hover {
+    background-color: var(--ds-status-inexistente-hover) !important;
+    color: var(--ds-status-inexistente-tx);
+  }
+}
+
+article h1.mgp-norma-title {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-size: 1.28rem;
+  font-weight: 700;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  color: var(--ds-text);
+
+  @media all and (max-width: 640px) {
+    font-size: 1.12rem;
+  }
+}
+
+article p.mgp-norma-ementa {
+  margin: 0.6rem 0 0;
+  font-size: 0.95rem;
+  font-style: italic;
+  line-height: 1.6;
+  color: var(--ds-text-2);
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+
+article p.mgp-norma-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: var(--ds-text-2);
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+
+/* Faixa compacta de metadados (2 linhas limpas abaixo da ementa/callout) */
+.mgp-norma-meta {
+  margin: 0.9rem 0 0;
+  padding-top: 0.78rem;
+  border-top: 1px solid var(--ds-line-warm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: var(--ds-text-muted);
+}
+
+.mgp-norma-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem 0.55rem;
+
+  strong {
+    color: var(--ds-text);
+    font-weight: 600;
+  }
+}
+
+.mgp-norma-meta-date {
+  font-variant-numeric: tabular-nums;
+}
+
+.mgp-norma-meta-sep {
+  color: var(--ds-line-warm-strong);
+  user-select: none;
+}
+
+.mgp-norma-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.22rem 0.38rem;
+}
+
+.mgp-norma-trail-label {
+  font-weight: 600;
+  color: var(--ds-text-label);
+}
+
+.mgp-norma-trail-sep {
+  color: var(--ds-line-strong);
+  user-select: none;
+}
+
+.mgp-norma-alert {
+  margin: 0.85rem 0 1.2rem;
+}
+
+/* =========================================================
+   15. HIERARQUIA LEGISLATIVA E SUMÁRIO "NESTA PÁGINA"
+   Headings jurídicos sóbrios em páginas individuais de atos
+   ========================================================= */
+body[data-slug^="resolucoes/"]:not([data-slug$="/index"]):not([data-slug="resolucoes"]),
+body[data-slug^="conjuntas/"]:not([data-slug$="/index"]):not([data-slug="conjuntas"]),
+body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
+  article h2 {
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ds-brand);
+    background-color: transparent;
+    border-left: none;
+    border-bottom: 1px solid var(--ds-line-warm);
+    border-radius: 0;
+    padding: 0 0 0.35rem;
+    margin-top: 1.85rem;
+    margin-bottom: 0.85rem;
+    scroll-margin-top: 2rem;
+  }
+
+  article h3 {
+    font-size: 0.9rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ds-subsecao-tx);
+    margin-top: 1.35rem;
+    margin-bottom: 0.65rem;
+    scroll-margin-top: 2rem;
+  }
+
+  /* Âncora final "Detalhes do Ato Normativo": discreta para evitar duplicidade visual com o callout recolhível */
+  article h2#detalhes-do-ato-normativo {
+    margin-top: 2.15rem;
+    margin-bottom: 0.55rem;
+    padding-bottom: 0.28rem;
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    color: var(--ds-text-label);
+    border-bottom: 1px solid var(--ds-line-warm);
+  }
+}
+
+/* Barra direita sticky confortável para "Nesta página" + Grafo + Backlinks */
+@media all and (min-width: 1200px) {
+  .page > #quartz-body > .sidebar.right {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    max-height: 100vh;
+    overflow-y: auto;
+  }
 }

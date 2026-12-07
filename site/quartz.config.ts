@@ -65,7 +65,12 @@ const config: QuartzConfig = {
       }),
       Plugin.ObsidianFlavoredMarkdown({ enableInHtmlEmbed: false, mermaid: false }),
       Plugin.GitHubFlavoredMarkdown(),
-      Plugin.TableOfContents(),
+      Plugin.TableOfContents({
+        maxDepth: 3,
+        minEntries: 1,
+        showByDefault: true,
+        collapseByDefault: false,
+      }),
       Plugin.CrawlLinks({
         markdownLinkResolution: "relative",
         prettyLinks: false,

@@ -46,7 +46,7 @@ pre {
   overflow: hidden;
   display: none;
   backdrop-filter: blur(4px);
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--ds-overlay-backdrop);
 
   &.active {
     display: inline-block;
@@ -93,7 +93,7 @@ pre {
       background: var(--light);
       border: 1px solid var(--lightgray);
       border-radius: 6px;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      box-shadow: var(--ds-shadow-sm);
       z-index: 2;
 
       .mermaid-control-button {

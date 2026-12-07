@@ -45,7 +45,7 @@
         right: 0;
         border-radius: 6px;
         background-color: var(--ds-surface, var(--light));
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        box-shadow: var(--ds-shadow-sm);
         transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 
         &:hover {
@@ -62,7 +62,7 @@
     font-size: 0.74rem;
     line-height: 1.35;
     color: var(--ds-text-muted, var(--darkgray));
-    background: var(--ds-canvas, #f6f4f1);
+    background: var(--ds-canvas);
     border-top: 1px solid var(--ds-line-warm, var(--lightgray));
     white-space: normal;
     word-break: break-word;
@@ -84,7 +84,7 @@
     top: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(25, 22, 20, 0.42);
+    background: var(--ds-overlay-backdrop);
     backdrop-filter: blur(4px);
     display: none;
     align-items: center;
@@ -106,7 +106,7 @@
     background-color: var(--ds-surface, var(--light));
     border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
     border-radius: 12px;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+    box-shadow: var(--ds-shadow-modal);
     overflow: hidden;
 
     @media all and not ($desktop) {
@@ -122,7 +122,7 @@
     justify-content: space-between;
     gap: 0.6rem 1rem;
     padding: 0.7rem 1rem;
-    background: var(--ds-canvas, #f6f4f1);
+    background: var(--ds-canvas);
     border-bottom: 1px solid var(--ds-line-warm, var(--lightgray));
   }
 
@@ -156,7 +156,7 @@
     gap: 0.28rem;
     padding: 0.18rem 0.35rem;
     border-radius: 999px;
-    background: var(--ds-surface, #ffffff);
+    background: var(--ds-surface);
     border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
   }
 
@@ -182,7 +182,7 @@
     transition: background-color 0.14s ease, color 0.14s ease;
 
     &:hover {
-      background: var(--ds-surface-2, #f3f0ec);
+      background: var(--ds-surface-2);
       color: var(--ds-brand, var(--secondary));
     }
 
@@ -197,7 +197,7 @@
     height: 2rem;
     border-radius: 6px;
     border: 1px solid var(--ds-line-warm-strong, var(--lightgray));
-    background: var(--ds-surface, #ffffff);
+    background: var(--ds-surface);
     color: var(--ds-text-muted, var(--dark));
     font-size: 0.95rem;
     cursor: pointer;
@@ -208,7 +208,7 @@
     &:hover {
       border-color: var(--ds-brand, var(--secondary));
       color: var(--ds-brand, var(--secondary));
-      background: var(--ds-brand-soft, #f8eaea);
+      background: var(--ds-brand-soft);
     }
   }
 
