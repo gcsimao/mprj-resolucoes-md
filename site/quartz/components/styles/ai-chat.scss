@@ -274,6 +274,11 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+
+  input.ai-key-masked {
+    -webkit-text-security: disc;
+    text-security: disc;
+  }
 }
 
 .ai-models-hint {

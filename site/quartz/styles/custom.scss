@@ -433,6 +433,9 @@ body {
     width: 6px;
     height: 6px;
   }
+  *::-webkit-scrollbar-button {
+    display: none;
+  }
   *::-webkit-scrollbar-track {
     background: transparent;
   }
@@ -441,6 +444,41 @@ body {
     border-radius: 999px;
   }
   *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--ds-line-strong);
+  }
+}
+
+.page > #quartz-body > .sidebar {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &:hover {
+    scrollbar-color: var(--ds-line-warm-strong) transparent;
+  }
+
+  &::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    border-radius: 999px;
+  }
+
+  &:hover::-webkit-scrollbar-thumb {
+    background-color: var(--ds-line-warm-strong);
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
     background-color: var(--ds-line-strong);
   }
 }
@@ -566,7 +604,7 @@ article img:focus-visible {
   }
 
   .page > #quartz-body > .sidebar.right {
-    padding: 2.25rem 0.5rem 2rem 0.5rem !important;
+    padding: 2.25rem 0.5rem 5rem 0.5rem !important;
   }
 }
 
@@ -924,7 +962,7 @@ article {
    5. LINKS (INTERNOS EM VINHO · EXTERNOS EM AZUL PETRÓLEO)
    Sublinhado leve permanente (36% opacidade) que fecha sólido no hover
    ========================================================= */
-article a.internal:not(.tag-link) {
+article a.internal:not(.tag-link):not(.mgp-status-pill-link):not(.mgp-norma-acervo-badge):not(.mgp-title-fn-ref):not(.mgp-title-fn-back) {
   color: var(--ds-brand);
   background-color: transparent !important;
   font-weight: 500;
@@ -1240,9 +1278,12 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   }
 }
 
-/* Sumário "Nesta página" (barra lateral direita) — sticky confortável, destaque ativo em vinho */
+/* Sumário "Nesta página" (barra lateral direita) — fluxo contínuo sem scroll interno */
 .toc {
-  overflow: hidden !important;
+  overflow: visible !important;
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+  height: auto;
   max-width: 100%;
   box-sizing: border-box;
   padding: 0.7rem 0.75rem;
@@ -1250,6 +1291,26 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   border-radius: var(--ds-radius-box);
   background-color: var(--ds-surface);
   box-shadow: var(--ds-shadow-card-warm);
+
+  &:has(button.toc-header.collapsed) {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+  }
+
+  > button.toc-header {
+    width: 100%;
+    min-height: 1.4rem;
+    justify-content: space-between;
+    align-items: center;
+    line-height: 1.25;
+
+    .fold {
+      flex-shrink: 0;
+      width: 16px;
+      height: 16px;
+      margin-left: 0.4rem;
+    }
+  }
 }
 
 .toc ul.toc-content,
@@ -1261,11 +1322,17 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   padding-left: 0;
   padding-right: 0.2rem;
   margin-top: 0.5rem;
+  margin-bottom: 0;
   overflow-x: hidden !important;
-  overflow-y: auto;
-  max-height: 50vh;
+  overflow-y: visible !important;
+  max-height: none !important;
   mask-image: none !important;
   -webkit-mask-image: none !important;
+
+  &.collapsed {
+    display: none !important;
+    margin-top: 0;
+  }
 
   li {
     box-sizing: border-box;
@@ -1318,19 +1385,52 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   }
 }
 
-/* Links relacionados (Backlinks) — marcadores discretos, alinhamento perfeito em 2 linhas e sem hover de caixa */
+/* Links relacionados (Backlinks) — fluxo contínuo sem scroll interno + compactação sob demanda */
 .backlinks {
   overflow: visible !important;
   flex: 0 0 auto;
 
   ul.overflow {
     overflow-x: hidden !important;
-    overflow-y: auto;
-    max-height: 45vh !important;
+    overflow-y: visible !important;
+    max-height: none !important;
     mask-image: none !important;
     -webkit-mask-image: none !important;
     padding: 0 !important;
     margin: 0.45rem 0 0 0 !important;
+  }
+
+  &.is-collapsed li.mgp-backlink-extra {
+    display: none;
+  }
+
+  .mgp-backlinks-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.45rem;
+    padding: 0.24rem 0.6rem;
+    border-radius: var(--ds-radius-control);
+    border: 1px solid var(--ds-line-warm-strong);
+    background-color: var(--ds-surface);
+    color: var(--ds-text-2);
+    font-family: inherit;
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      background-color: var(--ds-brand-soft);
+      border-color: var(--ds-brand-soft-bd);
+      color: var(--ds-brand);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--ds-gold-text);
+    }
   }
 
   ul li {
@@ -2491,6 +2591,8 @@ table td:first-child a.internal {
    Aplicado uniformemente em resolucoes/, conjuntas/ e cnmp/
    ========================================================= */
 .mgp-norma-header {
+  position: relative;
+  overflow: visible;
   margin: 0.2rem 0 1.15rem;
   padding: 1.15rem 1.35rem 1.05rem;
   border-radius: var(--ds-radius-card);
@@ -2558,40 +2660,243 @@ article a.internal.mgp-norma-acervo-badge {
   }
 }
 
-/* Pílula de status clicável no canto superior direito do callout */
-article a.internal.mgp-status-pill-link {
+/* Pílula de status clicável (Home "Situação geral" e cabeçalho das resoluções) */
+article a.internal.res-status-badge.mgp-status-pill-link,
+article a.internal.res-status-badge.mgp-status-pill-link:link,
+article a.internal.res-status-badge.mgp-status-pill-link:visited {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  padding: 0.14rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
   text-decoration: none !important;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
 
   &:hover {
     transform: translateY(-1px);
+    text-decoration: none !important;
   }
 
-  &.res-status-vigente:hover {
-    background-color: var(--ds-status-vigente-hover) !important;
+  &:focus-visible {
+    outline: none !important;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &.res-status-vigente {
+    background-color: var(--ds-status-vigente-bg) !important;
+    border-color: var(--ds-status-vigente-bd);
     color: var(--ds-status-vigente-tx);
+
+    &::before {
+      background-color: var(--ds-status-vigente-tx);
+    }
+
+    &:hover {
+      background-color: var(--ds-status-vigente-hover) !important;
+      color: var(--ds-status-vigente-tx);
+    }
   }
 
-  &.res-status-alterada:hover,
-  &.res-status-parcial:hover {
-    background-color: var(--ds-status-alterada-hover) !important;
+  &.res-status-alterada,
+  &.res-status-parcial {
+    background-color: var(--ds-status-alterada-bg) !important;
+    border-color: var(--ds-status-alterada-bd);
     color: var(--ds-status-alterada-tx);
+
+    &::before {
+      background-color: var(--ds-status-alterada-tx);
+    }
+
+    &:hover {
+      background-color: var(--ds-status-alterada-hover) !important;
+      color: var(--ds-status-alterada-tx);
+    }
   }
 
-  &.res-status-exaurida:hover {
-    background-color: var(--ds-status-exaurida-hover) !important;
+  &.res-status-exaurida {
+    background-color: var(--ds-status-exaurida-bg) !important;
+    border-color: var(--ds-status-exaurida-bd);
     color: var(--ds-status-exaurida-tx);
+
+    &::before {
+      background-color: var(--ds-status-exaurida-tx);
+    }
+
+    &:hover {
+      background-color: var(--ds-status-exaurida-hover) !important;
+      color: var(--ds-status-exaurida-tx);
+    }
   }
 
-  &.res-status-revogada:hover {
-    background-color: var(--ds-status-revogada-hover) !important;
+  &.res-status-revogada {
+    background-color: var(--ds-status-revogada-bg) !important;
+    border-color: var(--ds-status-revogada-bd);
     color: var(--ds-status-revogada-tx);
+
+    &::before {
+      background-color: var(--ds-status-revogada-tx);
+    }
+
+    &:hover {
+      background-color: var(--ds-status-revogada-hover) !important;
+      color: var(--ds-status-revogada-tx);
+    }
   }
 
-  &.res-status-inexistente:hover {
-    background-color: var(--ds-status-inexistente-hover) !important;
+  &.res-status-inexistente {
+    background-color: var(--ds-status-inexistente-bg) !important;
+    border-color: var(--ds-status-inexistente-bd);
     color: var(--ds-status-inexistente-tx);
+
+    &::before {
+      background-color: var(--ds-status-inexistente-tx);
+    }
+
+    &:hover {
+      background-color: var(--ds-status-inexistente-hover) !important;
+      color: var(--ds-status-inexistente-tx);
+    }
+  }
+}
+
+/* Referência interativa de asterisco (*) no título + tooltip CSS + nota de rodapé */
+article h1.mgp-norma-title a.mgp-title-fn-ref,
+article h1.mgp-norma-title a.mgp-title-fn-ref:link,
+article h1.mgp-norma-title a.mgp-title-fn-ref:visited {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 0.28rem;
+  padding: 0.05em 0.38em;
+  border-radius: 6px;
+  border: 1px solid var(--ds-line-warm);
+  background-color: var(--ds-brand-soft) !important;
+  color: var(--ds-brand) !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  line-height: 1.1;
+  text-decoration: none !important;
+  cursor: pointer;
+  scroll-margin-top: 2.5rem;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+
+  sup {
+    position: static;
+    font-size: 0.82em;
+    font-weight: 700;
+    line-height: 1;
+    color: inherit;
+  }
+
+  &:hover {
+    background-color: var(--ds-brand-soft) !important;
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand-dark) !important;
+    box-shadow: var(--ds-shadow-sm);
+  }
+
+  &:focus-visible {
+    outline: none !important;
+    border-color: var(--ds-brand);
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.45rem);
+    z-index: 900;
+    width: max-content;
+    max-width: min(360px, 78vw);
+    padding: 0.5rem 0.72rem;
+    border-radius: var(--ds-radius-control);
+    border: 1px solid var(--ds-line-warm-strong);
+    background-color: var(--ds-surface);
+    color: var(--ds-text);
+    box-shadow: var(--ds-shadow-popover);
+    font-family: var(--bodyFont);
+    font-size: 0.78rem;
+    font-weight: 450;
+    font-style: normal;
+    letter-spacing: 0;
+    line-height: 1.45;
+    white-space: normal;
+    text-align: left;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-2px);
+    transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+  }
+
+  &:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+  }
+}
+
+.mgp-title-fn-box {
+  margin: 1.65rem 0 0.5rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--ds-radius-box);
+  border: 1px solid var(--ds-line-warm);
+  border-left: 3px solid var(--ds-gold);
+  background-color: var(--ds-surface-subtle);
+  font-size: 0.84rem;
+  line-height: 1.52;
+  color: var(--ds-text-2);
+  scroll-margin-top: 2.5rem;
+
+  .mgp-title-fn-mark {
+    font-weight: 700;
+    color: var(--ds-brand);
+  }
+
+  a.mgp-title-fn-back,
+  a.mgp-title-fn-back:link,
+  a.mgp-title-fn-back:visited {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    vertical-align: middle;
+    width: 1.4rem;
+    height: 1.4rem;
+    margin-left: 0.35rem;
+    padding: 0;
+    border-radius: 4px;
+    color: var(--ds-brand) !important;
+    background-color: transparent !important;
+    text-decoration: none !important;
+    opacity: 1 !important;
+    transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+
+    .mgp-title-fn-back-icon {
+      display: block;
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      flex-shrink: 0;
+    }
+
+    &:hover {
+      background-color: var(--ds-brand-soft) !important;
+      color: var(--ds-brand-dark) !important;
+      transform: translateY(-1px);
+    }
+
+    &:focus-visible {
+      outline: none !important;
+      box-shadow: 0 0 0 2px var(--ds-gold-text);
+    }
   }
 }
 
@@ -2694,10 +2999,9 @@ body[data-slug^="resolucoes/"]:not([data-slug$="/index"]):not([data-slug="resolu
 body[data-slug^="conjuntas/"]:not([data-slug$="/index"]):not([data-slug="conjuntas"]),
 body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
   article h2 {
-    font-size: 0.92rem;
+    font-size: 1.02rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    letter-spacing: -0.01em;
     color: var(--ds-brand);
     background-color: transparent;
     border-left: none;
@@ -2710,9 +3014,9 @@ body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
   }
 
   article h3 {
-    font-size: 0.9rem;
+    font-size: 0.94rem;
     font-weight: 600;
-    letter-spacing: 0.02em;
+    letter-spacing: 0;
     color: var(--ds-subsecao-tx);
     margin-top: 1.35rem;
     margin-bottom: 0.65rem;
@@ -2724,14 +3028,14 @@ body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
     margin-top: 2.15rem;
     margin-bottom: 0.55rem;
     padding-bottom: 0.28rem;
-    font-size: 0.78rem;
-    letter-spacing: 0.06em;
+    font-size: 0.84rem;
+    letter-spacing: 0.01em;
     color: var(--ds-text-label);
     border-bottom: 1px solid var(--ds-line-warm);
   }
 }
 
-/* Barra direita sticky confortável para "Nesta página" + Grafo + Backlinks */
+/* Barra direita sticky confortável para "Nesta página" + Grafo + Backlinks (scroll único) */
 @media all and (min-width: 1200px) {
   .page > #quartz-body > .sidebar.right {
     position: sticky;
@@ -2739,5 +3043,6 @@ body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]) {
     align-self: start;
     max-height: 100vh;
     overflow-y: auto;
+    box-sizing: border-box;
   }
 }

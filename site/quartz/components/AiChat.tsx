@@ -120,15 +120,24 @@ export default (() => {
               <div class="ai-key-row">
                 <input
                   id="ai-api-key"
-                  type="password"
+                  name="ai-provider-token"
+                  type="text"
+                  class="ai-key-masked"
                   placeholder="Cole sua chave de API aqui"
                   autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="off"
                   spellcheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
                 />
                 <button
                   type="button"
                   id="ai-key-visibility"
                   class="ai-btn-secondary"
+                  aria-pressed="false"
                   title="Mostrar ou ocultar chave"
                 >
                   Mostrar

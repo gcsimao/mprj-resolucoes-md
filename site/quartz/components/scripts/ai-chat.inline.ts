@@ -1573,9 +1573,11 @@ function initAiChat() {
   })
 
   on(keyVisBtn, "click", () => {
-    const isPwd = apiKeyInput.type === "password"
-    apiKeyInput.type = isPwd ? "text" : "password"
-    if (keyVisBtn) keyVisBtn.textContent = isPwd ? "Ocultar" : "Mostrar"
+    const isNowMasked = apiKeyInput.classList.toggle("ai-key-masked")
+    if (keyVisBtn) {
+      keyVisBtn.textContent = isNowMasked ? "Mostrar" : "Ocultar"
+      keyVisBtn.setAttribute("aria-pressed", String(!isNowMasked))
+    }
   })
 
   on(forgetBtn, "click", () => {

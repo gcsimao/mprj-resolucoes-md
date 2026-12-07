@@ -3,11 +3,11 @@
 .toc {
   display: flex;
   flex-direction: column;
-  overflow-y: hidden;
-  min-height: 1.4rem;
-  flex: 0 0.5 auto;
+  overflow-y: visible;
+  min-height: 0;
+  flex: 0 0 auto;
   &:has(button.toc-header.collapsed) {
-    flex: 0 1 1.4rem;
+    flex: 0 0 auto;
   }
 }
 
@@ -41,11 +41,14 @@ button.toc-header {
 ul.toc-content.overflow {
   list-style: none;
   position: relative;
-  margin: 0.5rem 0;
+  margin: 0.5rem 0 0;
   padding: 0;
-  max-height: calc(100% - 2rem);
-  overscroll-behavior: contain;
-  list-style: none;
+  max-height: none;
+  overscroll-behavior: auto;
+
+  &.collapsed {
+    display: none;
+  }
 
   & > li > a {
     color: var(--dark);

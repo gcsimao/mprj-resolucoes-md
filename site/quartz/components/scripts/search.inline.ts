@@ -145,8 +145,101 @@ let index = new FlexSearch.Document<Item>({
 const p = new DOMParser()
 const fetchContentCache: Map<FullSlug, Element[]> = new Map()
 const contextWindowWords = 30
-const numSearchResults = 8
+const numSearchResults = 50
+const candidatePoolLimit = 300
 const numTagResults = 5
+
+function isExcludedSearchSlug(rawSlug: string): boolean {
+  const s = (rawSlug || "").replace(/^\//, "").replace(/\/$/, "")
+  const low = s.toLowerCase()
+  return (
+    s === "" ||
+    low === "index" ||
+    low === "indice" ||
+    low === "404" ||
+    low.endsWith("/index") ||
+    low.endsWith("/indice") ||
+    low === "areas" ||
+    low.startsWith("areas/") ||
+    low === "temas" ||
+    low.startsWith("temas/") ||
+    low === "tags" ||
+    low.startsWith("tags/") ||
+    low === "resolucoes" ||
+    low === "conjuntas" ||
+    low === "cnmp" ||
+    low === "referencia-base" ||
+    /^(?:resolucoes|conjuntas|cnmp)\/\d{4}(?:\/index)?$/.test(s) ||
+    /^anos(?:\/\d{4})?(?:\/index)?$/.test(low)
+  )
+}
+
+function countCappedOccurrences(haystack: string, needle: string, cap = 20): number {
+  if (!needle || !haystack) return 0
+  let count = 0
+  let pos = 0
+  while (count < cap) {
+    const found = haystack.indexOf(needle, pos)
+    if (found === -1) break
+    count++
+    pos = found + needle.length
+  }
+  return count
+}
+
+function getStatusBoost(tags?: string[]): number {
+  if (!tags || tags.length === 0) return 0
+  if (tags.includes("status/vigente")) return 6
+  if (tags.includes("status/alterada")) return 4
+  if (tags.includes("status/exaurida")) return -2
+  if (tags.includes("status/revogada")) return -4
+  if (tags.includes("status/inexistente")) return -6
+  return 0
+}
+
+function scoreLegalRelevance(
+  item: ContentDetails,
+  parsed: ParsedQuery,
+  inTitleField: boolean,
+): number {
+  const normTitle = normalizeForMatch(item.title ?? "")
+  const normContent = normalizeForMatch(item.content ?? "")
+  const normIntro = normContent.slice(0, 600)
+
+  let score = inTitleField ? 10 : 0
+
+  const normFull = normalizeForMatch(parsed.cleanQuery)
+  if (normFull && normTitle.includes(normFull)) {
+    score += 25
+  }
+
+  for (const ph of parsed.phrases) {
+    const nph = normalizeForMatch(ph)
+    if (!nph) continue
+    if (normTitle.includes(nph)) score += 40
+    if (normIntro.includes(nph)) score += 16
+    const freq = countCappedOccurrences(normContent, nph, 20)
+    if (freq > 0) score += Math.log2(1 + freq) * 6
+  }
+
+  const terms = parsed.freeTerms.length > 0
+    ? parsed.freeTerms
+    : parsed.hasQuotes
+      ? []
+      : parsed.cleanQuery.split(/\s+/).filter((t) => t.length >= 2)
+
+  for (const t of terms) {
+    const nt = normalizeForMatch(t)
+    if (!nt) continue
+    if (normTitle.includes(nt)) score += 18
+    if (normIntro.includes(nt)) score += 8
+    const freq = countCappedOccurrences(normContent, nt, 20)
+    if (freq > 0) score += Math.log2(1 + freq) * 3
+  }
+
+  score += getStatusBoost(item.tags)
+  return score
+}
 
 const tokenizeTerm = (term: string) => {
   const parsed = parseSearchQuery(term)
@@ -542,18 +635,29 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return itemTile
   }
 
-  async function displayResults(finalResults: Item[]) {
+  async function displayResults(finalResults: Item[], totalMatches?: number) {
     removeAllChildren(results)
+    const total = totalMatches ?? finalResults.length
     if (finalResults.length === 0) {
       results.innerHTML = `<a class="result-card no-match">
           <h3>Nenhum resultado encontrado.</h3>
           <p>Tente outro termo ou remova as aspas.</p>
       </a>`
     } else {
+      const counterEl = document.createElement("div")
+      counterEl.className = "search-results-count"
+      counterEl.setAttribute("role", "status")
+      counterEl.setAttribute("aria-live", "polite")
+      if (total > finalResults.length) {
+        counterEl.textContent = `Exibindo ${finalResults.length} de ${total} resultados`
+      } else {
+        counterEl.textContent = total === 1 ? "1 resultado" : `${total} resultados`
+      }
+      results.appendChild(counterEl)
       results.append(...finalResults.map((item, idx) => resultToHTML(item, idx)))
     }
 
-    scheduleSearchTrack(currentSearchTerm, finalResults.length)
+    scheduleSearchTrack(currentSearchTerm, total)
 
     if (finalResults.length === 0 && preview) {
       // no results, clear previous preview
@@ -561,9 +665,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       removeAllChildren(preview)
     } else if (finalResults.length > 0) {
       // focus on first result, then also dispatch preview immediately
-      const firstChild = results.firstElementChild as HTMLInputElement
-      setActiveResult(firstChild)
-      await displayPreview(firstChild)
+      const firstCard = results.querySelector(".result-card") as HTMLInputElement | null
+      setActiveResult(firstCard)
+      await displayPreview(firstCard)
     }
   }
 
@@ -623,12 +727,12 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         searchResults = await index.searchAsync({
           query: query,
           // return at least 10000 documents, so it is enough to filter them by tag (implemented in flexsearch)
-          limit: Math.max(numSearchResults, 10000),
+          limit: Math.max(candidatePoolLimit, 10000),
           index: ["title", "content"],
           tag: { tags: tag },
         })
         for (let searchResult of searchResults) {
-          searchResult.result = searchResult.result.slice(0, numSearchResults)
+          searchResult.result = searchResult.result.slice(0, candidatePoolLimit)
         }
         // set search type to basic and remove tag from term for proper highlightning and scroll
         searchType = "basic"
@@ -637,20 +741,20 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         // default search by tags index
         searchResults = await index.searchAsync({
           query: currentSearchTerm,
-          limit: numSearchResults,
+          limit: candidatePoolLimit,
           index: ["tags"],
         })
       }
     } else if (searchType === "basic") {
       const parsed = parseSearchQuery(currentSearchTerm)
       if (parsed.hasQuotes) {
-        // Exact phrase search (accent- and case-insensitive) across all indexed pages
+        // Exact phrase search (accent- and case-insensitive) across all indexed normative acts
         const normPhrases = parsed.phrases.map(normalizeForMatch)
         const normFree = parsed.freeTerms.map(normalizeForMatch)
-        const titleMatches: number[] = []
-        const contentMatches: number[] = []
+        const scoredExact: { id: number; score: number }[] = []
 
         idDataMap.forEach((slug, docId) => {
+          if (isExcludedSearchSlug(slug)) return
           const item = data[slug]
           const normTitle = normalizeForMatch(item.title ?? "")
           const normContent = normalizeForMatch(item.content ?? "")
@@ -659,23 +763,25 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
           const phrasesOk = normPhrases.every((ph) => combined.includes(ph))
           const freeOk = normFree.every((t) => combined.includes(t))
           if (phrasesOk && freeOk) {
-            if (normPhrases.some((ph) => normTitle.includes(ph))) {
-              titleMatches.push(docId)
-            } else {
-              contentMatches.push(docId)
-            }
+            const inTitle = normPhrases.some((ph) => normTitle.includes(ph))
+            scoredExact.push({
+              id: docId,
+              score: scoreLegalRelevance(item, parsed, inTitle),
+            })
           }
         })
 
-        const exactIds = [...titleMatches, ...contentMatches].slice(0, numSearchResults)
+        scoredExact.sort((a, b) => b.score - a.score || a.id - b.id)
+        const totalMatches = scoredExact.length
+        const exactIds = scoredExact.slice(0, numSearchResults).map((x) => x.id)
         const finalResults = exactIds.map((id) => formatForDisplay(currentSearchTerm, id))
-        await displayResults(finalResults)
+        await displayResults(finalResults, totalMatches)
         return
       }
 
       searchResults = await index.searchAsync({
         query: parsed.cleanQuery || currentSearchTerm,
-        limit: numSearchResults,
+        limit: candidatePoolLimit,
         index: ["title", "content"],
       })
     }
@@ -685,14 +791,30 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       return results.length === 0 ? [] : ([...results[0].result] as number[])
     }
 
-    // order titles ahead of content
+    const titleIdSet = new Set<number>(getByField("title"))
     const allIds: Set<number> = new Set([
-      ...getByField("title"),
+      ...titleIdSet,
       ...getByField("content"),
       ...getByField("tags"),
     ])
-    const finalResults = [...allIds].map((id) => formatForDisplay(currentSearchTerm, id))
-    await displayResults(finalResults)
+
+    const parsedForRank = parseSearchQuery(currentSearchTerm)
+    const ranked = [...allIds]
+      .filter((id) => {
+        const slug = idDataMap[id]
+        return Boolean(slug) && !isExcludedSearchSlug(slug)
+      })
+      .map((id) => ({
+        id,
+        score: scoreLegalRelevance(data[idDataMap[id]], parsedForRank, titleIdSet.has(id)),
+      }))
+
+    ranked.sort((a, b) => b.score - a.score || a.id - b.id)
+    const totalMatches = ranked.length
+    const finalResults = ranked
+      .slice(0, numSearchResults)
+      .map((x) => formatForDisplay(currentSearchTerm, x.id))
+    await displayResults(finalResults, totalMatches)
   }
 
   document.addEventListener("keydown", shortcutHandler)

@@ -35,7 +35,10 @@ export default ((userOpts?: Partial<SearchOptions>) => {
               autocomplete="off"
               class="search-bar"
               name="search"
-              type="text"
+              type="search"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-form-type="search"
               aria-label={searchPlaceholder}
               placeholder={searchPlaceholder}
             />

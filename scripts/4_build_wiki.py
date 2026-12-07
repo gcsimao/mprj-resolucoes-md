@@ -25,7 +25,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import yaml
 
@@ -112,7 +112,7 @@ YEAR_DOT_WORD_RE = re.compile(r"(\b(?:19|20)\d{2})\.([A-ZÀ-Ý][a-zà-ÿ]{2,})")
 
 # Padrões de nomes de arquivos PDF no portal MPRJ e CNMP
 MPRJ_GPGJ_PDF_RE = re.compile(
-    r"^(?:consolidado_|resolucao_(?:g?pgj_)?|res)0*(\d+)(?:[-_]([a-z]))?(?:_\d+)?\.pdf$",
+    r"^(?:consolidado_|resolu[cçaã]+o+_(?:g?pgj_)?|res)0*(\d+)(?:[-_]([a-z]))?(?:_\d+)?\.?pdf$",
     flags=re.IGNORECASE,
 )
 MPRJ_CONJ_PDF_RE = re.compile(
@@ -120,11 +120,11 @@ MPRJ_CONJ_PDF_RE = re.compile(
     flags=re.IGNORECASE,
 )
 CNMP_PDF_RES_RE = re.compile(
-    r"(?:resolu[cç][aã]o|resoluo|res)[-_ ]+(?:cnmp[-_ ]+)?(?:n[oº°]?[-_ ]*)?0*(\d{1,3})(?:[-_ /]+(\d{4}))?",
+    r"(?:resolu[cç][aã]o|resoluo|res)[-_. ]*(?:cnmp[-_. ]+)?(?:n[oº°]?[-_. ]*)?0*(\d{1,3})(?:[-_ ./]+(\d{2,4}))?",
     flags=re.IGNORECASE,
 )
 CNMP_PDF_CONJ_RE = re.compile(
-    r"resolu[cç][aã]o[-_ ]+conjunta[-_ ]+(?:[a-z-]+[-_ ]+)?(?:n[oº°]?[-_ ]*)?0*(\d{1,3})(?:[-_ /]+(\d{4}))?",
+    r"resolu[cç][aã]o[-_. ]+conjunta[-_. ]+(?:[a-z-]+[-_. ]+)?(?:n[oº°]?[-_. ]*)?0*(\d{1,3})(?:[-_ ./]+(\d{2,4}))?",
     flags=re.IGNORECASE,
 )
 
@@ -270,6 +270,295 @@ _HEADING_FORBIDDEN_START_RE = re.compile(
 )
 
 
+_HEADING_ACRONYMS: frozenset[str] = frozenset({
+    "MPRJ", "CNMP", "MP", "MPF", "PGJ", "GPGJ", "CGMP", "CSMP", "OECPJ",
+    "CAO", "CAOP", "CRAAI", "CEAF", "GAECO", "GAESF", "GAESP", "DRH", "DTI",
+    "SGMP", "STI", "CSI", "NAT", "GATE", "MGP", "SEI", "PIC", "IC", "PP",
+    "PA", "NF", "TAC", "ANPP", "ANPD", "PGEA", "IP", "IPM", "TCE", "TCU",
+    "STF", "STJ", "TRF", "TJRJ", "CNJ", "CPF", "CNPJ", "LGPD", "DOERJ",
+    "INSS", "SUS", "ECA", "VEP", "RJ", "CADG", "OAB", "PROCON", "PRE",
+    "PRESI", "CN", "CGJ", "PJE", "SNJ", "FUNEMP", "FEMP", "COAD", "CECOM",
+    "GSI", "GTE", "CORE", "NUC", "NUPIA", "SGP", "DGP", "DMP", "DG",
+})
+_ROMAN_NUMERAL_RE = re.compile(r"^(?:X{0,3})(?:IX|IV|V?I{0,3})$")
+_STRUCT_SEP_RE = re.compile(r"\s+[-–—]\s+")
+_TOKEN_PUNCT_RE = re.compile(r"^([^\wÀ-ÿ]*)([\wÀ-ÿ/.-]+?)([^\wÀ-ÿ]*)$")
+
+
+def normalize_heading_case(text: str) -> str:
+    """Converte headings legislativos em CAIXA ALTA para sentence case jurídico limpo,
+    uniformizando separadores estruturais (' — ') e preservando numerais romanos e siglas oficiais.
+    """
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    if not s:
+        return s
+
+    # Uniformiza separador estrutural (' - ' / ' – ' -> ' — ') em divisões legislativas (mistas ou caixa alta)
+    if re.match(r"^(?:T[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O|ANEXO)\b", s, flags=re.IGNORECASE):
+        s = _STRUCT_SEP_RE.sub(" — ", s)
+
+    alpha_chars = [ch for ch in s if ch.isalpha()]
+    if len(alpha_chars) < 3 or s != s.upper():
+        return s
+
+    if s in ("RESOLVE", "RESOLVEM"):
+        return s.capitalize()
+
+    tokens = s.split(" ")
+    out: list[str] = []
+    cap_next = True
+
+    for idx, tok in enumerate(tokens):
+        if tok in ("-", "–", "—"):
+            out.append("—")
+            cap_next = True
+            continue
+        if tok == ":":
+            out.append(":")
+            cap_next = True
+            continue
+
+        m = _TOKEN_PUNCT_RE.match(tok)
+        if not m:
+            out.append(tok)
+            continue
+
+        lead, core, trail = m.group(1), m.group(2), m.group(3)
+        next_tok = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        next_is_num = bool(re.match(r"^N\.?[º°O]\b", next_tok, flags=re.IGNORECASE))
+
+        parts = re.split(r"([/-])", core)
+        rebuilt_parts: list[str] = []
+        for p_idx, part in enumerate(parts):
+            if part in ("/", "-"):
+                rebuilt_parts.append(part)
+                continue
+            if not part:
+                continue
+            part_upper = part.upper()
+            if part_upper in _HEADING_ACRONYMS:
+                rebuilt_parts.append(part_upper)
+                if p_idx == 0:
+                    cap_next = False
+            elif part_upper and _ROMAN_NUMERAL_RE.fullmatch(part_upper):
+                rebuilt_parts.append(part_upper)
+                if p_idx == 0:
+                    cap_next = False
+            elif part_upper in ("Nº", "N.º", "N°", "N.°"):
+                rebuilt_parts.append("nº")
+                if p_idx == 0:
+                    cap_next = False
+            elif part_upper in ("RESOLUÇÃO", "RESOLUÇÕES") and next_is_num:
+                rebuilt_parts.append(part.capitalize())
+                if p_idx == 0:
+                    cap_next = False
+            elif cap_next and p_idx == 0:
+                rebuilt_parts.append(part.capitalize())
+                cap_next = False
+            else:
+                rebuilt_parts.append(part.lower())
+
+        out.append(f"{lead}{''.join(rebuilt_parts)}{trail}")
+        if trail.endswith(":"):
+            cap_next = True
+
+    return " ".join(out)
+
+
+_TITLE_ASTERISK_RE = re.compile(r"^(.*?)(?:\s*(?:\(\*\)|\*+))$")
+_TITLE_FN_LINE_RE = re.compile(
+    r"^(?:~~)?(?:_)?(?:\[)?(?:\(\*\)|\\?\*(?!\*))\s*"
+    r"(?:Republicad|Retific|Omitid|Texto|Publicad|Ementa|Alterad|Revogad|Vide|Nota|Compilad|Consolid|Anexo|Errata)",
+    flags=re.IGNORECASE,
+)
+
+
+def extract_title_asterisk_footnote(
+    callout_title: str,
+    body: str,
+) -> tuple[str, str | None, str | None, str]:
+    """Se callout_title termina com '*' ou '(*)' e há nota correspondente no corpo,
+    extrai a nota (removendo-a do fluxo bruto) e retorna (titulo_base, note_html, note_plain, body_limpo).
+    Caso não exista nota correspondente, preserva o título original sem gerar âncora quebrada.
+    """
+    m_title = _TITLE_ASTERISK_RE.match((callout_title or "").strip())
+    if not m_title or not body:
+        return callout_title, None, None, body
+
+    title_base = m_title.group(1).rstrip()
+    paragraphs = re.split(r"\n{2,}", body.strip())
+
+    found_p_idx: int | None = None
+    found_l_start: int | None = None
+    found_l_end: int | None = None
+
+    for p_idx in range(len(paragraphs) - 1, -1, -1):
+        lines = paragraphs[p_idx].splitlines()
+        for l_idx, ln in enumerate(lines):
+            if _TITLE_FN_LINE_RE.match(ln.strip()):
+                end_idx = l_idx + 1
+                while end_idx < len(lines):
+                    nxt = lines[end_idx].strip()
+                    if not nxt:
+                        break
+                    if re.match(r"^(?:_?\d+\s|#{1,6}\s|\*\*Art\.|\*\*CONSIDERANDO|\*\*R\s*E\s*S)", nxt, flags=re.IGNORECASE):
+                        break
+                    end_idx += 1
+                found_p_idx = p_idx
+                found_l_start = l_idx
+                found_l_end = end_idx
+                break
+        if found_p_idx is not None:
+            break
+
+    if found_p_idx is None or found_l_start is None or found_l_end is None:
+        return callout_title, None, None, body
+
+    orig_lines = paragraphs[found_p_idx].splitlines()
+    note_raw = "\n".join(orig_lines[found_l_start:found_l_end]).strip()
+    remaining_lines = orig_lines[:found_l_start] + orig_lines[found_l_end:]
+    if any(ln.strip() for ln in remaining_lines):
+        paragraphs[found_p_idx] = "\n".join(remaining_lines).strip()
+    else:
+        paragraphs.pop(found_p_idx)
+
+    # Limpa envoltórios de tachado/itálico e o asterisco inicial (inclusive dentro de link Markdown _[* ...](url)_)
+    note_md = merge_split_same_url_links(note_raw, Counter())
+    note_md = re.sub(r"\s*\n\s*", " ", note_md).strip()
+    note_md = note_md.replace("↗️", "").replace("↗", "")
+
+    # Remove envoltórios externos ~~...~~ e _..._ preservando links internos
+    for _ in range(3):
+        if note_md.startswith("~~") and note_md.endswith("~~") and len(note_md) > 4:
+            note_md = note_md[2:-2].strip()
+        if note_md.startswith("_") and note_md.endswith("_") and len(note_md) > 2:
+            note_md = note_md[1:-1].strip()
+    # Remove eventuais '_' soltos no início/fim de segmentos adjacentes a links (ex.: '_[...](url)_ _[...](url)_')
+    note_md = re.sub(r"(?:^|(?<=\s))_(?=\[)", "", note_md)
+    note_md = re.sub(r"(?<=\))_(?=\s|$)", "", note_md)
+    note_md = re.sub(r"^\[(?:\(\*\)|\\?\*)\s*", "[", note_md)
+    note_md = re.sub(r"^(?:\(\*\)|\\?\*)\s*", "", note_md).strip()
+
+    note_html = md_inline_to_html(note_md)
+    note_plain = MD_LINK_RE.sub(r"\1", note_md)
+    note_plain = re.sub(r"[*_~`]+", "", note_plain)
+    note_plain = re.sub(r"\s+", " ", note_plain).strip()
+
+    if not note_plain:
+        return callout_title, None, None, body
+
+    return title_base, note_html, note_plain, "\n\n".join(paragraphs)
+
+
+_PDF_PAGE_HEADER_RE = re.compile(
+    r"^(?:~~)?(?:\*\*)?RESOLU[ÇC][ÃA]O\b.+\b\d+\s*/\s*\d+\s*(?:\*\*)?(?:~~)?$",
+    flags=re.IGNORECASE,
+)
+_NEW_DEVICE_OR_BLOCK_RE = re.compile(
+    r"^(?:~~)?(?:[_*]{0,3})(?:"
+    r"Art\.?\s*\d"
+    r"|Artigo\s+\d"
+    r"|§\s*\d"
+    r"|Par[áa]grafo\s+[úu]nico\b"
+    r"|CONSIDERANDO\b"
+    r"|R\s*E\s*S\s*O\s*L\s*V\s*E"
+    r"|RESOLU[ÇC][ÃA]O\b"
+    r"|T[ÍI]TULO\s+(?:[IVXLCDM]+|\d+[º°]?|[ÚU]NICO)\b"
+    r"|CAP[ÍI]TULO\s+(?:[IVXLCDM]+|\d+[º°]?|[ÚU]NICO)\b"
+    r"|SE[ÇC][ÃA]O\s+(?:[IVXLCDM]+|\d+[º°]?|[ÚU]NICO)\b"
+    r"|SUBSE[ÇC][ÃA]O\s+(?:[IVXLCDM]+|\d+[º°]?|[ÚU]NICO)\b"
+    r"|ANEXO\b"
+    r"|DISPOSI[ÇC][ÕO]ES\b"
+    r"|[IVXLCDM]+\s*[-–—.)]\s+"
+    r"|\d+\s*[-–—.)]\s+"
+    r"|[a-z]\s*\)\s+"
+    r"|Bras[íi]lia\s*,"
+    r"|Rio\s+de\s+Janeiro\s*,"
+    r"|Presidente\s+do\s+Conselho\b"
+    r"|Procurador(?:-|\s+)Geral\b"
+    r"|Corregedor(?:-|\s+)Geral\b"
+    r"|Secret[áa]rio(?:-|\s+)Geral\b"
+    r"|Vers[ãa]o\s+compilada\b"
+    r"|(?:\[)?(?:\(\*\)|\\?\*(?!\*))"
+    r"|\d+\s+Ementa\b"
+    r"|\d+\s+Erro\s+material\b"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_pdf_page_headers(body: str, stats: Counter[str]) -> str:
+    """Remove cabeçalhos/rodapés de paginação de PDFs (ex.: 'RESOLUÇÃO Nº 174, DE 4 DE JULHO DE 2017. 2/6')."""
+    if not body:
+        return body
+    out_lines: list[str] = []
+    for ln in body.splitlines():
+        if _PDF_PAGE_HEADER_RE.match(ln.strip()):
+            stats["pdf_page_headers_removed"] += 1
+            continue
+        out_lines.append(ln)
+    return "\n".join(out_lines)
+
+
+def _is_non_mergeable_prev(para: str) -> bool:
+    s = para.strip()
+    if not s or s.startswith((">", "#", "|", "- ", "* ", "<!--", "<div", "<aside", "<section", "<table", "---")):
+        return True
+    plain, _ = _strip_outer_md_emphasis(MD_LINK_RE.sub(r"\1", s))
+    if not plain:
+        return True
+    # Não mescla cabeçalhos curtos em caixa alta, títulos ou divisões estruturais
+    alpha = [c for c in plain if c.isalpha()]
+    if len(plain) <= 100 and len(alpha) >= 3 and plain == plain.upper():
+        return True
+    if (
+        _TITULO_HEADING_RE.match(plain)
+        or _CAPITULO_HEADING_RE.match(plain)
+        or _SECAO_HEADING_RE.match(plain)
+        or _SUBSECAO_HEADING_RE.match(plain)
+        or _ANEXO_HEADING_RE.match(plain)
+        or _RESOLVE_HEADING_RE.match(plain)
+        or re.match(r"^(?:RESOLU[ÇC][ÃA]O|Vers[ãa]o\s+compilada|Bras[íi]lia,|Rio\s+de\s+Janeiro,)\b", plain, flags=re.I)
+    ):
+        return True
+    # Se termina com pontuação de fim de sentença/bloco, não mescla
+    if plain.endswith((".", ":", ";", "!", "?", "”", '"', "»", ")")):
+        return True
+    return False
+
+
+def rejoin_broken_pdf_paragraphs(body: str, stats: Counter[str]) -> str:
+    """Reagrupa parágrafos quebrados no meio da frase pelo pymupdf4llm (muito comum em PDFs do CNMP),
+    preservando rigorosamente artigos, parágrafos, incisos, alíneas, headings, listas, tabelas e assinaturas.
+    """
+    if not body or not body.strip():
+        return body
+
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", body.strip()) if p.strip()]
+    if len(paragraphs) < 2:
+        return body
+
+    merged: list[str] = [paragraphs[0]]
+    for curr in paragraphs[1:]:
+        prev = merged[-1]
+        if (
+            not _is_non_mergeable_prev(prev)
+            and not curr.startswith((">", "#", "|", "- ", "* ", "<!--", "<div", "<aside", "<section", "<table", "---"))
+            and not _NEW_DEVICE_OR_BLOCK_RE.match(curr)
+        ):
+            curr_plain, _ = _strip_outer_md_emphasis(MD_LINK_RE.sub(r"\1", curr))
+            curr_alpha = [c for c in curr_plain if c.isalpha()]
+            curr_is_allcaps_heading = len(curr_plain) <= 95 and len(curr_alpha) >= 3 and curr_plain == curr_plain.upper()
+            if not curr_is_allcaps_heading:
+                # Une sem espaço se prev termina em hífen de hifenização (raro) ou com 1 espaço normal
+                merged[-1] = f"{prev.rstrip()} {curr.lstrip()}"
+                stats["broken_paragraphs_rejoined"] += 1
+                continue
+        merged.append(curr)
+
+    return "\n\n".join(merged)
+
+
 def _strip_outer_md_emphasis(line: str) -> tuple[str, bool]:
     """Remove envoltórios externos **...**, *...*, _..._, ~~...~~ preservando detecção de negrito puro."""
     s = line.strip()
@@ -317,7 +606,9 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
     paragraphs = re.split(r"\n{2,}", body.strip())
     out_paragraphs: list[str] = []
     seen_resolve_or_struct = False
+    seen_titulo = False
     inside_chapter_or_title = False
+    last_struct_level = 2
 
     existing_h_re = re.compile(r"^(#{1,6})\s+(.+)$")
 
@@ -342,10 +633,11 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
                 out_paragraphs.append(h_body)
                 continue
             # Nunca permite segundo H1 no corpo (rebaixa para H2 se for título legítimo curto)
+            h_norm = normalize_heading_case(h_plain)
             if len(hashes) == 1:
-                out_paragraphs.append(f"## {h_body}")
+                out_paragraphs.append(f"## {h_norm}")
                 continue
-            out_paragraphs.append(para)
+            out_paragraphs.append(f"{hashes} {h_norm}")
             continue
 
         if "\n" in stripped:
@@ -368,7 +660,7 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
         # 1. RESOLVE / RESOLVEM (inclusive espaçado: 'R E S O L V E')
         m_res = _RESOLVE_HEADING_RE.match(plain)
         if m_res:
-            label = "RESOLVEM" if m_res.group("m") else "RESOLVE"
+            label = "Resolvem" if m_res.group("m") else "Resolve"
             out_paragraphs.append(f"## {label}")
             seen_resolve_or_struct = True
             stats["headings_promoted"] += 1
@@ -381,11 +673,23 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
 
         # 2. Divisões legislativas estruturais: TÍTULO, CAPÍTULO, SEÇÃO, SUBSEÇÃO, ANEXO
         is_struct_clean = not (plain.endswith(".") and len(plain) > 55)
-        if is_struct_clean and (_TITULO_HEADING_RE.match(plain) or _CAPITULO_HEADING_RE.match(plain)):
-            title_clean = plain.rstrip(".").strip()
+        if is_struct_clean and _TITULO_HEADING_RE.match(plain):
+            title_clean = normalize_heading_case(plain.rstrip(".").strip())
             out_paragraphs.append(f"## {title_clean}")
             seen_resolve_or_struct = True
+            seen_titulo = True
             inside_chapter_or_title = True
+            last_struct_level = 2
+            stats["headings_promoted"] += 1
+            continue
+
+        if is_struct_clean and _CAPITULO_HEADING_RE.match(plain):
+            title_clean = normalize_heading_case(plain.rstrip(".").strip())
+            lvl_num = 3 if seen_titulo else 2
+            out_paragraphs.append(f"{'#' * lvl_num} {title_clean}")
+            seen_resolve_or_struct = True
+            inside_chapter_or_title = True
+            last_struct_level = lvl_num
             stats["headings_promoted"] += 1
             continue
 
@@ -394,25 +698,29 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
             alpha_chars = [ch for ch in plain if ch.isalpha()]
             is_upper = bool(alpha_chars) and plain == plain.upper()
             if is_pure_bold or is_upper:
-                title_clean = plain.rstrip(".").strip()
+                title_clean = normalize_heading_case(plain.rstrip(".").strip())
                 out_paragraphs.append(f"## {title_clean}")
                 seen_resolve_or_struct = True
+                seen_titulo = False
                 inside_chapter_or_title = False
+                last_struct_level = 2
                 stats["headings_promoted"] += 1
                 continue
 
         if is_struct_clean and _SUBSECAO_HEADING_RE.match(plain):
-            title_clean = plain.rstrip(".").strip()
-            out_paragraphs.append(f"### {title_clean}")
+            title_clean = normalize_heading_case(plain.rstrip(".").strip())
+            lvl_num = 4 if last_struct_level >= 3 else 3
+            out_paragraphs.append(f"{'#' * lvl_num} {title_clean}")
             seen_resolve_or_struct = True
             stats["headings_promoted"] += 1
             continue
 
         if is_struct_clean and _SECAO_HEADING_RE.match(plain):
-            title_clean = plain.rstrip(".").strip()
-            lvl = "###" if inside_chapter_or_title else "##"
-            out_paragraphs.append(f"{lvl} {title_clean}")
+            title_clean = normalize_heading_case(plain.rstrip(".").strip())
+            lvl_num = 4 if last_struct_level >= 3 else (3 if inside_chapter_or_title else 2)
+            out_paragraphs.append(f"{'#' * lvl_num} {title_clean}")
             seen_resolve_or_struct = True
+            last_struct_level = lvl_num
             stats["headings_promoted"] += 1
             continue
 
@@ -423,8 +731,8 @@ def promote_legislative_headings(body: str, stats: Counter[str]) -> str:
             is_upper = len(alpha_chars) >= 4 and plain == plain.upper()
             if (is_pure_bold or is_upper) and _THEMATIC_HEADING_RE.match(plain):
                 if not re.search(r"\bArt\.?\s*\d|§", plain, flags=re.IGNORECASE):
-                    lvl = "###" if inside_chapter_or_title else "##"
-                    out_paragraphs.append(f"{lvl} {plain}")
+                    lvl_num = 4 if last_struct_level >= 3 else (3 if inside_chapter_or_title else 2)
+                    out_paragraphs.append(f"{'#' * lvl_num} {normalize_heading_case(plain)}")
                     stats["headings_promoted"] += 1
                     continue
 
@@ -446,15 +754,30 @@ def parse_year_token(yr: str | None) -> int | None:
     return None
 
 
-def status_pill_html(status: str, short: bool = False, count: int | None = None) -> str:
+def status_pill_html(
+    status: str,
+    short: bool = False,
+    count: int | None = None,
+    href: str | None = None,
+    title: str | None = None,
+) -> str:
     key = (status or "vigente").strip().lower()
     if key not in STATUS_LABELS_SHORT:
         key = "vigente"
     label = STATUS_LABELS_SHORT[key] if short else STATUS_LABELS_LONG[key]
+    inner = label
     if count is not None:
         formatted = f"{count:,}".replace(",", ".")
-        return f'<span class="res-status-badge res-status-{key}">{label} <span class="res-status-count">{formatted}</span></span>'
-    return f'<span class="res-status-badge res-status-{key}">{label}</span>'
+        inner = f'{label} <span class="res-status-count">{formatted}</span>'
+    if href:
+        tip = title or f"Filtrar atos com status {STATUS_LABELS_SHORT[key]}"
+        return (
+            f'<a href="{html.escape(href, quote=True)}" '
+            f'class="internal res-status-badge res-status-{key} mgp-status-pill-link" '
+            f'data-slug="tags/status/{html.escape(key, quote=True)}" '
+            f'title="{html.escape(tip, quote=True)}">{inner}</a>'
+        )
+    return f'<span class="res-status-badge res-status-{key}">{inner}</span>'
 
 
 def url_path_key(url: str) -> str:
@@ -590,7 +913,9 @@ class WikiLinkResolver:
             return self.url_to_doc[pkey]
 
         if "mprj.mp.br/documents/" in low:
-            fname = pkey.rsplit("/", 1)[-1]
+            # Alguns links do Liferay trazem UUID após '.pdf/' (ex.: '.../consolidado_2375.pdf/bd2f6fc6-...')
+            m_pdf_seg = re.search(r"/([^/]+\.?pdf)(?:/|$)", pkey, flags=re.IGNORECASE)
+            fname = m_pdf_seg.group(1) if m_pdf_seg else pkey.rsplit("/", 1)[-1]
             mc = MPRJ_CONJ_PDF_RE.match(fname)
             if mc:
                 norm_num = normalize_numero(mc.group(1))
@@ -602,14 +927,20 @@ class WikiLinkResolver:
             return None
 
         if "cnmp.mp.br/" in low:
-            m_norma = re.search(r"/atos-e-normas/norma/(\d+)", low)
+            m_norma = re.search(r"/atos-e-normas(?:-busca)?/norma/(\d+)", low)
             if m_norma and m_norma.group(1) in self.cnmp_by_id:
                 return self.cnmp_by_id[m_norma.group(1)]
-            fname = pkey.rsplit("/", 1)[-1]
+            fname = unquote(pkey.rsplit("/", 1)[-1])
             if fname.endswith(".pdf"):
                 mc = CNMP_PDF_CONJ_RE.search(fname)
                 if mc:
                     return self.resolve_cnmp(normalize_numero(mc.group(1)), parse_year_token(mc.group(2)), is_conjunta=True)
+                # Portal antigo do CNMP (Joomla) acrescentava sufixo '1'/'2' em arquivos revisados com 3 dígitos (ex.: 0891.pdf, 0671_Versão_atualizada.pdf, 0812novo.pdf)
+                m_joomla = re.search(r"(?:resolu[cç][aã]o|resoluo|res)[-_. ]+(?:cnmp[-_. ]+)?0(\d{2})[12](?:[^0-9].*)?\.pdf$", fname, flags=re.IGNORECASE)
+                if m_joomla:
+                    res_j = self.resolve_cnmp(normalize_numero(m_joomla.group(1)), None, is_conjunta=False)
+                    if res_j:
+                        return res_j
                 mr = CNMP_PDF_RES_RE.search(fname)
                 if mr:
                     return self.resolve_cnmp(normalize_numero(mr.group(1)), parse_year_token(mr.group(2)), is_conjunta=False)
@@ -693,6 +1024,18 @@ def trim_bleeding_link(
     if is_resolution_link:
         matches = list(RES_CIT_TRIM_RE.finditer(label))
         if not matches:
+            # Caso de item encadeado sem a palavra 'Resolução' (ex.: '174/2017 e 179/2017 do Conselho Nacional...')
+            m_chain = re.match(r"^\s*(?P<cit>(?P<num>[\d\.]+(?:-[A-Za-z])?)\s*/\s*\d{2,4})\b", label)
+            if m_chain and target_num:
+                tgt_digits = re.sub(r"\D", "", target_num).lstrip("0")
+                cnum = re.sub(r"\D", "", m_chain.group("num")).lstrip("0")
+                if cnum == tgt_digits:
+                    cit = m_chain.group("cit")
+                    prefix = label[: m_chain.start("cit")]
+                    suffix = label[m_chain.end("cit") :]
+                    if suffix.strip():
+                        stats["bleeding_links_trimmed"] += 1
+                    return f"{prefix}[{cit}]({target_url}){suffix}"
             # Se o link de resolução vazou em um fragmento longo sem 'Resolução' (ex.: 'de 6 de outubro..., Decreto nº 560'),
             # remove o link indevido mantendo o texto intacto (o auto-linker ligará a menção real de Resolução).
             if len(label) > 35 and not re.match(
@@ -716,6 +1059,21 @@ def trim_bleeding_link(
             chosen = matches[0]
     else:
         url_low = target_url.lower()
+        # Links externos do CNMP (ex.: Emenda Regimental ou ato fora da base) contendo citação de Resolução: recorta span-bleed
+        if "cnmp.mp.br/" in url_low:
+            res_matches = list(RES_CIT_TRIM_RE.finditer(label))
+            if res_matches:
+                chosen = res_matches[0]
+                prefix = label[: chosen.start()]
+                cit = label[chosen.start() : chosen.end()]
+                suffix = label[chosen.end() :]
+                if prefix.strip() or len(suffix.strip()) > 1:
+                    stats["bleeding_links_trimmed"] += 1
+                    if suffix.startswith(".") and len(suffix) > 1 and suffix[1].isalpha():
+                        suffix = ". " + suffix[1:]
+                    return f"{prefix}[{cit}]({target_url}){suffix}"
+                return f"[{label}]({target_url})"
+
         is_ext_law_url = any(
             tok in url_low
             for tok in (
@@ -900,13 +1258,33 @@ def rewrite_body_links_to_internal(
 
         return TEXT_MENTION_RE.sub(_replace_span, segment)
 
+    # Auto-linka caudas encadeadas logo após link de resolução CNMP (ex.: ' e 179/2017 do Conselho Nacional do Ministério Público')
+    _CNMP_TAIL_NUM_RE = re.compile(
+        r"(?P<sep>(?:,\s*|\s+e\s+))(?P<cit>(?P<num>\d{1,3})\s*/\s*(?P<yr>\d{4}))(?=\s*(?:,\s*\d{1,3}/\d{4}|\s+e\s+\d{1,3}/\d{4})*\s+d[oa]\s+(?:CNMP|Conselho\s+Nacional\s+do\s+Minist[ée]rio\s+P[úu]blico)\b)",
+        flags=re.IGNORECASE,
+    )
+
+    def _autolink_cnmp_tail(segment: str) -> str:
+        def _rep_tail(m: re.Match[str]) -> str:
+            num = normalize_numero(m.group("num"))
+            yr = parse_year_token(m.group("yr"))
+            tgt = resolver.resolve_cnmp(num, yr, is_conjunta=False)
+            if tgt and not _is_self(tgt):
+                stats["plaintext_autolinked"] += 1
+                if tgt["colecao"] != current_col:
+                    stats["cross_collection_links"] += 1
+                return f"{m.group('sep')}[{m.group('cit')}]({rel_wiki_link(from_dir, tgt['wiki_rel'])})"
+            return m.group(0)
+
+        return _CNMP_TAIL_NUM_RE.sub(_rep_tail, segment)
+
     tokens = MD_TOKEN_RE.split(step1)
     rebuilt_parts: list[str] = []
     for idx, tok in enumerate(tokens):
         if idx % 2 == 1:
             rebuilt_parts.append(tok)
         else:
-            rebuilt_parts.append(_autolink_plain_segment(tok))
+            rebuilt_parts.append(_autolink_cnmp_tail(_autolink_plain_segment(tok)))
 
     return "".join(rebuilt_parts)
 
@@ -1289,6 +1667,10 @@ def build_wiki_content() -> int:
         if col in ("gpgj", "conjuntas"):
             clean_body, had_detalhes, estruturas_links = extract_and_clean_detalhes_tail(clean_body, link_stats)
 
+        # Remove cabeçalhos/rodapés de página vazados de PDFs (ex.: 'RESOLUÇÃO Nº 174... 2/6') e reagrupa frases quebradas
+        clean_body = strip_pdf_page_headers(clean_body, link_stats)
+        clean_body = rejoin_broken_pdf_paragraphs(clean_body, link_stats)
+
         clean_body = rewrite_body_links_to_internal(
             body=clean_body,
             current_doc=doc,
@@ -1301,6 +1683,14 @@ def build_wiki_content() -> int:
             fallback_title=title.upper(),
             fallback_ementa=ementa,
         )
+
+        # Converte asterisco (*) no título em referência de nota de rodapé interativa quando houver nota correspondente
+        callout_title_base, title_fn_html, title_fn_plain, remaining_body = extract_title_asterisk_footnote(
+            callout_title=callout_title,
+            body=remaining_body,
+        )
+        if title_fn_html and title_fn_plain:
+            link_stats["title_footnotes_linked"] += 1
 
         # Monta classificação clicável (Área › Tema › Assunto) para atos do MPRJ (omitida no CNMP)
         classificacao_md = ""
@@ -1379,15 +1769,12 @@ def build_wiki_content() -> int:
         # Selo do acervo (canto superior esquerdo) + pílula-filtro de status clicável (canto superior direito)
         col_slug = slugify_tag(col)
         acervo_href = rel_wiki_link(from_dir, f"tags/acervo/{col_slug}.html")
-        num_br = format_numero_br(num) if num else slug
-        num_ano_lbl = f"{num_br}/{ano}" if num and ano.isdigit() else num_br
         if col == "gpgj":
-            acervo_badge_txt = f"GPGJ · Nº {num_ano_lbl}"
+            acervo_badge_txt = "GPGJ"
         elif col == "conjuntas":
-            acervo_badge_txt = f"Conjunta GPGJ/CGMP · Nº {num_ano_lbl}"
+            acervo_badge_txt = "Conjunta GPGJ/CGMP"
         else:
-            cnmp_short = "Conjunta CNMP" if "conjunt" in doc["tipo_ato"].lower() else "CNMP"
-            acervo_badge_txt = f"{cnmp_short} · Nº {num_ano_lbl}"
+            acervo_badge_txt = "Conjunta CNMP" if "conjunt" in doc["tipo_ato"].lower() else "CNMP"
 
         status_key = (status or "vigente").strip().lower()
         if status_key not in STATUS_LABELS_SHORT:
@@ -1406,12 +1793,12 @@ def build_wiki_content() -> int:
         if fonte_url:
             meta_row_parts.append(
                 f'<a href="{html.escape(fonte_url, quote=True)}" class="external" target="_blank" rel="noopener noreferrer">'
-                f"{html.escape(tipo_versao)} ↗</a>"
+                f"{html.escape(tipo_versao)}</a>"
             )
         if detail_url and detail_url != fonte_url:
             meta_row_parts.append(
                 f'<a href="{html.escape(detail_url, quote=True)}" class="external" target="_blank" rel="noopener noreferrer">'
-                f"Portal CNMP ↗</a>"
+                f"Portal CNMP</a>"
             )
 
         meta_sep = '<span class="mgp-norma-meta-sep" aria-hidden="true">|</span>'
@@ -1427,13 +1814,24 @@ def build_wiki_content() -> int:
                 "</div>"
             )
 
+        if title_fn_html and title_fn_plain:
+            tip_attr = html.escape(title_fn_plain, quote=True)
+            aria_attr = html.escape(f"Nota sobre o título: {title_fn_plain}", quote=True)
+            title_inner_html = (
+                f"{html.escape(callout_title_base)}"
+                f'<a href="#nota-titulo" id="ref-nota-titulo" class="mgp-title-fn-ref" '
+                f'data-tooltip="{tip_attr}" aria-label="{aria_attr}"><sup>*</sup></a>'
+            )
+        else:
+            title_inner_html = html.escape(callout_title)
+
         header_html_lines = [
             f'<div class="mgp-norma-header is-status-{status_key}">',
             '  <div class="mgp-norma-header-top">',
             f'    <a href="{html.escape(acervo_href, quote=True)}" class="internal mgp-norma-acervo-badge" data-slug="tags/acervo/{html.escape(col_slug, quote=True)}" title="Filtrar atos deste acervo">{html.escape(acervo_badge_txt)}</a>',
             f'    <a href="{html.escape(status_href, quote=True)}" class="internal res-status-badge res-status-{status_key} mgp-status-pill-link" data-slug="tags/status/{html.escape(status_slug, quote=True)}" title="{html.escape(pill_title, quote=True)}">{html.escape(pill_label)}</a>',
             "  </div>",
-            f'  <h1 class="mgp-norma-title">{html.escape(callout_title)}</h1>',
+            f'  <h1 class="mgp-norma-title">{title_inner_html}</h1>',
         ]
         if ementa_display:
             header_html_lines.append(f'  <p class="mgp-norma-ementa">{md_inline_to_html(ementa_display)}</p>')
@@ -1473,6 +1871,19 @@ def build_wiki_content() -> int:
         # Promove divisões legislativas seguras (RESOLVE, CAPÍTULO, SEÇÃO, DO PROCEDIMENTO...) para o TOC
         if remaining_body:
             parts.append(promote_legislative_headings(remaining_body, link_stats))
+
+        # Nota de rodapé do asterisco (*) no título, antes de Detalhes do Ato Normativo
+        if title_fn_html:
+            parts.append(
+                '<aside id="nota-titulo" class="mgp-title-fn-box" role="note">'
+                '<span class="mgp-title-fn-mark" aria-hidden="true">*</span> '
+                f'<span class="mgp-title-fn-text">{title_fn_html}</span> '
+                '<a href="#ref-nota-titulo" class="mgp-title-fn-back" title="Voltar ao título" aria-label="Voltar ao título">'
+                '<svg class="mgp-title-fn-back-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+                '<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'
+                "</svg></a>"
+                "</aside>"
+            )
 
         # Bloco colapsável inferior: 'Detalhes do Ato Normativo' (sem slug nem SHA-256)
         det_lines = ["> [!abstract]- Expandir ficha técnica e relações normativas"]
@@ -1780,13 +2191,13 @@ def build_wiki_content() -> int:
         "## Panorama do Acervo",
         "",
         f"- **Total de atos normativos:** **{len(all_docs_ordered)}** em 3 acervos oficiais integrados",
-        f"- **Situação geral:** {status_pill_html('vigente', short=True, count=status_counter['vigente'])}"
+        f"- **Situação geral:** {status_pill_html('vigente', short=True, count=status_counter['vigente'], href='./tags/status/vigente.html', title='Filtrar atos com status Vigente')}"
         f'<span class="res-status-sep" aria-hidden="true">|</span>'
-        f"{status_pill_html('alterada', short=True, count=status_counter['alterada'])}"
+        f"{status_pill_html('alterada', short=True, count=status_counter['alterada'], href='./tags/status/alterada.html', title='Filtrar atos com status Alterada')}"
         f'<span class="res-status-sep" aria-hidden="true">|</span>'
-        f"{status_pill_html('exaurida', short=True, count=status_counter['exaurida'])}"
+        f"{status_pill_html('exaurida', short=True, count=status_counter['exaurida'], href='./tags/status/exaurida.html', title='Filtrar atos com status Exaurida')}"
         f'<span class="res-status-sep" aria-hidden="true">|</span>'
-        f"{status_pill_html('revogada', short=True, count=status_counter['revogada'])}",
+        f"{status_pill_html('revogada', short=True, count=status_counter['revogada'], href='./tags/status/revogada.html', title='Filtrar atos com status Revogada')}",
         f"- **Grafo normativo:** **{total_alt}** alterações e **{total_rev}** revogações mapeadas bidirecionalmente (+ **{link_stats['pdf_links_converted'] + link_stats['plaintext_autolinked']}** remissões internas navegáveis, incluindo **{link_stats['cross_collection_links']}** links cruzados entre acervos)",
         "- **Busca e Assistente IA:** use a busca na lateral esquerda (`Ctrl+K`) ou o botão **Assistente IA** no canto inferior direito (com sua própria chave de API).",
         "",
@@ -1845,7 +2256,8 @@ def build_wiki_content() -> int:
         f"links cruzados={link_stats['cross_collection_links']}, links mesclados={link_stats['split_links_merged']}, "
         f"vazamentos aparados={link_stats['bleeding_links_trimmed']}, vazamentos limpos={link_stats['bleeding_links_unwrapped']}, "
         f"autorreferências limpas={link_stats['self_links_unwrapped']}, detalhes reconstruídos={link_stats['detalhes_reconstructed']}, "
-        f"headings promovidos={link_stats['headings_promoted']}, temas={len(by_tema_global)}.",
+        f"headings promovidos={link_stats['headings_promoted']}, notas de título={link_stats['title_footnotes_linked']}, "
+        f"cabeçalhos PDF removidos={link_stats['pdf_page_headers_removed']}, parágrafos reagrupados={link_stats['broken_paragraphs_rejoined']}, temas={len(by_tema_global)}.",
         flush=True,
     )
     return 0
