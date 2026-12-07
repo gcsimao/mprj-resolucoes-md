@@ -5,6 +5,7 @@ interface AiIndexItem {
   tipo_ato?: string
   numero: string
   ano: number | null
+  data_publicacao?: string
   titulo: string
   status: string
   area: string
@@ -143,6 +144,41 @@ function getActOriginLabel(item: AiIndexItem): string {
   if (item.colecao === "conjuntas") return "Resolução Conjunta GPGJ/CGMP"
   if (item.colecao === "cnmp") return "Resolução CNMP"
   return "Resolução GPGJ"
+}
+
+function formatPublicationDateBr(raw?: string | null): string {
+  const s = (raw || "").trim()
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s
+  return ""
+}
+
+function formatNormRelations(item: AiIndexItem): string {
+  const parts: string[] = []
+  if (item.altera?.length) parts.push(`Altera: ${item.altera.join(", ")}`)
+  if (item.alterada_por?.length) parts.push(`Alterada por: ${item.alterada_por.join(", ")}`)
+  if (item.revoga?.length) parts.push(`Revoga: ${item.revoga.join(", ")}`)
+  if (item.revogada_por?.length) parts.push(`Revogada por: ${item.revogada_por.join(", ")}`)
+  return parts.join(" | ")
+}
+
+function buildNormMetadataLines(item: AiIndexItem): string {
+  const originLabel = getActOriginLabel(item)
+  const pubDateBr = formatPublicationDateBr(item.data_publicacao)
+  const relations = formatNormRelations(item)
+  const clf = [item.area, item.tema, item.assunto].filter(Boolean).join(" › ") || "-"
+  const lines = [
+    `### [${originLabel}] ${item.titulo}`,
+    `- Coleção / Tipo do ato: ${originLabel} (coleção: ${item.colecao})`,
+    `- Link interno: [${item.titulo}](${item.slug}.html)`,
+    `- Status de vigência: ${item.status}`,
+  ]
+  if (pubDateBr) lines.push(`- Data de publicação: ${pubDateBr}`)
+  if (relations) lines.push(`- Relações normativas: ${relations}`)
+  lines.push(`- Classificação (Área › Tema › Assunto): ${clf}`)
+  lines.push(`- Ementa: ${item.ementa}`)
+  return lines.join("\n")
 }
 
 function getShortCollectionBadge(item: { tipo_ato?: string; colecao?: string }): string {
@@ -1059,7 +1095,7 @@ function isNormativeSlug(rawSlug: string): boolean {
   return true
 }
 
-function extractCurrentPageArticleText(maxChars = 8000): string {
+function extractCurrentPageArticleText(maxChars = 14000): string {
   const article = document.querySelector("article")
   if (!article) return ""
   const text = (article.textContent || "").replace(/\s+/g, " ").trim()
@@ -1743,33 +1779,43 @@ function initAiChat() {
         return
       }
 
-      const topFullTargets = filteredPrimary.slice(0, currentItem ? 3 : 4)
+      const CURRENT_PAGE_MAX_CHARS = 14000
+      const TOP_PRIMARY_FULL_COUNT = 2
+      const TOP_PRIMARY_MAX_CHARS = 14000
+      const MID_PRIMARY_FULL_COUNT = 5
+      const MID_PRIMARY_MAX_CHARS = 4500
+      const RELATED_EXCERTO_MAX_CHARS = 260
+      const MAX_TOTAL_CONTEXT_CHARS = 54000
+
+      const topFullTargets = filteredPrimary.slice(0, MID_PRIMARY_FULL_COUNT)
       const fullTexts = await Promise.all(
-        topFullTargets.map((item) => fetchFullArticleText(baseDir, item.slug, 4500)),
+        topFullTargets.map((item, idxTarget) =>
+          fetchFullArticleText(
+            baseDir,
+            item.slug,
+            idxTarget < TOP_PRIMARY_FULL_COUNT ? TOP_PRIMARY_MAX_CHARS : MID_PRIMARY_MAX_CHARS,
+          ),
+        ),
       )
 
       const contextBlocks: string[] = []
+      let totalContextChars = 0
+      const pushContextBlock = (block: string) => {
+        contextBlocks.push(block)
+        totalContextChars += block.length + 2
+      }
 
       // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
       if (useCurrentPage) {
-        const liveText = extractCurrentPageArticleText(8000)
+        const liveText = extractCurrentPageArticleText(CURRENT_PAGE_MAX_CHARS)
         if (currentItem) {
-          const originLabel = getActOriginLabel(currentItem)
-          const altBy = currentItem.alterada_por.length ? ` | Alterada por: ${currentItem.alterada_por.join(", ")}` : ""
-          const revBy = currentItem.revogada_por.length ? ` | Revogada por: ${currentItem.revogada_por.join(", ")}` : ""
-          const clf = [currentItem.area, currentItem.tema, currentItem.assunto].filter(Boolean).join(" › ") || "-"
-          contextBlocks.push(
+          pushContextBlock(
             `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
-              `### [${originLabel}] ${currentItem.titulo}\n` +
-              `- Acervo / Origem: ${originLabel} (coleção: ${currentItem.colecao})\n` +
-              `- Link interno: [${currentItem.titulo}](${currentItem.slug}.html)\n` +
-              `- Status de vigência: ${currentItem.status}${altBy}${revBy}\n` +
-              `- Classificação (Área › Tema › Assunto): ${clf}\n` +
-              `- Ementa: ${currentItem.ementa}\n` +
+              `${buildNormMetadataLines(currentItem)}\n` +
               `- Texto integral da página aberta: ${liveText || currentItem.excerto}`,
           )
         } else if (liveText) {
-          contextBlocks.push(
+          pushContextBlock(
             `## PÁGINA ATUALMENTE ABERTA NA TELA PELO USUÁRIO\n` +
               `### ${currentTitle || currentSlug}\n` +
               `- Link interno: [${currentTitle || currentSlug}](${currentSlug}.html)\n` +
@@ -1778,43 +1824,72 @@ function initAiChat() {
         }
       }
 
-      // 2. Injeta as normas recuperadas pela busca
-      filteredPrimary.forEach((item, i) => {
-        const fullTxt = i < fullTexts.length && fullTexts[i] ? fullTexts[i] : item.excerto
-        const originLabel = getActOriginLabel(item)
-        const altBy = item.alterada_por.length ? ` | Alterada por: ${item.alterada_por.join(", ")}` : ""
-        const revBy = item.revogada_por.length ? ` | Revogada por: ${item.revogada_por.join(", ")}` : ""
-        const clf = [item.area, item.tema, item.assunto].filter(Boolean).join(" › ") || "-"
-        contextBlocks.push(
-          `### [${originLabel}] ${item.titulo}\n` +
-            `- Acervo / Origem: ${originLabel} (coleção: ${item.colecao})\n` +
-            `- Link interno: [${item.titulo}](${item.slug}.html)\n` +
-            `- Status de vigência: ${item.status}${altBy}${revBy}\n` +
-            `- Classificação (Área › Tema › Assunto): ${clf}\n` +
-            `- Ementa: ${item.ementa}\n` +
-            `- Texto: ${fullTxt}`,
-        )
-      })
+      // 2. Injeta as normas recuperadas pela busca (orçamento escalonado com teto global seguro)
+      const relatedReserve = allRelated.length > 0 ? 3500 : 0
+      for (let i = 0; i < filteredPrimary.length; i++) {
+        const item = filteredPrimary[i]
+        const metaHeader = buildNormMetadataLines(item)
+        const budgetCeiling =
+          i < TOP_PRIMARY_FULL_COUNT ? MAX_TOTAL_CONTEXT_CHARS - 2000 : MAX_TOTAL_CONTEXT_CHARS - relatedReserve
+        const availableForBody = budgetCeiling - totalContextChars - metaHeader.length - 16
 
-      if (allRelated.length > 0) {
-        contextBlocks.push("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
+        if (availableForBody <= 0) {
+          if (totalContextChars + metaHeader.length < budgetCeiling) {
+            pushContextBlock(metaHeader)
+          }
+          continue
+        }
+
+        let bodyTxt = i < fullTexts.length && fullTexts[i] ? fullTexts[i] : item.excerto
+        if (bodyTxt.length > availableForBody) {
+          bodyTxt = bodyTxt.slice(0, availableForBody).trimEnd() + "… [texto truncado pelo limite de contexto]"
+        }
+        pushContextBlock(`${metaHeader}\n- Texto: ${bodyTxt}`)
+      }
+
+      // 3. Injeta normas relacionadas (metadados completos + ementa + excerto curto quando couber)
+      if (allRelated.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 300) {
+        pushContextBlock("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
         for (const rel of allRelated) {
           const originLabel = getActOriginLabel(rel)
-          contextBlocks.push(
-            `- [${originLabel}] [${rel.titulo}](${rel.slug}.html) — status: ${rel.status} — Ementa: ${rel.ementa}`,
-          )
+          const pubDateBr = formatPublicationDateBr(rel.data_publicacao)
+          const pubPart = pubDateBr ? ` | Publicação: ${pubDateBr}` : ""
+          const relations = formatNormRelations(rel)
+          const relPart = relations ? ` | ${relations}` : ""
+          const baseLine = `- [${originLabel}] [${rel.titulo}](${rel.slug}.html) — Status: ${rel.status}${pubPart}${relPart} — Ementa: ${rel.ementa}`
+          let line = baseLine
+          if (
+            rel.excerto &&
+            totalContextChars + baseLine.length + RELATED_EXCERTO_MAX_CHARS + 20 < MAX_TOTAL_CONTEXT_CHARS
+          ) {
+            const shortExcerpt =
+              rel.excerto.length > RELATED_EXCERTO_MAX_CHARS
+                ? rel.excerto.slice(0, RELATED_EXCERTO_MAX_CHARS).trimEnd() + "…"
+                : rel.excerto
+            line = `${baseLine} — Excerto: ${shortExcerpt}`
+          }
+          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS) break
+          pushContextBlock(line)
         }
       }
 
       const systemPrompt =
-        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP).\n" +
-        "REGRAS OBRIGATÓRIAS:\n" +
+        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP).\n\n" +
+        "REGRAS OBRIGATÓRIAS DE FIDELIDADE JURÍDICA:\n" +
         "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
         "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
         "3. Sempre identifique explicitamente o tipo/origem de cada norma (Resolução GPGJ, Resolução Conjunta GPGJ/CGMP, Resolução CNMP ou Resolução Conjunta CNMP), nunca confundindo normas de mesmo número pertencentes a acervos diferentes.\n" +
         "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada, revogada ou eficácia exaurida) e alerte caso exista alteração, revogação ou exaurimento posterior.\n" +
-        "5. Formate TODA citação de norma como link Markdown usando exatamente o caminho fornecido no contexto (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)).\n" +
-        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem inventar dispositivos."
+        "5. Formate TODA citação de norma presente no contexto como link Markdown usando exatamente o caminho fornecido (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)). Para normas apenas mencionadas no corpo do texto sem link no contexto, cite o nome sem inventar caminho.\n" +
+        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem jamais inventar artigos, parágrafos, prazos ou dispositivos.\n\n" +
+        "DIRETRIZES DE SÍNTESE OPERACIONAL E ESTRUTURA:\n" +
+        "- Não se limite à ementa (estilo ficha catalográfica): quando o texto integral dos artigos estiver disponível no contexto, extraia regras concretas, prazos, exceções, vedações, requisitos e competências, citando os respectivos artigos, parágrafos e incisos.\n" +
+        "- Adaptação natural à pergunta: se a pergunta for pontual (ex.: 'qual o prazo de X?'), responda de forma direta logo na primeira frase (com o dispositivo correspondente) e utilize os blocos abaixo apenas no que agregar valor, sem prolixidade.\n" +
+        "- Estrutura recomendada quando houver norma(s) principal(is) sobre o tema:\n" +
+        "  1. **Norma(s) principal(is):** identifique a(s) resolução(ões) central(is) (ex.: âmbito estadual MPRJ e/ou nacional CNMP), informando **status de vigência**, **data de publicação** (quando constar nos metadados), link clicável e resumo direto do que disciplina.\n" +
+        "  2. **Principais regras, prazos e vedações:** liste de forma objetiva os prazos (ex.: apreciação, prorrogação), limites, vedações, exceções e requisitos extraídos dos artigos da norma.\n" +
+        "  3. **Providências / fluxo prático (quando aplicável):** resuma as medidas, diligências ou encaminhamentos previstos durante ou ao final do procedimento.\n" +
+        "  4. **Outras normas relacionadas:** destaque brevemente outras normas relevantes presentes no pacote recuperado OU expressamente citadas no corpo da norma principal (ex.: normas de arquivamento, sistemas como Integra Extrajudicial, procedimentos conexos), explicando em 1 linha como se relacionam com a dúvida."
 
       const recentTurns = history
         .slice(0, -1)

@@ -482,27 +482,6 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   }
 
   async function shortcutHandler(e: HTMLElementEventMap["keydown"]) {
-    const activeEl = document.activeElement as HTMLElement | null
-    const isTypingInField =
-      !!activeEl &&
-      (activeEl.tagName === "INPUT" ||
-        activeEl.tagName === "TEXTAREA" ||
-        activeEl.tagName === "SELECT" ||
-        activeEl.isContentEditable)
-
-    if (
-      e.key === "/" &&
-      !e.ctrlKey &&
-      !e.metaKey &&
-      !e.altKey &&
-      !isTypingInField &&
-      !container.classList.contains("active")
-    ) {
-      e.preventDefault()
-      showSearch("basic")
-      return
-    }
-
     if (e.key === "k" && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
       e.preventDefault()
       const searchBarOpen = container.classList.contains("active")

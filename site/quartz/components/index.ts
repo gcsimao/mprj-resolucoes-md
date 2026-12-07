@@ -25,6 +25,7 @@ import Flex from "./Flex"
 import ConditionalRender from "./ConditionalRender"
 import AiChat from "./AiChat"
 import CleanViewToggle from "./CleanViewToggle"
+import PageFind from "./PageFind"
 
 export {
   ArticleTitle,
@@ -54,4 +55,5 @@ export {
   ConditionalRender,
   AiChat,
   CleanViewToggle,
+  PageFind,
 }

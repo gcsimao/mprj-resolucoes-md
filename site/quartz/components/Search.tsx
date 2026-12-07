@@ -19,7 +19,12 @@ export default ((userOpts?: Partial<SearchOptions>) => {
     const searchPlaceholder = i18n(cfg.locale).components.search.searchBarPlaceholder
     return (
       <div class={classNames(displayClass, "search")}>
-        <button class="search-button">
+        <button
+          type="button"
+          class="search-button"
+          title="Pesquisar no acervo (Ctrl+K)"
+          aria-label="Pesquisar no acervo (Ctrl+K)"
+        >
           <svg role="img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19.9 19.7">
             <title>{i18n(cfg.locale).components.search.title}</title>
             <g class="search-path" fill="none">

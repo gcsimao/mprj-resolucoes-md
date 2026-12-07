@@ -132,6 +132,7 @@ export const defaultContentPageLayout: PageLayout = {
       component: Component.CleanViewToggle(),
       condition: isNormativePage,
     }),
+    Component.PageFind(),
   ],
   left: [
     Component.PageTitle(),
@@ -203,6 +204,7 @@ export const defaultListPageLayout: PageLayout = {
     Component.Breadcrumbs({ rootName: "Início" }),
     Component.ArticleTitle(),
     Component.ContentMeta(),
+    Component.PageFind(),
   ],
   left: [
     Component.PageTitle(),

@@ -1,0 +1,340 @@
+/* =========================================================================
+   PageFind — Modo A (Filtro em Índices) e Modo B (Busca Interna em Normas)
+   Regra estrita: 100% tokens var(--ds-*), zero cores hexadecimais/RGB soltas
+   ========================================================================= */
+
+[data-find-hidden="true"],
+.mgp-page-find [hidden] {
+  display: none !important;
+}
+
+.mgp-page-find {
+  font-family: var(--bodyFont);
+  color: var(--ds-text);
+
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .mgp-find-icon {
+    flex-shrink: 0;
+    color: var(--ds-text-muted);
+    pointer-events: none;
+  }
+
+  .mgp-find-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3rem;
+    font-family: var(--codeFont);
+    font-size: 0.6875rem; /* 11px — micro-rótulo de atalho */
+    font-weight: 500;
+    line-height: 1;
+    color: var(--ds-text-muted);
+    background-color: var(--ds-surface-2);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: 4px;
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .mgp-find-count {
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--ds-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+
+    &.is-empty {
+      color: var(--ds-error-tx);
+    }
+  }
+
+  .mgp-btn-utility {
+    width: 1.65rem;
+    height: 1.65rem;
+    flex-shrink: 0;
+  }
+}
+
+/* ---------- Modo A: Barra de Filtro em Páginas de Índice ---------- */
+
+.mgp-page-find--index {
+  margin: 0.75rem 0 1rem;
+
+  .mgp-find-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.35rem;
+    padding: 0.25rem 0.65rem;
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-box);
+    box-shadow: var(--ds-shadow-card-warm);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:focus-within {
+      border-color: var(--ds-brand);
+      box-shadow: var(--ds-focus-halo);
+
+      .mgp-find-kbd {
+        display: none;
+      }
+    }
+  }
+
+  .mgp-find-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 1.85rem;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--ds-text);
+    font-family: var(--bodyFont);
+    font-size: 0.875rem;
+    line-height: 1.35;
+
+    &::placeholder {
+      color: var(--ds-placeholder);
+    }
+  }
+
+  .mgp-find-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    margin-top: 0.65rem;
+    padding: 0.7rem 0.95rem;
+    background-color: var(--ds-info-solid-bg);
+    border: 1px solid var(--ds-info-solid-bd);
+    border-left: 3px solid var(--ds-info-fb);
+    border-radius: var(--ds-radius-box);
+    font-size: 0.85rem;
+    color: var(--ds-info-tx);
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  .mgp-find-empty-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .mgp-find-empty-icon {
+    flex-shrink: 0;
+    color: var(--ds-info-fb);
+  }
+
+  .mgp-find-empty-reset {
+    padding: 0.25rem 0.6rem;
+    border: none;
+    border-radius: var(--ds-radius-control);
+    background: transparent;
+    color: var(--ds-brand);
+    font-family: var(--bodyFont);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+      background-color: var(--ds-brand-soft);
+      color: var(--ds-brand-dark);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: var(--ds-focus-halo);
+    }
+  }
+}
+
+/* ---------- Modo B: Acionamento Discreto + Barra Flutuante ---------- */
+
+.mgp-page-find--norm {
+  .mgp-find-trigger-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0.15rem 0 0.45rem;
+  }
+
+  .mgp-find-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: 1.5px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-box);
+    background-color: var(--ds-surface-2);
+    box-shadow: var(--ds-shadow-sm);
+    color: var(--ds-text);
+    font-family: var(--bodyFont);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      background-color 0.14s ease,
+      color 0.14s ease,
+      box-shadow 0.14s ease,
+      transform 0.1s ease;
+
+    .mgp-find-icon {
+      color: var(--ds-text-2);
+      transition: color 0.14s ease;
+    }
+
+    &:hover {
+      border-color: var(--ds-brand);
+      background-color: var(--ds-brand-soft);
+      color: var(--ds-brand);
+
+      .mgp-find-icon {
+        color: var(--ds-brand);
+      }
+
+      .mgp-find-kbd {
+        border-color: var(--ds-brand-soft-bd);
+        color: var(--ds-brand);
+      }
+    }
+
+    &:active {
+      transform: translateY(1px);
+      box-shadow: none;
+    }
+
+    &:focus-visible {
+      outline: none;
+      border-color: var(--ds-brand);
+      box-shadow: var(--ds-focus-halo);
+    }
+  }
+
+  .mgp-find-floating {
+    position: fixed;
+    top: 1rem;
+    right: 1.25rem;
+    z-index: 940;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    width: min(26rem, calc(100vw - 2rem));
+    padding: 0.35rem 0.55rem 0.35rem 0.7rem;
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-box);
+    box-shadow: var(--ds-shadow-popover);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &[hidden] {
+      display: none;
+    }
+
+    &:focus-within {
+      border-color: var(--ds-brand);
+      box-shadow: var(--ds-shadow-popover), var(--ds-focus-halo);
+    }
+  }
+
+  .mgp-find-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 1.85rem;
+    padding: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--ds-text);
+    font-family: var(--bodyFont);
+    font-size: 0.84rem;
+    line-height: 1.3;
+
+    &::placeholder {
+      color: var(--ds-placeholder);
+    }
+  }
+
+  .mgp-find-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1rem;
+    padding-left: 0.35rem;
+    border-left: 1px solid var(--ds-line-warm);
+    flex-shrink: 0;
+  }
+}
+
+/* ---------- Destaque <mark> nas Ocorrências do Texto ---------- */
+
+mark.mgp-find-mark {
+  background-color: var(--ds-search-mark-bg);
+  color: var(--ds-search-mark-tx);
+  padding: 0.04em 0.12em;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+
+  &.is-active {
+    background-color: var(--ds-brand);
+    color: var(--ds-on-brand);
+    box-shadow: 0 0 0 2px var(--ds-gold);
+  }
+}
+
+/* ---------- Responsividade (Mobile) ---------- */
+
+@media all and (max-width: 640px) {
+  .mgp-page-find--index {
+    .mgp-find-kbd {
+      display: none;
+    }
+  }
+
+  .mgp-page-find--norm {
+    .mgp-find-trigger .mgp-find-kbd {
+      display: none;
+    }
+
+    .mgp-find-floating {
+      top: 0.75rem;
+      left: 0.75rem;
+      right: 0.75rem;
+      width: auto;
+      max-width: none;
+    }
+  }
+}
+
+/* ---------- Impressão ---------- */
+
+@media print {
+  .mgp-page-find,
+  .mgp-find-floating {
+    display: none !important;
+  }
+
+  mark.mgp-find-mark,
+  mark.mgp-find-mark.is-active {
+    background-color: transparent !important;
+    color: inherit !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}

@@ -113,6 +113,8 @@ def build_ai_index() -> int:
 
         tema_clean = " · ".join(p.strip() for p in str(fm.get("tema") or "").split(";") if p.strip())
         assunto_clean = " · ".join(p.strip() for p in str(fm.get("assunto") or "").split(";") if p.strip())
+        raw_pub = fm.get("data_publicacao")
+        data_pub = str(raw_pub).strip()[:10] if raw_pub not in (None, "") else ""
 
         entry: dict[str, Any] = {
             "slug": wiki_slug_for_doc(col_cfg, slug, ano),
@@ -121,6 +123,7 @@ def build_ai_index() -> int:
             "tipo_ato": tipo_ato,
             "numero": num,
             "ano": int(ano) if ano_str.isdigit() else None,
+            "data_publicacao": data_pub,
             "titulo": titulo,
             "status": str(fm.get("status") or "vigente"),
             "area": str(fm.get("area") or ""),

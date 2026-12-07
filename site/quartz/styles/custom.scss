@@ -553,35 +553,9 @@ article img:focus-visible {
   border-radius: 4px;
 }
 
-/* Botão de busca com dica discreta do atalho "/" */
+/* Botão de busca global (atalho Ctrl+K; "/" é exclusivo da busca/filtro local da página) */
 .search > .search-button {
   position: relative;
-
-  &::after {
-    content: "/";
-    margin-left: auto;
-    margin-right: 0.45rem;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.25rem;
-    height: 1.25rem;
-    padding: 0 0.3rem;
-    border-radius: 4px;
-    border: 1px solid var(--ds-line-warm-strong);
-    background-color: var(--ds-bg);
-    color: var(--ds-text-muted);
-    font-family: var(--codeFont);
-    font-size: 0.72rem;
-    font-weight: 600;
-    line-height: 1;
-  }
-
-  @media all and (max-width: 800px) {
-    &::after {
-      display: none;
-    }
-  }
 }
 
 /* =========================================================
@@ -937,7 +911,7 @@ article {
     padding: 0.38rem 0.8rem;
     border-left: 3px solid var(--ds-gold); /* Filete dourado sóbrio */
     background-color: var(--ds-h2-bg);     /* Faixa clara suave sobre o cartão */
-    border-radius: 0 var(--ds-radius-control) var(--ds-radius-control) 0;
+    border-radius: var(--ds-radius-box);   /* 4 cantos arredondados (inclusive borda esquerda) */
   }
 
   h3 {
@@ -1283,6 +1257,7 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   overflow: visible !important;
   flex: 0 0 auto !important;
   min-height: 0 !important;
+  max-height: none !important;
   height: auto;
   max-width: 100%;
   box-sizing: border-box;
@@ -1340,6 +1315,18 @@ a.internal.tag-link[href*="/tags/assunto/"] {
     max-width: 100%;
     margin: 0.14rem 0;
     min-width: 0;
+
+    &:first-child {
+      margin-top: 0;
+    }
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+
+    &.overflow-end {
+      display: none !important;
+    }
   }
 
   /* Recuos compactos para hierarquia legislativa (## e ###) */
