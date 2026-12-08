@@ -1,3 +1,22 @@
+import { createSettingsModal } from "./ai-chat-settings"
+import {
+  buildFeedbackPayload,
+  clearFeedbackLog,
+  FeedbackRating,
+  newMessageId,
+  submitFeedback,
+  TurnMeta,
+} from "./ai-chat-feedback"
+import {
+  bindMessageActions,
+  buildAssistantActions,
+  buildEditBox,
+  buildFeedbackForm,
+  buildUserActions,
+  copyToClipboard,
+  flashCopyResult,
+} from "./ai-chat-message-actions"
+
 interface AiIndexItem {
   slug: string
   id?: string
@@ -43,6 +62,22 @@ interface ChatMessage {
   loading?: boolean
   sources?: { titulo: string; slug: string; status: string; tipo_ato?: string; colecao?: string }[]
   expansions?: QueryExpansionInfo[]
+  /** Resultado do turno (ausente em históricos antigos = concluído). */
+  status?: "done" | "error" | "aborted"
+  /** Metadados do turno para feedback (nunca contém a chave de API). */
+  meta?: TurnMeta
+  /** Id único da resposta, usado pelo feedback para não duplicar entradas no registro. */
+  messageId?: string
+  /** Avaliação atual (ausente = sem avaliação). Pode ser trocada ou desmarcada a qualquer momento. */
+  feedback?: { rating: FeedbackRating; reason?: string; comment?: string }
+}
+
+const ABORTED_TEXT = "Resposta interrompida."
+
+function makeAbortError(): Error {
+  const err = new Error(ABORTED_TEXT)
+  err.name = "AbortError"
+  return err
 }
 
 interface ModelOption {
@@ -999,11 +1034,16 @@ function searchIndex(
   return { primary, related: related.slice(0, 6), expansions }
 }
 
-async function fetchFullArticleText(baseDir: string, slug: string, maxChars = 4500): Promise<string> {
+async function fetchFullArticleText(
+  baseDir: string,
+  slug: string,
+  maxChars = 4500,
+  signal?: AbortSignal,
+): Promise<string> {
   const candidates = [resolveSiteUrl(baseDir, `${slug}.html`), resolveSiteUrl(baseDir, slug)]
   for (const url of candidates) {
     try {
-      const resp = await fetch(url)
+      const resp = await fetch(url, { signal })
       if (!resp.ok) continue
       const html = await resp.text()
       const doc = new DOMParser().parseFromString(html, "text/html")
@@ -1014,7 +1054,8 @@ async function fetchFullArticleText(baseDir: string, slug: string, maxChars = 45
         return text.slice(0, maxChars).trimEnd() + "… [texto truncado]"
       }
       return text
-    } catch {
+    } catch (err) {
+      if (signal?.aborted) throw makeAbortError()
       continue
     }
   }
@@ -1050,13 +1091,18 @@ function loadHistory(): ChatMessage[] {
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
     // Remove eventuais mensagens temporárias de carregamento interrompido
-    return parsed.filter(
+    const clean: ChatMessage[] = parsed.filter(
       (m: any) =>
         m &&
         !m.loading &&
         typeof m.content === "string" &&
         !m.content.includes("Pesquisando normas no acervo"),
     )
+    // Pergunta sem resposta (navegação durante o envio): marca como interrompida para permitir "Tentar de novo"
+    if (clean.length > 0 && clean[clean.length - 1].role === "user") {
+      clean.push({ role: "assistant", content: ABORTED_TEXT, status: "aborted" })
+    }
+    return clean
   } catch {
     return []
   }
@@ -1113,8 +1159,9 @@ async function callLlmApi(params: {
   systemPrompt: string
   messages: { role: "user" | "assistant"; content: string }[]
   maxTokens?: number
+  signal?: AbortSignal
 }): Promise<string> {
-  const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400 } = params
+  const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400, signal } = params
 
   if (provider === "gemini") {
     const modelId = normalizeGeminiModelId(model)
@@ -1125,6 +1172,7 @@ async function callLlmApi(params: {
     }))
     const resp = await fetch(url, {
       method: "POST",
+      signal,
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey,
@@ -1155,6 +1203,7 @@ async function callLlmApi(params: {
 
   const resp = await fetch(`${rootUrl}/chat/completions`, {
     method: "POST",
+    signal,
     headers: {
       "Content-Type": "application/json",
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -1204,7 +1253,7 @@ function initAiChat() {
   const clearBtn = document.getElementById("ai-chat-clear-history") as HTMLButtonElement | null
   const statusPill = document.getElementById("ai-chat-status-pill") as HTMLElement | null
 
-  const configPanel = document.getElementById("ai-chat-config") as HTMLElement | null
+  const settingsBackdrop = document.getElementById("ai-settings-modal") as HTMLElement | null
   const providerSel = document.getElementById("ai-provider") as HTMLSelectElement | null
   const baseUrlWrap = document.getElementById("ai-baseurl-wrap") as HTMLElement | null
   const baseUrlInput = document.getElementById("ai-base-url") as HTMLInputElement | null
@@ -1231,7 +1280,7 @@ function initAiChat() {
   const expandInputBtn = document.getElementById("ai-expand-input") as HTMLButtonElement | null
   const input = document.getElementById("ai-chat-input") as HTMLTextAreaElement | null
   const sendBtn = document.getElementById("ai-chat-send") as HTMLButtonElement | null
-  const sendLabel = sendBtn?.querySelector(".ai-send-label") as HTMLElement | null
+  const stopBtn = document.getElementById("ai-chat-stop") as HTMLButtonElement | null
 
   if (!fab || !drawer || !providerSel || !modelSel || !modelCustomInput || !apiKeyInput || !messagesEl || !form || !input || !sendBtn) {
     return
@@ -1249,12 +1298,26 @@ function initAiChat() {
 
   let history: ChatMessage[] = loadHistory()
   let keyDebounceTimer: number | null = null
+  /** Turno em andamento (Parar = abort). */
+  let currentAbort: AbortController | null = null
+  /** Esta instância foi desmontada por navegação SPA: não grava nem redesenha mais nada. */
+  let disposed = false
+  let editingIndex: number | null = null
+  let feedbackFormIndex: number | null = null
   window.addCleanup(() => {
+    disposed = true
+    currentAbort?.abort()
+    currentAbort = null
     if (keyDebounceTimer !== null) {
       window.clearTimeout(keyDebounceTimer)
       keyDebounceTimer = null
     }
   })
+
+  const settings = settingsBackdrop ? createSettingsModal(settingsBackdrop, on) : null
+  function openSettings(trigger?: HTMLElement | null) {
+    settings?.open(trigger ?? null)
+  }
 
   function getActiveModel(): string {
     if (modelSel!.value === "__custom__" || modelSel!.hidden) {
@@ -1407,7 +1470,36 @@ function initAiChat() {
     }
   }
 
+  function newMsgRow(role: ChatMessage["role"]): HTMLDivElement {
+    const row = document.createElement("div")
+    row.className = `ai-msg-row ai-msg-row-${role}`
+    return row
+  }
+
+  function renderSources(msg: ChatMessage, bubble: HTMLElement) {
+    if (!msg.sources || msg.sources.length === 0) return
+    const srcBox = document.createElement("div")
+    srcBox.className = "ai-msg-sources"
+    let expHtml = ""
+    if (msg.expansions && msg.expansions.length > 0) {
+      const expLine = msg.expansions
+        .map((e) => `${escapeHtml(e.trigger)} → ${escapeHtml(e.targets.join(", "))}`)
+        .join(" · ")
+      expHtml = `<div class="ai-msg-expansions"><span class="ai-expansions-label">Termos expandidos:</span> ${expLine}</div>`
+    }
+    const links = msg.sources
+      .map((s) => {
+        const href = resolveSiteUrl(baseDir, `${s.slug}.html`)
+        const badge = getShortCollectionBadge(s)
+        return `<span class="ai-source-badge">${escapeHtml(badge)}</span> <a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
+      })
+      .join(" · ")
+    srcBox.innerHTML = `${expHtml}<strong>Normas consultadas:</strong>${links}`
+    bubble.appendChild(srcBox)
+  }
+
   function renderMessages() {
+    if (disposed) return
     messagesEl!.innerHTML = ""
     if (history.length === 0) {
       const welcome = document.createElement("div")
@@ -1419,40 +1511,59 @@ function initAiChat() {
       return
     }
 
-    for (const msg of history) {
-      const div = document.createElement("div")
-      div.className = `ai-msg ai-msg-${msg.role}`
+    const busy = currentAbort !== null
+    history.forEach((msg, i) => {
+      const row = newMsgRow(msg.role)
+
+      if (msg.role === "user" && editingIndex === i) {
+        row.classList.add("is-editing")
+        row.appendChild(buildEditBox(msg.content, i))
+        messagesEl!.appendChild(row)
+        return
+      }
+
+      const bubble = document.createElement("div")
+      bubble.className = `ai-msg ai-msg-${msg.role}`
+      if (msg.status === "error") bubble.classList.add("is-error")
+      if (msg.status === "aborted") bubble.classList.add("is-aborted")
       if (msg.loading) {
-        div.innerHTML =
+        bubble.innerHTML =
           '<span class="ai-loading-indicator">' +
           '<span class="ai-spinner" aria-hidden="true"></span>' +
-          '<span>Pesquisando normas e consultando a IA</span>' +
+          "<span>Pesquisando normas e consultando a IA</span>" +
           '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
           "</span>"
       } else {
-        div.innerHTML = formatSafeMarkdown(msg.content, baseDir)
+        bubble.innerHTML = formatSafeMarkdown(msg.content, baseDir)
       }
-      if (msg.sources && msg.sources.length > 0) {
-        const srcBox = document.createElement("div")
-        srcBox.className = "ai-msg-sources"
-        let expHtml = ""
-        if (msg.expansions && msg.expansions.length > 0) {
-          const expLine = msg.expansions
-            .map((e) => `${escapeHtml(e.trigger)} → ${escapeHtml(e.targets.join(", "))}`)
-            .join(" · ")
-          expHtml = `<div class="ai-msg-expansions"><span class="ai-expansions-label">Termos expandidos:</span> ${expLine}</div>`
+      renderSources(msg, bubble)
+      row.appendChild(bubble)
+
+      if (msg.role === "user") {
+        row.appendChild(buildUserActions(i, busy))
+      } else if (msg.role === "assistant") {
+        const canRetry = i > 0 && history[i - 1].role === "user"
+        const formOpen = feedbackFormIndex === i
+        const bar = buildAssistantActions(msg, i, busy, canRetry, formOpen)
+        if (bar) row.appendChild(bar)
+        if (formOpen) {
+          row.appendChild(buildFeedbackForm(i))
         }
-        const links = msg.sources
-          .map((s) => {
-            const href = resolveSiteUrl(baseDir, `${s.slug}.html`)
-            const badge = getShortCollectionBadge(s)
-            return `<span class="ai-source-badge">${escapeHtml(badge)}</span> <a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
-          })
-          .join(" · ")
-        srcBox.innerHTML = `${expHtml}<strong>Normas consultadas:</strong>${links}`
-        div.appendChild(srcBox)
       }
-      messagesEl!.appendChild(div)
+      messagesEl!.appendChild(row)
+    })
+
+    if (editingIndex !== null) {
+      const ta = messagesEl!.querySelector<HTMLTextAreaElement>(".ai-edit-textarea")
+      if (ta) {
+        ta.focus()
+        ta.setSelectionRange(ta.value.length, ta.value.length)
+      }
+      return
+    }
+    if (feedbackFormIndex !== null) {
+      messagesEl!.querySelector<HTMLElement>(".ai-feedback-form")?.scrollIntoView({ block: "nearest" })
+      return
     }
     messagesEl!.scrollTop = messagesEl!.scrollHeight
   }
@@ -1468,26 +1579,27 @@ function initAiChat() {
     input.style.height = `${Math.min(input.scrollHeight, maxPx)}px`
   }
 
+  /** Durante o envio, "Enviar" dá lugar a "Parar" (sem duplo envio por Enter). */
   function setSendingState(isSending: boolean) {
+    sendBtn!.hidden = isSending
     sendBtn!.disabled = isSending
-    sendBtn!.classList.toggle("is-loading", isSending)
-    if (sendLabel) {
-      sendLabel.textContent = isSending ? "Enviando..." : "Enviar"
+    if (stopBtn) {
+      stopBtn.hidden = !isSending
+      stopBtn.classList.toggle("is-loading", isSending)
     }
+    form!.setAttribute("aria-busy", String(isSending))
   }
 
   function setDrawerOpen(open: boolean) {
     drawer!.hidden = !open
     if (backdrop) backdrop.hidden = !open
+    document.documentElement.classList.toggle("ai-chat-open", open)
     fab!.setAttribute("aria-expanded", String(open))
     sessionStorage.setItem(STORAGE_KEYS.isOpen, open ? "1" : "0")
     if (open) {
       void loadAiIndex(baseDir, indexStatusEl).catch(() => {})
       if (cachedIndex && indexStatusEl) {
         indexStatusEl.textContent = `${cachedIndex.total} normas indexadas`
-      }
-      if (configPanel && getSavedApiKey() && loadCachedModels(providerSel!.value)) {
-        configPanel.hidden = true
       }
       // Se já existe chave salva mas os modelos ainda não estão no cache, sincroniza automaticamente
       if (!loadCachedModels(providerSel!.value) && getSavedApiKey()) {
@@ -1521,9 +1633,8 @@ function initAiChat() {
   renderMessages()
   autoResizeInput()
 
-  if (sessionStorage.getItem(STORAGE_KEYS.isOpen) === "1") {
-    setDrawerOpen(true)
-  }
+  // A classe do <html> sobrevive à navegação SPA; aqui só alinhamos o painel recém-desenhado a ela
+  setDrawerOpen(sessionStorage.getItem(STORAGE_KEYS.isOpen) === "1")
 
   // Eventos de UI (registrados via window.addCleanup)
   on(fab, "click", () => setDrawerOpen(drawer.hidden))
@@ -1531,15 +1642,21 @@ function initAiChat() {
   on(backdrop, "click", () => setDrawerOpen(false))
   on(document, "keydown", (e: Event) => {
     const ke = e as KeyboardEvent
-    if (ke.key === "Escape" && !drawer.hidden) setDrawerOpen(false)
+    if (ke.key === "Escape" && !drawer.hidden && !settings?.isOpen()) setDrawerOpen(false)
   })
-  on(toggleCfgBtn, "click", () => {
-    if (configPanel) configPanel.hidden = !configPanel.hidden
-  })
+  on(toggleCfgBtn, "click", () => openSettings(toggleCfgBtn))
+  on(statusPill, "click", () => openSettings(statusPill))
   on(clearBtn, "click", () => {
+    currentAbort?.abort()
     history = []
+    editingIndex = null
+    feedbackFormIndex = null
     saveHistory(history)
+    clearFeedbackLog() // LGPD: perguntas/comentários do feedback local saem junto com a conversa
     renderMessages()
+  })
+  on(stopBtn, "click", () => {
+    currentAbort?.abort()
   })
 
   on(providerSel, "change", () => {
@@ -1618,6 +1735,7 @@ function initAiChat() {
 
   on(forgetBtn, "click", () => {
     forgetApiKey()
+    clearFeedbackLog()
     apiKeyInput.value = ""
     if (rememberChk) rememberChk.checked = false
     renderProviderOptions(providerSel.value, false)
@@ -1689,45 +1807,86 @@ function initAiChat() {
 
   on(input, "keydown", (e: Event) => {
     const ke = e as KeyboardEvent
-    if (ke.key === "Enter" && !ke.shiftKey) {
+    if (ke.key === "Enter" && !ke.shiftKey && !ke.isComposing) {
       ke.preventDefault()
+      if (currentAbort) return // já há uma resposta em andamento
       form.requestSubmit()
     }
   })
 
-  on(form, "submit", async (e: Event) => {
-    e.preventDefault()
-    const question = input.value.trim()
-    if (!question) return
-
-    const provider = providerSel.value
-    const apiKey = apiKeyInput.value.trim()
-    const model = getActiveModel()
-    const baseUrl = baseUrlInput?.value.trim() || ""
-
-    if ((!apiKey && provider !== "custom") || !model) {
-      if (configPanel) configPanel.hidden = false
+  /** Confere chave e modelo; se faltar algo, abre a modal de Configurações com o aviso. */
+  function ensureConfigured(trigger: HTMLElement | null): boolean {
+    const provider = providerSel!.value
+    const apiKey = apiKeyInput!.value.trim()
+    if ((!apiKey && provider !== "custom") || !getActiveModel()) {
       if (testResult) {
         testResult.hidden = false
         testResult.className = "ai-test-result err"
         testResult.textContent = "Configure sua chave de API e modelo antes de perguntar."
       }
-      return
+      openSettings(trigger)
+      return false
+    }
+    return true
+  }
+
+  function cleanTurnsForContext(): { role: "user" | "assistant"; content: string }[] {
+    // Histórico anterior ao turno atual (sem a pergunta atual e sem o "carregando"), só pares concluídos
+    const prior = history.slice(0, -2)
+    const pairs: { role: "user" | "assistant"; content: string }[] = []
+    for (let i = 0; i < prior.length - 1; i++) {
+      const u = prior[i]
+      const a = prior[i + 1]
+      if (u.role === "user" && a.role === "assistant" && !a.loading && (a.status ?? "done") === "done") {
+        pairs.push({ role: "user", content: u.content }, { role: "assistant", content: a.content })
+        i++
+      }
+    }
+    return pairs.slice(-4)
+  }
+
+  /**
+   * Executa um turno completo para a última pergunta do histórico (que deve ser do usuário).
+   * Usado pelo envio normal, por "Tentar de novo" e por "Salvar e reenviar".
+   */
+  async function runTurn() {
+    const last = history[history.length - 1]
+    if (!last || last.role !== "user" || currentAbort) return
+    const question = last.content
+
+    const provider = providerSel!.value
+    const apiKey = apiKeyInput!.value.trim()
+    const model = getActiveModel()
+    const baseUrl = baseUrlInput?.value.trim() || ""
+
+    const abort = new AbortController()
+    const signal = abort.signal
+    currentAbort = abort
+    editingIndex = null
+    feedbackFormIndex = null
+    setSendingState(true)
+    saveHistory(history) // guarda a pergunta já (se navegar no meio, ela volta como "interrompida")
+    const loadingMsg: ChatMessage = { role: "assistant", content: "", loading: true }
+    history.push(loadingMsg)
+    renderMessages()
+    // Substitui o "carregando" pela resposta final (se a conversa foi limpa no meio, descarta)
+    const finish = (msg: ChatMessage) => {
+      const pos = history.indexOf(loadingMsg)
+      if (pos >= 0) history[pos] = msg
     }
 
-    input.value = ""
-    if (composerBox?.classList.contains("is-expanded")) {
-      composerBox.classList.remove("is-expanded")
-      expandInputBtn?.setAttribute("aria-pressed", "false")
+    const meta: TurnMeta = {
+      question,
+      expansions: [],
+      retrievedSlugs: { primary: [], related: [] },
+      provider,
+      model,
+      pageSlug: currentSlug,
     }
-    autoResizeInput()
-    setSendingState(true)
-    history.push({ role: "user", content: question })
-    history.push({ role: "assistant", content: "", loading: true })
-    renderMessages()
 
     try {
       const idx = await loadAiIndex(baseDir, indexStatusEl)
+      if (signal.aborted) throw makeAbortError()
       const includeRevoked = Boolean(includeRevokedChk?.checked)
       const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
 
@@ -1768,14 +1927,20 @@ function initAiChat() {
       }
       const allRelated = [...extraRelated, ...related].slice(0, 6)
 
+      meta.expansions = expansions.map((ex) => ({ trigger: ex.trigger, targets: [...ex.targets] }))
+      meta.retrievedSlugs = {
+        primary: [...(currentItem ? [currentItem.slug] : []), ...filteredPrimary.map((it) => it.slug)],
+        related: allRelated.map((it) => it.slug),
+      }
+
       if (!currentItem && filteredPrimary.length === 0) {
-        history[history.length - 1] = {
+        finish({
           role: "assistant",
           content:
             "Não encontrei normas diretamente correspondentes a esses termos no índice atual. Tente reformular a busca ou marcar **Incluir revogadas/exauridas**.",
-        }
-        saveHistory(history)
-        renderMessages()
+          status: "done",
+          meta,
+        })
         return
       }
 
@@ -1794,9 +1959,11 @@ function initAiChat() {
             baseDir,
             item.slug,
             idxTarget < TOP_PRIMARY_FULL_COUNT ? TOP_PRIMARY_MAX_CHARS : MID_PRIMARY_MAX_CHARS,
+            signal,
           ),
         ),
       )
+      if (signal.aborted) throw makeAbortError()
 
       const contextBlocks: string[] = []
       let totalContextChars = 0
@@ -1891,19 +2058,13 @@ function initAiChat() {
         "  3. **Providências / fluxo prático (quando aplicável):** resuma as medidas, diligências ou encaminhamentos previstos durante ou ao final do procedimento.\n" +
         "  4. **Outras normas relacionadas:** destaque brevemente outras normas relevantes presentes no pacote recuperado OU expressamente citadas no corpo da norma principal (ex.: normas de arquivamento, sistemas como Integra Extrajudicial, procedimentos conexos), explicando em 1 linha como se relacionam com a dúvida."
 
-      const recentTurns = history
-        .slice(0, -1)
-        .filter((m): m is { role: "user" | "assistant"; content: string } => !m.loading && (m.role === "user" || m.role === "assistant"))
-        .slice(-6)
-
-      const augmentedMessages = recentTurns.map((m, idxTurn) =>
-        idxTurn === recentTurns.length - 1
-          ? {
-              role: "user" as const,
-              content: `Pergunta do usuário:\n${m.content}\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
-            }
-          : m,
-      )
+      const augmentedMessages = [
+        ...cleanTurnsForContext(),
+        {
+          role: "user" as const,
+          content: `Pergunta do usuário:\n${question}\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
+        },
+      ]
 
       const answer = await callLlmApi({
         provider,
@@ -1912,6 +2073,7 @@ function initAiChat() {
         baseUrl,
         systemPrompt,
         messages: augmentedMessages,
+        signal,
       })
 
       const sourcesRaw = [
@@ -1927,24 +2089,137 @@ function initAiChat() {
         colecao: it.colecao,
       }))
 
-      history[history.length - 1] = {
+      finish({
         role: "assistant",
         content: answer,
         sources,
         ...(expansions.length > 0 ? { expansions } : {}),
-      }
-      saveHistory(history)
-      renderMessages()
+        status: "done",
+        meta,
+      })
     } catch (err: any) {
-      history[history.length - 1] = {
-        role: "assistant",
-        content: `**Erro ao consultar a API:** ${err?.message || "Erro desconhecido."}`,
-      }
-      saveHistory(history)
-      renderMessages()
+      const aborted = signal.aborted || err?.name === "AbortError"
+      finish(aborted
+        ? { role: "assistant", content: ABORTED_TEXT, status: "aborted", meta }
+        : {
+            role: "assistant",
+            content: `**Erro ao consultar a API:** ${err?.message || "Erro desconhecido."}`,
+            status: "error",
+            meta,
+          },
+      )
     } finally {
-      setSendingState(false)
+      if (currentAbort === abort) currentAbort = null
+      if (!disposed) {
+        saveHistory(history)
+        setSendingState(false)
+        renderMessages()
+      }
     }
+  }
+
+  on(form, "submit", (e: Event) => {
+    e.preventDefault()
+    if (currentAbort) return
+    const question = input.value.trim()
+    if (!question) return
+    if (!ensureConfigured(sendBtn)) return
+
+    input.value = ""
+    if (composerBox?.classList.contains("is-expanded")) {
+      composerBox.classList.remove("is-expanded")
+      expandInputBtn?.setAttribute("aria-pressed", "false")
+    }
+    autoResizeInput()
+    history.push({ role: "user", content: question })
+    void runTurn()
+  })
+
+  /** Aplica a nova avaliação; só grava/envia quando o estado muda de fato (1 entrada por messageId). */
+  function applyFeedback(msg: ChatMessage, next: ChatMessage["feedback"] | null) {
+    const prev = msg.feedback ?? null
+    const same =
+      (prev?.rating ?? null) === (next?.rating ?? null) &&
+      (prev?.reason ?? "") === (next?.reason ?? "") &&
+      (prev?.comment ?? "") === (next?.comment ?? "")
+    if (next) msg.feedback = next
+    else delete msg.feedback
+    msg.messageId ??= newMessageId() // respostas antigas (sem id) ganham um na primeira avaliação
+    saveHistory(history)
+    renderMessages()
+    if (same) return
+    void submitFeedback(
+      buildFeedbackPayload(msg.messageId, msg.meta, next?.rating ?? null, next?.reason, next?.comment),
+    )
+  }
+
+  // Ações por mensagem (delegação única em #ai-chat-messages: sem listeners duplicados a cada render)
+  bindMessageActions(messagesEl, on, {
+    onEdit(index) {
+      if (currentAbort || history[index]?.role !== "user") return
+      editingIndex = index
+      feedbackFormIndex = null
+      renderMessages()
+    },
+    onEditCancel() {
+      editingIndex = null
+      renderMessages()
+      input.focus()
+    },
+    onEditSave(index, text) {
+      const question = text.trim()
+      if (!question || currentAbort || history[index]?.role !== "user") return
+      if (!ensureConfigured(sendBtn)) return
+      // Corta a conversa a partir desta pergunta e reenvia com o texto editado
+      history = history.slice(0, index)
+      history.push({ role: "user", content: question })
+      editingIndex = null
+      void runTurn()
+    },
+    onRetry(index) {
+      if (currentAbort || index < 1 || history[index - 1]?.role !== "user") return
+      if (!ensureConfigured(sendBtn)) return
+      history = history.slice(0, index) // mantém a pergunta, descarta a resposta e o que veio depois
+      void runTurn()
+    },
+    async onCopy(index, button) {
+      const msg = history[index]
+      if (!msg) return
+      flashCopyResult(button, await copyToClipboard(msg.content))
+    },
+    onRate(index, clicked) {
+      const msg = history[index]
+      if (!msg || msg.role !== "assistant") return
+      const current = msg.feedback?.rating ?? null
+      editingIndex = null
+      if (clicked === "down") {
+        if (current === "down") {
+          // 👎 já marcado: desmarca
+          feedbackFormIndex = null
+          applyFeedback(msg, null)
+        } else {
+          // Sem avaliação ou 👍: abre o formulário de motivo (o 👎 só vale ao enviar; Cancelar mantém o anterior)
+          feedbackFormIndex = feedbackFormIndex === index ? null : index
+          renderMessages()
+        }
+        return
+      }
+      // 👍: fecha o formulário de 👎 (se aberto) e alterna entre marcado e desmarcado
+      // (com o formulário aberto o 👍 aparece desmarcado, então o clique marca, nunca desmarca)
+      const formWasOpen = feedbackFormIndex === index
+      if (formWasOpen) feedbackFormIndex = null
+      applyFeedback(msg, current === "up" && !formWasOpen ? null : { rating: "up" })
+    },
+    onFeedbackSubmit(index, reason, comment) {
+      const msg = history[index]
+      if (!msg || msg.role !== "assistant") return
+      feedbackFormIndex = null
+      applyFeedback(msg, { rating: "down", reason, comment: comment.trim().slice(0, 1000) })
+    },
+    onFeedbackCancel() {
+      feedbackFormIndex = null
+      renderMessages()
+    },
   })
 }
 

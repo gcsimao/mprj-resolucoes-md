@@ -3,6 +3,7 @@ import { pathToRoot } from "../util/path"
 // @ts-ignore
 import script from "./scripts/ai-chat.inline"
 import style from "./styles/ai-chat.scss"
+import { aiIcon } from "./scripts/ai-chat-icons"
 
 export default (() => {
   const AiChat: QuartzComponent = ({ fileData }: QuartzComponentProps) => {
@@ -56,140 +57,45 @@ export default (() => {
         >
           <header class="ai-chat-header">
             <div class="ai-chat-title-wrap">
-              <strong>Assistente IA (BYOK)</strong>
-              <span id="ai-chat-status-pill" class="ai-chat-status-pill">
+              <strong>Assistente IA</strong>
+              <button
+                type="button"
+                id="ai-chat-status-pill"
+                class="ai-chat-status-pill"
+                title="Abrir configurações de provedor, modelo e chave"
+              >
                 Configure sua chave
-              </span>
+              </button>
             </div>
             <div class="ai-chat-header-actions">
               <button
                 type="button"
                 id="ai-chat-toggle-config"
                 class="ai-chat-icon-btn"
-                title="Configurar provedor, modelo e chave"
-                aria-label="Configurar provedor, modelo e chave"
-              >
-                ⚙
-              </button>
+                title="Configurações"
+                aria-label="Abrir configurações do Assistente"
+                aria-haspopup="dialog"
+                aria-controls="ai-settings-modal"
+                dangerouslySetInnerHTML={{ __html: aiIcon("settings", 16) }}
+              />
               <button
                 type="button"
                 id="ai-chat-clear-history"
                 class="ai-chat-icon-btn"
                 title="Limpar conversa"
                 aria-label="Limpar conversa"
-              >
-                ↺
-              </button>
+                dangerouslySetInnerHTML={{ __html: aiIcon("trash", 16) }}
+              />
               <button
                 type="button"
                 id="ai-chat-close"
                 class="ai-chat-icon-btn"
                 title="Fechar (Esc)"
                 aria-label="Fechar Assistente IA"
-              >
-                ✕
-              </button>
+                dangerouslySetInnerHTML={{ __html: aiIcon("close", 16) }}
+              />
             </div>
           </header>
-
-          <section id="ai-chat-config" class="ai-chat-config">
-            <div class="ai-field">
-              <label for="ai-provider">Provedor de IA</label>
-              <select id="ai-provider">
-                <option value="gemini">Google Gemini (Recomendado — cota gratuita fácil)</option>
-                <option value="openai">OpenAI (ChatGPT API)</option>
-                <option value="groq">Groq (Modelos abertos ultrarrápidos — cota gratuita)</option>
-                <option value="custom">OpenAI-Compatível / IA Local (Avançado)</option>
-              </select>
-            </div>
-
-            <div class="ai-field" id="ai-baseurl-wrap" hidden>
-              <label for="ai-base-url">Base URL da API</label>
-              <input
-                id="ai-base-url"
-                type="url"
-                placeholder="https://openrouter.ai/api/v1 ou http://localhost:11434/v1"
-                autocomplete="off"
-              />
-            </div>
-
-            <div id="ai-provider-help" class="ai-provider-help"></div>
-
-            <div class="ai-field">
-              <label for="ai-api-key">Chave de API (API Key)</label>
-              <div class="ai-key-row">
-                <input
-                  id="ai-api-key"
-                  name="ai-provider-token"
-                  type="text"
-                  class="ai-key-masked"
-                  placeholder="Cole sua chave de API aqui"
-                  autocomplete="off"
-                  autocorrect="off"
-                  autocapitalize="off"
-                  spellcheck={false}
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-bwignore="true"
-                  data-form-type="other"
-                />
-                <button
-                  type="button"
-                  id="ai-key-visibility"
-                  class="ai-btn-secondary"
-                  aria-pressed="false"
-                  title="Mostrar ou ocultar chave"
-                >
-                  Mostrar
-                </button>
-              </div>
-            </div>
-
-            <div class="ai-field">
-              <label for="ai-model-select">Modelo</label>
-              <div class="ai-model-row">
-                <select id="ai-model-select"></select>
-                <button
-                  type="button"
-                  id="ai-load-models-btn"
-                  class="ai-btn-secondary"
-                  title="Consultar modelos disponíveis na sua conta/chave"
-                >
-                  Carregar modelos da chave
-                </button>
-              </div>
-              <small id="ai-models-hint" class="ai-models-hint">
-                Cole sua chave e clique em "Carregar modelos da chave" para listar os modelos disponíveis na sua conta.
-              </small>
-              <input
-                id="ai-model-custom"
-                type="text"
-                placeholder="Digite o ID exato do modelo"
-                autocomplete="off"
-                hidden
-              />
-            </div>
-
-            <label class="ai-checkbox-row">
-              <input type="checkbox" id="ai-remember-key" />
-              <span>
-                Lembrar chave neste navegador (<code>localStorage</code>) — por padrão fica apenas na aba atual (<code>sessionStorage</code>).
-              </span>
-            </label>
-            <p class="ai-privacy-note">
-              Sua chave permanece exclusivamente neste dispositivo e é enviada diretamente ao provedor escolhido — nunca ao repositório ou a terceiros.
-            </p>
-
-            <div class="ai-config-actions">
-              <button type="button" id="ai-test-btn" class="ai-btn-primary">
-                Testar conexão
-              </button>
-              <button type="button" id="ai-forget-btn" class="ai-btn-danger">
-                Esquecer chave
-              </button>
-            </div>
-            <div id="ai-test-result" class="ai-test-result" role="status" aria-live="polite" hidden></div>
-          </section>
 
           <div class="ai-chat-toolbar">
             <label class="ai-checkbox-row ai-checkbox-compact">
@@ -247,7 +153,18 @@ export default (() => {
                 </button>
                 <button type="submit" id="ai-chat-send" class="ai-btn-primary ai-send-btn">
                   <span class="ai-send-label">Enviar</span>
+                </button>
+                <button
+                  type="button"
+                  id="ai-chat-stop"
+                  class="ai-btn-secondary ai-stop-btn"
+                  title="Parar resposta"
+                  aria-label="Parar resposta"
+                  hidden
+                >
                   <span class="ai-btn-spinner" aria-hidden="true"></span>
+                  <span dangerouslySetInnerHTML={{ __html: aiIcon("stop", 14) }} />
+                  <span>Parar</span>
                 </button>
               </div>
             </div>
@@ -257,6 +174,152 @@ export default (() => {
             As respostas são geradas pela API configurada pelo usuário com base no acervo público e não substituem a consulta ao texto oficial nos portais do MPRJ e do CNMP.
           </footer>
         </aside>
+
+        <div id="ai-settings-modal" class="ai-settings-backdrop" hidden>
+          <div
+            class="ai-settings-modal"
+            role="dialog"
+            tabIndex={-1}
+            aria-modal="true"
+            aria-labelledby="ai-settings-title"
+          >
+            <header class="ai-settings-header">
+              <h2 id="ai-settings-title">Configurações do Assistente</h2>
+              <button
+                type="button"
+                class="ai-chat-icon-btn ai-icon-ghost"
+                data-modal-close
+                title="Fechar (Esc)"
+                aria-label="Fechar configurações"
+                dangerouslySetInnerHTML={{ __html: aiIcon("close", 16) }}
+              />
+            </header>
+
+            <div class="ai-settings-tabs" role="tablist" aria-label="Seções de configuração">
+              <button
+                type="button"
+                role="tab"
+                id="ai-settings-tab-api"
+                class="ai-settings-tab"
+                aria-selected="true"
+                aria-controls="ai-settings-panel-api"
+                tabIndex={0}
+              >
+                API / Conexão
+              </button>
+            </div>
+
+            <div
+              id="ai-settings-panel-api"
+              class="ai-settings-body"
+              role="tabpanel"
+              aria-labelledby="ai-settings-tab-api"
+            >
+              <section id="ai-chat-config" class="ai-settings-fields">
+                <div class="ai-field">
+                  <label for="ai-provider">Provedor de IA</label>
+                  <select id="ai-provider">
+                    <option value="gemini">Google Gemini (Recomendado — cota gratuita fácil)</option>
+                    <option value="openai">OpenAI (ChatGPT API)</option>
+                    <option value="groq">Groq (Modelos abertos ultrarrápidos — cota gratuita)</option>
+                    <option value="custom">OpenAI-Compatível / IA Local (Avançado)</option>
+                  </select>
+                </div>
+
+                <div class="ai-field" id="ai-baseurl-wrap" hidden>
+                  <label for="ai-base-url">Base URL da API</label>
+                  <input
+                    id="ai-base-url"
+                    type="url"
+                    placeholder="https://openrouter.ai/api/v1 ou http://localhost:11434/v1"
+                    autocomplete="off"
+                  />
+                </div>
+
+                <div id="ai-provider-help" class="ai-provider-help"></div>
+
+                <div class="ai-field">
+                  <label for="ai-api-key">Chave de API (API Key)</label>
+                  <div class="ai-key-row">
+                    <input
+                      id="ai-api-key"
+                      name="ai-provider-token"
+                      type="text"
+                      class="ai-key-masked"
+                      placeholder="Cole sua chave de API aqui"
+                      autocomplete="off"
+                      autocorrect="off"
+                      autocapitalize="off"
+                      spellcheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
+                    />
+                    <button
+                      type="button"
+                      id="ai-key-visibility"
+                      class="ai-btn-secondary"
+                      aria-pressed="false"
+                      title="Mostrar ou ocultar chave"
+                    >
+                      Mostrar
+                    </button>
+                  </div>
+                </div>
+
+                <div class="ai-field">
+                  <label for="ai-model-select">Modelo</label>
+                  <div class="ai-model-row">
+                    <select id="ai-model-select"></select>
+                    <button
+                      type="button"
+                      id="ai-load-models-btn"
+                      class="ai-btn-secondary"
+                      title="Consultar modelos disponíveis na sua conta/chave"
+                    >
+                      Carregar modelos da chave
+                    </button>
+                  </div>
+                  <small id="ai-models-hint" class="ai-models-hint">
+                    Cole sua chave e clique em "Carregar modelos da chave" para listar os modelos disponíveis na sua conta.
+                  </small>
+                  <input
+                    id="ai-model-custom"
+                    type="text"
+                    placeholder="Digite o ID exato do modelo"
+                    autocomplete="off"
+                    hidden
+                  />
+                </div>
+
+                <label class="ai-checkbox-row">
+                  <input type="checkbox" id="ai-remember-key" />
+                  <span>
+                    Lembrar chave neste navegador (<code>localStorage</code>) — por padrão fica apenas na aba atual (<code>sessionStorage</code>).
+                  </span>
+                </label>
+                <p class="ai-privacy-note">
+                  Sua chave permanece exclusivamente neste dispositivo e é enviada diretamente ao provedor escolhido — nunca ao repositório ou a terceiros.
+                </p>
+
+                <div id="ai-test-result" class="ai-test-result" role="status" aria-live="polite" hidden></div>
+              </section>
+            </div>
+
+            <footer class="ai-settings-footer">
+              <button type="button" id="ai-forget-btn" class="ai-btn-danger ai-footer-destructive">
+                Esquecer chave
+              </button>
+              <button type="button" class="ai-btn-secondary" data-modal-close data-modal-initial-focus>
+                Fechar
+              </button>
+              <button type="button" id="ai-test-btn" class="ai-btn-primary">
+                Testar conexão
+              </button>
+            </footer>
+          </div>
+        </div>
       </div>
     )
   }
