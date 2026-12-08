@@ -26,6 +26,8 @@ export default (() => {
     const path = url.pathname as FullSlug
     const baseDir = fileData.slug === "404" ? path : pathToRoot(fileData.slug!)
     const iconPath = joinSegments(baseDir, "static/icon.png")
+    // Identidade visual própria (FEAT-013): favicon vetorial + PNG 192×192 (apple-touch-icon)
+    const faviconSvgPath = joinSegments(baseDir, "static/favicon.svg")
 
     // Url of current page
     const socialUrl =
@@ -68,10 +70,13 @@ export default (() => {
           <>
             <meta property="og:image" content={ogImageDefaultPath} />
             <meta property="og:image:url" content={ogImageDefaultPath} />
+            {/* Imagem institucional estática (static/og-image.png), sem CustomOgImages */}
+            <meta property="og:image:width" content="1200" />
+            <meta property="og:image:height" content="630" />
             <meta name="twitter:image" content={ogImageDefaultPath} />
             <meta
               property="og:image:type"
-              content={`image/${getFileExtension(ogImageDefaultPath) ?? "png"}`}
+              content={`image/${(getFileExtension(ogImageDefaultPath) ?? "png").replace(/^\./, "")}`}
             />
           </>
         )}
@@ -84,7 +89,9 @@ export default (() => {
           </>
         )}
 
-        <link rel="icon" href={iconPath} />
+        <link rel="icon" type="image/svg+xml" href={faviconSvgPath} />
+        <link rel="icon" type="image/png" sizes="192x192" href={iconPath} />
+        <link rel="apple-touch-icon" href={iconPath} />
         <meta name="description" content={description} />
         <meta name="generator" content="Quartz" />
 

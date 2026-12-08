@@ -1293,7 +1293,9 @@ html.ai-chat-open .ai-chat-fab {
 }
 
 @media (min-width: 1024px) {
+  /* Painel lateral empurrado: encaixa abaixo do cabeçalho global (FEAT-013); bottom: 0 dá a altura */
   .ai-chat-drawer {
+    top: var(--ds-header-height);
     width: var(--ai-panel-width, 400px);
     box-shadow: none;
   }
@@ -1844,6 +1846,7 @@ html.ai-chat-fullscreen {
   }
 
   .ai-chat-drawer {
+    top: 0;
     left: 0;
     width: 100vw;
     height: 100dvh;

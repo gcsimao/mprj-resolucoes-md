@@ -26,6 +26,7 @@ import ConditionalRender from "./ConditionalRender"
 import AiChat from "./AiChat"
 import CleanViewToggle from "./CleanViewToggle"
 import PageFind from "./PageFind"
+import TopHeader from "./TopHeader"
 
 export {
   ArticleTitle,
@@ -56,4 +57,5 @@ export {
   AiChat,
   CleanViewToggle,
   PageFind,
+  TopHeader,
 }

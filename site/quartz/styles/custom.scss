@@ -240,6 +240,8 @@
   --ds-radius-card: 10px;
   --ds-radius-box: 8px;
   --ds-radius-control: 6px;
+  /* Altura do cabeçalho global fixo (FEAT-013); não é cor, o tema escuro herda */
+  --ds-header-height: 54px;
   --ds-shadow-card-warm: 0 1px 2px rgba(38, 35, 34, 0.05), 0 3px 10px rgba(38, 35, 34, 0.03);
   --ds-shadow-sm: 0 1px 3px rgba(43, 42, 41, 0.1);
   --ds-shadow-md: 0 6px 20px rgba(43, 42, 41, 0.18);
@@ -421,6 +423,34 @@ body {
   color: var(--ds-text);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+}
+
+/* Cabeçalho global fixo (FEAT-013): nada fica escondido atrás da barra.
+   scroll-padding vale para toda âncora (#art-X, #tema-*, #assunto-*, headings); as
+   scroll-margin-top específicas somam por cima. */
+html {
+  scroll-padding-top: var(--ds-header-height);
+}
+
+body {
+  padding-top: var(--ds-header-height);
+}
+
+/* Barras laterais sticky começam abaixo da barra (mobile/tablet seguem as regras do base.scss,
+   de especificidade maior, que tiram o sticky) */
+.page > #quartz-body > .sidebar {
+  top: var(--ds-header-height);
+  height: calc(100vh - var(--ds-header-height));
+}
+
+@media print {
+  html {
+    scroll-padding-top: 0;
+  }
+
+  body {
+    padding-top: 0 !important;
+  }
 }
 
 * {
@@ -707,44 +737,14 @@ article {
   }
 }
 
-/* Botão de Home ao lado do campo de busca (mesma altura e linguagem do MGP Pro) */
-a.home-btn {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  flex: 0 0 2rem;
-  background-color: var(--ds-surface) !important;
-  border: 1px solid var(--ds-line-warm-strong);
-  border-radius: var(--ds-radius-control);
-  color: var(--ds-text-muted) !important;
-  text-decoration: none !important;
-  padding: 0;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
-
-  &:hover {
-    background-color: var(--ds-brand-soft) !important;
-    border-color: var(--ds-brand);
-    color: var(--ds-brand) !important;
-  }
-
-  &:focus-visible {
-    outline: none;
-    border-color: var(--ds-brand);
-    box-shadow: var(--ds-focus-halo);
-  }
-
-  &.is-home {
-    background-color: var(--ds-brand-soft) !important;
-    border-color: var(--ds-brand-soft-bd);
-    color: var(--ds-brand) !important;
-  }
-}
-
 /* Ajuste responsivo limpo para mobile (<= 800px) com barra dourada e alinhamento vertical */
 @media all and (max-width: 800px) {
+  /* Menu do acervo em tela cheia abre abaixo do cabeçalho global (FEAT-013) */
+  .page > #quartz-body > .sidebar.left .explorer .explorer-content {
+    height: calc(100dvh - var(--ds-header-height));
+    max-height: calc(100dvh - var(--ds-header-height));
+  }
+
   .page > #quartz-body > .sidebar.left {
     padding: 0.65rem 0.35rem !important;
     gap: 0.55rem !important;
@@ -3166,9 +3166,9 @@ body[data-slug^="referencia-base/ref-"] {
 @media all and (min-width: 1200px) {
   .page > #quartz-body > .sidebar.right {
     position: sticky;
-    top: 0;
+    top: var(--ds-header-height);
     align-self: start;
-    max-height: 100vh;
+    max-height: calc(100vh - var(--ds-header-height));
     overflow-y: auto;
     box-sizing: border-box;
   }

@@ -1,4 +1,5 @@
 import { createSettingsModal } from "./ai-chat-settings"
+import { loadSharedAiIndex } from "./ai-index-cache"
 import {
   buildFeedbackPayload,
   clearFeedbackLog,
@@ -867,10 +868,9 @@ async function loadAiIndex(baseDir: string, statusEl: HTMLElement | null): Promi
   if (!indexLoadPromise) {
     if (statusEl) statusEl.textContent = "Carregando índice..."
     const url = resolveSiteUrl(baseDir, "static/ai-index.json")
-    indexLoadPromise = fetch(url)
-      .then(async (resp) => {
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-        const data = (await resp.json()) as AiIndexPayload
+    // Cache compartilhado com o Filtro do Acervo do cabeçalho (FEAT-013)
+    indexLoadPromise = loadSharedAiIndex<AiIndexPayload>(url)
+      .then((data) => {
         cachedIndex = data
         if (statusEl) statusEl.textContent = `${data.total} normas indexadas`
         return data
@@ -2097,6 +2097,11 @@ function initAiChat() {
   })
   on(toggleCfgBtn, "click", () => openSettings(toggleCfgBtn))
   on(statusPill, "click", () => openSettings(statusPill))
+  // Botão de Configurações do cabeçalho global (FEAT-013): mesma modal, foco volta a quem abriu
+  on(document as unknown as EventTarget, "mprj:open-settings", (e: Event) => {
+    const trigger = (e as CustomEvent<{ trigger?: HTMLElement | null }>).detail?.trigger ?? null
+    openSettings(trigger)
+  })
   on(stopBtn, "click", () => {
     currentAbort?.abort()
   })

@@ -229,7 +229,7 @@
 
   .mgp-find-floating {
     position: fixed;
-    top: 1rem;
+    top: calc(var(--ds-header-height) + 1rem);
     right: 1.25rem;
     z-index: 940;
     display: flex;
@@ -313,7 +313,7 @@ mark.mgp-find-mark {
     }
 
     .mgp-find-floating {
-      top: 0.75rem;
+      top: calc(var(--ds-header-height) + 0.75rem);
       left: 0.75rem;
       right: 0.75rem;
       width: auto;
