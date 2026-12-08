@@ -1290,6 +1290,24 @@ html.ai-compact-left .page > #quartz-body > .sidebar.left {
   container-type: inline-size; /* seguro: o drawer é fixed e não contém elementos sticky */
 }
 
+/* O Quartz estiliza toda tag <header> (margin: 2rem 0) e <footer> (margens, min-width: 100%, opacidade):
+   zera aqui para o cabeçalho e o aviso legal encostarem nas bordas do painel, sem faixas brancas. */
+.ai-chat-drawer .ai-chat-header {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+.ai-chat-drawer .ai-chat-disclaimer {
+  flex: 0 0 auto;
+  margin: 0 !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  box-sizing: border-box;
+  opacity: 1 !important;
+  overflow-wrap: anywhere;
+}
+
 .ai-chat-header {
   .ai-chat-title-wrap {
     flex: 1 1 auto;
@@ -1332,37 +1350,108 @@ html.ai-compact-left .page > #quartz-body > .sidebar.left {
   flex-direction: column;
 }
 
-/* Gaveta de conversas (painel lateral e telas estreitas) */
+/* Gaveta de conversas: no painel estreito desliza da esquerda por cima do chat, com película.
+   Sempre desenhada (fora da tela quando fechada) para a transição funcionar nos dois sentidos. */
 .ai-conv-panel {
-  display: none;
+  display: flex;
   flex-direction: column;
   min-height: 0;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  width: min(300px, 86%);
+  box-sizing: border-box;
   background: var(--ds-canvas);
   border-right: 1px solid var(--ds-line-warm);
+  box-shadow: var(--ds-shadow-md);
+  transform: translateX(-100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform 0.2s ease-out,
+    opacity 0.2s ease-out,
+    visibility 0s linear 0.2s;
 }
 
 .ai-conv-scrim {
-  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--ds-overlay-backdrop);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease-out,
+    visibility 0s linear 0.2s;
 }
 
 .ai-chat-drawer.is-conv-open {
   .ai-conv-panel {
-    display: flex;
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 3;
-    width: min(300px, 86%);
-    box-shadow: var(--ds-shadow-md);
+    transform: none;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 0.2s ease-out,
+      opacity 0.2s ease-out,
+      visibility 0s;
   }
 
   .ai-conv-scrim {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    background: var(--ds-overlay-backdrop);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity 0.2s ease-out,
+      visibility 0s;
+  }
+}
+
+@keyframes ai-conv-slide-in {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* Painel largo (≥ 620px): a lista abre acoplada ao lado do chat, sem película (dá para usar os dois) */
+@container (min-width: 620px) {
+  .ai-chat-drawer:not(.is-conv-open) .ai-conv-panel {
+    display: none;
+  }
+
+  .ai-chat-drawer.is-conv-open {
+    .ai-conv-panel {
+      position: static;
+      flex: 0 0 232px;
+      width: 232px;
+      box-shadow: none;
+      transition: none;
+      animation: ai-conv-slide-in 0.2s ease-out;
+    }
+
+    .ai-conv-scrim {
+      display: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-conv-panel,
+  .ai-conv-scrim,
+  .ai-chat-drawer.is-conv-open .ai-conv-panel,
+  .ai-chat-drawer.is-conv-open .ai-conv-scrim {
+    transition: none !important;
+    animation: none !important;
   }
 }
 
@@ -1651,14 +1740,27 @@ html.ai-chat-fullscreen {
 }
 
 @media (min-width: 900px) {
+  /* Tela cheia larga: a lista é coluna fixa (recolhível), sem película nem animação */
   html.ai-chat-fullscreen {
-    .ai-conv-panel {
+    .ai-chat-drawer:not(.is-conv-collapsed) .ai-conv-panel {
       display: flex;
+      position: static;
       flex: 0 0 260px;
       width: 260px;
+      transform: none;
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      box-shadow: none;
+      transition: none;
+      animation: none;
     }
 
     .ai-chat-drawer.is-conv-collapsed .ai-conv-panel {
+      display: none;
+    }
+
+    .ai-conv-scrim {
       display: none;
     }
 

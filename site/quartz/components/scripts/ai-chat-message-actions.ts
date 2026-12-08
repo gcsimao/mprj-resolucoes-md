@@ -61,6 +61,7 @@ export function buildUserActions(index: number, busy: boolean): HTMLElement {
   bar.appendChild(
     iconButton("edit", "pencil", "Editar pergunta", index, { disabled: busy, disabledTitle: BUSY_TITLE }),
   )
+  bar.appendChild(iconButton("copy", "copy", "Copiar pergunta", index))
   return bar
 }
 

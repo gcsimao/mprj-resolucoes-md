@@ -1463,13 +1463,17 @@ function initAiChat() {
     }
     if (!open && convUi?.cancelTransient()) convUi.render()
     syncConvToggle()
-    if (open && !convIsColumn()) {
+    if (open && !convIsColumn() && !convIsDocked()) {
       convList?.querySelector<HTMLButtonElement>('.ai-conv-item.is-active .ai-conv-open, .ai-conv-open')?.focus()
     }
   }
 
+  /** Painel largo (≥ 620px, via @container): a lista fica acoplada ao lado do chat, sem película. */
+  const convIsDocked = () => convOverlayOpen && !!convPanel && getComputedStyle(convPanel).position !== "absolute"
+
+  /** Fecha a gaveta sobreposta (a lista acoplada ao lado do chat continua aberta). */
   function closeConvOverlay() {
-    if (convOverlayOpen) setConvVisible(false)
+    if (convOverlayOpen && !convIsDocked()) setConvVisible(false)
   }
 
   function setFullscreen(enabled: boolean) {
@@ -1804,7 +1808,7 @@ function initAiChat() {
     sessionStorage.setItem(STORAGE_KEYS.isOpen, open ? "1" : "0")
     if (!open) {
       if (isFullscreen()) setFullscreen(false)
-      closeConvOverlay()
+      if (convOverlayOpen) setConvVisible(false)
     }
     syncCompactClasses()
     if (open) {
