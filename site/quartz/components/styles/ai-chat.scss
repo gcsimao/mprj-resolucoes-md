@@ -1157,6 +1157,93 @@ html.ai-chat-open .ai-chat-fab {
   display: none;
 }
 
+/* =========================================================
+   Indicador no botão flutuante (data-bg-status): resposta sendo gerada,
+   pronta ou com erro enquanto o painel está fechado
+   ========================================================= */
+.ai-chat-fab[data-bg-status="loading"] {
+  animation: ai-fab-pulse 1.6s ease-in-out infinite;
+
+  > svg {
+    display: none;
+  }
+
+  &::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid var(--ds-on-brand);
+    border-right-color: transparent;
+    animation: ai-fab-spin 0.8s linear infinite;
+  }
+}
+
+.ai-chat-fab[data-bg-status="ready"]::after,
+.ai-chat-fab[data-bg-status="error"]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  border: 2px solid var(--ds-bg);
+  background: var(--ds-status-vigente-accent);
+  animation: ai-fab-dot-in 0.6s ease-out 1;
+}
+
+.ai-chat-fab[data-bg-status="error"]::after {
+  background: var(--ds-status-revogada-accent);
+}
+
+@keyframes ai-fab-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ai-fab-pulse {
+  0%,
+  100% {
+    box-shadow: var(--ds-shadow-md), 0 0 0 0 var(--ds-brand-soft);
+  }
+  50% {
+    box-shadow: var(--ds-shadow-md), 0 0 0 5px var(--ds-brand-soft);
+  }
+}
+
+@keyframes ai-fab-dot-in {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-chat-fab[data-bg-status="loading"],
+  .ai-chat-fab[data-bg-status="ready"]::after,
+  .ai-chat-fab[data-bg-status="error"]::after {
+    animation: none;
+  }
+
+  /* Sem giro: o anel parado continua indicando "respondendo" (o rótulo também muda) */
+  .ai-chat-fab[data-bg-status="loading"]::before {
+    animation: none;
+    border-right-color: var(--ds-on-brand);
+    border-style: dotted;
+  }
+}
+
 .ai-resize-handle {
   display: none;
 }

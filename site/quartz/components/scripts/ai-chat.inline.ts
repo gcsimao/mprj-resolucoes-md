@@ -193,6 +193,8 @@ const STORAGE_KEYS = {
   apiKey: "mprj_ai_api_key",
   history: "mprj_ai_chat_history_v1",
   isOpen: "mprj_ai_chat_open_v1",
+  /** Aviso pendente no botão flutuante ("ready" | "error"), mantido entre navegações SPA. */
+  bgStatus: "mprj_ai_bg_status_v1",
   includeRevoked: "mprj_ai_include_revoked",
   useCurrentPage: "mprj_ai_use_current_page",
   modelsCache: "mprj_ai_models_cache_v1",
@@ -1825,12 +1827,49 @@ function initAiChat() {
     form!.setAttribute("aria-busy", String(busyHere))
   }
 
+  // ---- Indicador no botão flutuante (resposta em andamento / pronta / com erro com o painel fechado) ----
+  type FabStatus = "idle" | "loading" | "ready" | "error"
+  const fabIdleLabel = fab.getAttribute("aria-label") || "Abrir Assistente IA"
+  const fabIdleTitle = fab.getAttribute("title") || ""
+  const FAB_LABELS: Record<Exclude<FabStatus, "idle">, string> = {
+    loading: "Assistente IA está respondendo...",
+    ready: "Resposta pronta — clique para abrir o Assistente IA",
+    error: "Erro ao responder — clique para tentar novamente",
+  }
+  function readPendingFab(): "ready" | "error" | null {
+    try {
+      const v = sessionStorage.getItem(STORAGE_KEYS.bgStatus)
+      return v === "ready" || v === "error" ? v : null
+    } catch {
+      return null
+    }
+  }
+  function writePendingFab(v: "ready" | "error" | null) {
+    try {
+      if (v) sessionStorage.setItem(STORAGE_KEYS.bgStatus, v)
+      else sessionStorage.removeItem(STORAGE_KEYS.bgStatus)
+    } catch {
+      // storage bloqueado: o aviso vale só nesta página
+    }
+  }
+  /** Recalcula o estado do botão: gerando > aviso pendente > normal. Com o painel aberto, sempre normal. */
+  function syncFabStatus() {
+    const closed = drawer!.hidden
+    const status: FabStatus = !closed ? "idle" : busyChatId !== null ? "loading" : readPendingFab() ?? "idle"
+    fab!.dataset.bgStatus = status
+    const label = status === "idle" ? fabIdleLabel : FAB_LABELS[status]
+    fab!.setAttribute("aria-label", label)
+    fab!.title = status === "idle" ? fabIdleTitle : label
+  }
+
   function setDrawerOpen(open: boolean) {
     drawer!.hidden = !open
     if (backdrop) backdrop.hidden = !open
     document.documentElement.classList.toggle("ai-chat-open", open)
     fab!.setAttribute("aria-expanded", String(open))
     sessionStorage.setItem(STORAGE_KEYS.isOpen, open ? "1" : "0")
+    if (open) writePendingFab(null) // abriu o painel: o aviso foi visto
+    syncFabStatus()
     if (!open) {
       if (isFullscreen()) setFullscreen(false)
       if (convOverlayOpen) setConvVisible(false)
@@ -2179,13 +2218,17 @@ function initAiChat() {
     const signal = abort.signal
     currentAbort = abort
     busyChatId = chat.id
+    writePendingFab(null)
+    syncFabStatus()
     resetTransientUi()
     persist(chat, true) // guarda a pergunta já (se navegar no meio, ela volta como "interrompida")
     const loadingMsg: ChatMessage = { role: "assistant", content: "", loading: true }
     msgs.push(loadingMsg)
     renderAll()
     // Substitui o "carregando" pela resposta final (se a conversa foi excluída no meio, descarta)
+    let outcome: ChatMessage["status"] = undefined
     const finish = (msg: ChatMessage) => {
+      outcome = msg.status
       const pos = msgs.indexOf(loadingMsg)
       if (pos >= 0) msgs[pos] = { ...msg, messageId: newMessageId() }
     }
@@ -2544,6 +2587,11 @@ ${outline}`)
       if (currentAbort === abort) currentAbort = null
       if (busyChatId === chat.id) busyChatId = null
       if (!disposed) {
+        // Painel fechado: avisa no botão flutuante (Parar não gera aviso)
+        if (drawer!.hidden && (outcome === "done" || outcome === "error")) {
+          writePendingFab(outcome === "done" ? "ready" : "error")
+        }
+        syncFabStatus()
         if (findChat(store, chat.id)) {
           if (otherTabChanged) reloadFromStorage(chat) // não apaga o que a outra aba criou/renomeou/excluiu
           persist(chat, true)
