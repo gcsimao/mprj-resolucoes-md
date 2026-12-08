@@ -4,9 +4,28 @@ import {
   clearFeedbackLog,
   FeedbackRating,
   newMessageId,
+  removeFeedbackFor,
   submitFeedback,
   TurnMeta,
 } from "./ai-chat-feedback"
+import {
+  createChat,
+  deleteAllChats,
+  deleteChat,
+  findChat,
+  getActiveChat,
+  loadStore,
+  messageIdsOf,
+  renameChat,
+  saveStore,
+  sortedChats,
+  StoredChat,
+  touchChat,
+  CHATS_KEY,
+} from "./ai-chat-store"
+import { aiIcon } from "./ai-chat-icons"
+import { bindResizeHandle, refreshPanelLayout, syncCompactClasses } from "./ai-chat-resize"
+import { createConversationList } from "./ai-chat-conversations"
 import {
   bindMessageActions,
   buildAssistantActions,
@@ -1084,37 +1103,27 @@ function forgetApiKey(): void {
   clearCachedModels()
 }
 
-function loadHistory(): ChatMessage[] {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEYS.history)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    // Remove eventuais mensagens temporárias de carregamento interrompido
-    const clean: ChatMessage[] = parsed.filter(
-      (m: any) =>
-        m &&
-        !m.loading &&
-        typeof m.content === "string" &&
-        !m.content.includes("Pesquisando normas no acervo"),
-    )
-    // Pergunta sem resposta (navegação durante o envio): marca como interrompida para permitir "Tentar de novo"
-    if (clean.length > 0 && clean[clean.length - 1].role === "user") {
-      clean.push({ role: "assistant", content: ABORTED_TEXT, status: "aborted" })
-    }
-    return clean
-  } catch {
-    return []
+/**
+ * Limpa as mensagens de uma conversa salva: remove "carregando" e lixo, garante messageId nas respostas
+ * e marca pergunta sem resposta (navegação durante o envio) como interrompida, para permitir "Tentar de novo".
+ */
+function sanitizeMessages(raw: any[]): ChatMessage[] {
+  if (!Array.isArray(raw)) return []
+  const clean: ChatMessage[] = raw.filter(
+    (m: any) =>
+      m &&
+      !m.loading &&
+      (m.role === "user" || m.role === "assistant") &&
+      typeof m.content === "string" &&
+      !m.content.includes("Pesquisando normas no acervo"),
+  )
+  for (const m of clean) {
+    if (m.role === "assistant" && !m.messageId) m.messageId = newMessageId()
   }
-}
-
-function saveHistory(messages: ChatMessage[]): void {
-  try {
-    const clean = messages.filter((m) => !m.loading).slice(-20)
-    sessionStorage.setItem(STORAGE_KEYS.history, JSON.stringify(clean))
-  } catch {
-    // Ignora cota de sessionStorage
+  if (clean.length > 0 && clean[clean.length - 1].role === "user") {
+    clean.push({ role: "assistant", content: ABORTED_TEXT, status: "aborted", messageId: newMessageId() })
   }
+  return clean
 }
 
 function isNormativeSlug(rawSlug: string): boolean {
@@ -1250,7 +1259,16 @@ function initAiChat() {
   const drawer = document.getElementById("ai-chat-drawer") as HTMLElement | null
   const closeBtn = document.getElementById("ai-chat-close") as HTMLButtonElement | null
   const toggleCfgBtn = document.getElementById("ai-chat-toggle-config") as HTMLButtonElement | null
-  const clearBtn = document.getElementById("ai-chat-clear-history") as HTMLButtonElement | null
+  const newChatBtn = document.getElementById("ai-chat-new") as HTMLButtonElement | null
+  const fullscreenBtn = document.getElementById("ai-chat-fullscreen") as HTMLButtonElement | null
+  const convToggleBtn = document.getElementById("ai-chat-conv-toggle") as HTMLButtonElement | null
+  const fsChip = document.getElementById("ai-fs-context-chip") as HTMLButtonElement | null
+  const resizeHandle = document.getElementById("ai-resize-handle") as HTMLElement | null
+  const convPanel = document.getElementById("ai-conv-panel") as HTMLElement | null
+  const convList = document.getElementById("ai-conv-list") as HTMLElement | null
+  const convFoot = document.getElementById("ai-conv-foot") as HTMLElement | null
+  const convNewBtn = document.getElementById("ai-conv-new") as HTMLButtonElement | null
+  const convScrim = document.getElementById("ai-conv-scrim") as HTMLElement | null
   const statusPill = document.getElementById("ai-chat-status-pill") as HTMLElement | null
 
   const settingsBackdrop = document.getElementById("ai-settings-modal") as HTMLElement | null
@@ -1296,7 +1314,11 @@ function initAiChat() {
     window.addCleanup(() => el.removeEventListener(evt, fn))
   }
 
-  let history: ChatMessage[] = loadHistory()
+  // Conversas salvas neste navegador; `history` é sempre o array de mensagens da conversa ativa
+  const store = loadStore<ChatMessage>(sanitizeMessages, STORAGE_KEYS.history)
+  let history: ChatMessage[] = getActiveChat(store).messages
+  /** Conversa da resposta em andamento (uma por vez, presa à conversa de origem). */
+  let busyChatId: string | null = null
   let keyDebounceTimer: number | null = null
   /** Turno em andamento (Parar = abort). */
   let currentAbort: AbortController | null = null
@@ -1318,6 +1340,179 @@ function initAiChat() {
   function openSettings(trigger?: HTMLElement | null) {
     settings?.open(trigger ?? null)
   }
+
+  // ---------- Conversas ----------
+  const activeChat = () => getActiveChat(store)
+
+  /** Grava o repositório; apaga o feedback local das conversas descartadas pelo limite ou pela cota. */
+  function persist(chat?: StoredChat<ChatMessage>, touch = false) {
+    if (chat && touch) touchChat(chat)
+    const dropped = saveStore(store, busyChatId ?? undefined)
+    if (dropped.length > 0) removeFeedbackFor(messageIdsOf(dropped))
+  }
+
+  /** Troca o array de mensagens da conversa ativa (Editar / Tentar de novo cortam o histórico). */
+  function setHistory(next: ChatMessage[]) {
+    history = next
+    activeChat().messages = next
+  }
+
+  function resetTransientUi() {
+    editingIndex = null
+    feedbackFormIndex = null
+  }
+
+  function renderAll() {
+    renderMessages()
+    convUi?.render()
+    updateComposerState()
+  }
+
+  function activateChat(id: string) {
+    if (!findChat(store, id)) return
+    store.activeChatId = id
+    history = activeChat().messages
+    resetTransientUi()
+    persist()
+    renderAll()
+  }
+
+  function startNewChat() {
+    createChat(store) // se a ativa ainda está vazia, reaproveita (não cria outra vazia)
+    history = activeChat().messages
+    resetTransientUi()
+    persist()
+    renderAll()
+    closeConvOverlay()
+    input!.focus()
+  }
+
+  function removeChat(id: string) {
+    if (busyChatId === id) currentAbort?.abort() // a resposta em andamento era desta conversa
+    const removed = deleteChat(store, id)
+    if (removed) removeFeedbackFor(messageIdsOf([removed])) // LGPD: o feedback local sai junto
+    history = activeChat().messages
+    resetTransientUi()
+    persist()
+    renderAll()
+  }
+
+  function removeAllChats() {
+    currentAbort?.abort()
+    deleteAllChats(store)
+    clearFeedbackLog() // LGPD: perguntas/comentários do feedback local saem junto com as conversas
+    history = activeChat().messages
+    resetTransientUi()
+    persist()
+    renderAll()
+  }
+
+  /** Outra aba gravou as conversas enquanto esta respondia (juntar antes de gravar). */
+  let otherTabChanged = false
+
+  /**
+   * Recarrega as conversas gravadas por outra aba. `keep` (a conversa que esta aba acabou de responder)
+   * prevalece sobre a cópia gravada. A edição/formulário só fecha se a conversa ativa mudou de fato.
+   */
+  function reloadFromStorage(keep?: StoredChat<ChatMessage>) {
+    const before = activeChat()
+    const beforeLen = before.messages.length
+    const fresh = loadStore<ChatMessage>(sanitizeMessages, STORAGE_KEYS.history)
+    if (keep) {
+      const pos = fresh.chats.findIndex((c) => c.id === keep.id)
+      if (pos >= 0) fresh.chats[pos] = keep // excluída na outra aba: respeita a exclusão
+    }
+    store.chats = fresh.chats
+    if (!findChat(store, store.activeChatId)) store.activeChatId = fresh.activeChatId
+    history = activeChat().messages
+    if (activeChat().id !== before.id || history.length !== beforeLen) resetTransientUi()
+  }
+
+  // ---------- Modo tela cheia e lista de conversas ----------
+  const FULLSCREEN_KEY = "mprj_ai_fullscreen_v1"
+  const CONV_COLLAPSED_KEY = "mprj_ai_conv_collapsed"
+  const htmlEl = document.documentElement
+  const isFullscreen = () => htmlEl.classList.contains("ai-chat-fullscreen")
+  /** Na tela cheia larga a lista é coluna fixa (recolhível); no painel lateral e em telas estreitas, gaveta. */
+  const convIsColumn = () => isFullscreen() && window.innerWidth >= 900
+  let convOverlayOpen = false
+
+  function convVisible(): boolean {
+    return convIsColumn() ? !drawer!.classList.contains("is-conv-collapsed") : convOverlayOpen
+  }
+
+  function syncConvToggle() {
+    const visible = convVisible()
+    convToggleBtn?.setAttribute("aria-expanded", String(visible))
+    const label = visible ? "Ocultar conversas" : "Mostrar conversas"
+    convToggleBtn?.setAttribute("aria-label", label)
+    if (convToggleBtn) convToggleBtn.title = label
+  }
+
+  function setConvVisible(open: boolean) {
+    if (convIsColumn()) {
+      drawer!.classList.toggle("is-conv-collapsed", !open)
+      try {
+        localStorage.setItem(CONV_COLLAPSED_KEY, open ? "0" : "1")
+      } catch {
+        // ignora
+      }
+    } else {
+      convOverlayOpen = open
+      drawer!.classList.toggle("is-conv-open", open)
+    }
+    if (!open && convUi?.cancelTransient()) convUi.render()
+    syncConvToggle()
+    if (open && !convIsColumn()) {
+      convList?.querySelector<HTMLButtonElement>('.ai-conv-item.is-active .ai-conv-open, .ai-conv-open')?.focus()
+    }
+  }
+
+  function closeConvOverlay() {
+    if (convOverlayOpen) setConvVisible(false)
+  }
+
+  function setFullscreen(enabled: boolean) {
+    htmlEl.classList.toggle("ai-chat-fullscreen", enabled)
+    try {
+      sessionStorage.setItem(FULLSCREEN_KEY, enabled ? "1" : "0")
+    } catch {
+      // ignora
+    }
+    convOverlayOpen = false
+    drawer!.classList.remove("is-conv-open")
+    drawer!.setAttribute("aria-modal", String(enabled))
+    if (fullscreenBtn) {
+      const label = enabled ? "Voltar para o painel lateral" : "Expandir para tela cheia"
+      fullscreenBtn.innerHTML = aiIcon(enabled ? "minimize" : "maximize", 16) // SVG estático
+      fullscreenBtn.title = label
+      fullscreenBtn.setAttribute("aria-label", label)
+      fullscreenBtn.setAttribute("aria-pressed", String(enabled))
+    }
+    if (fsChip) fsChip.hidden = !enabled
+    syncConvToggle()
+    // Ao voltar ao painel, as colunas da wiki se ajustam na hora à largura restaurada
+    syncCompactClasses()
+  }
+
+  const convUi = convList
+    ? createConversationList(convList, convFoot, on, {
+        list: () => sortedChats(store),
+        activeId: () => store.activeChatId,
+        busyId: () => busyChatId,
+        onOpen(id) {
+          if (id !== store.activeChatId) activateChat(id)
+          closeConvOverlay()
+          input!.focus()
+        },
+        onRename(id, title) {
+          renameChat(store, id, title)
+          persist()
+        },
+        onDelete: (id) => removeChat(id),
+        onDeleteAll: () => removeAllChats(),
+      })
+    : null
 
   function getActiveModel(): string {
     if (modelSel!.value === "__custom__" || modelSel!.hidden) {
@@ -1579,15 +1774,26 @@ function initAiChat() {
     input.style.height = `${Math.min(input.scrollHeight, maxPx)}px`
   }
 
-  /** Durante o envio, "Enviar" dá lugar a "Parar" (sem duplo envio por Enter). */
-  function setSendingState(isSending: boolean) {
-    sendBtn!.hidden = isSending
-    sendBtn!.disabled = isSending
-    if (stopBtn) {
-      stopBtn.hidden = !isSending
-      stopBtn.classList.toggle("is-loading", isSending)
+  /**
+   * Durante o envio, "Enviar" dá lugar a "Parar" na conversa que está respondendo.
+   * Nas outras conversas, Enviar fica desabilitado (uma resposta por vez) e o title explica o porquê.
+   */
+  function updateComposerState() {
+    const busyHere = busyChatId !== null && busyChatId === store.activeChatId
+    const busyElsewhere = busyChatId !== null && !busyHere
+    sendBtn!.hidden = busyHere
+    sendBtn!.disabled = busyChatId !== null
+    if (busyElsewhere) {
+      const other = findChat(store, busyChatId!)
+      sendBtn!.title = `Aguarde a resposta na conversa “${other?.title ?? ""}” (ou clique em Parar lá)`
+    } else {
+      sendBtn!.removeAttribute("title")
     }
-    form!.setAttribute("aria-busy", String(isSending))
+    if (stopBtn) {
+      stopBtn.hidden = !busyHere
+      stopBtn.classList.toggle("is-loading", busyHere)
+    }
+    form!.setAttribute("aria-busy", String(busyHere))
   }
 
   function setDrawerOpen(open: boolean) {
@@ -1596,7 +1802,20 @@ function initAiChat() {
     document.documentElement.classList.toggle("ai-chat-open", open)
     fab!.setAttribute("aria-expanded", String(open))
     sessionStorage.setItem(STORAGE_KEYS.isOpen, open ? "1" : "0")
+    if (!open) {
+      if (isFullscreen()) setFullscreen(false)
+      closeConvOverlay()
+    }
+    syncCompactClasses()
     if (open) {
+      // Com o painel escondido a rolagem não tem efeito: ao mostrar, vai para a última mensagem
+      if (editingIndex === null && feedbackFormIndex === null) {
+        messagesEl!.scrollTop = messagesEl!.scrollHeight
+        // de novo no próximo quadro: barras do painel (ex.: "Em tela") ainda podem mudar a altura
+        requestAnimationFrame(() => {
+          if (!disposed) messagesEl!.scrollTop = messagesEl!.scrollHeight
+        })
+      }
       void loadAiIndex(baseDir, indexStatusEl).catch(() => {})
       if (cachedIndex && indexStatusEl) {
         indexStatusEl.textContent = `${cachedIndex.total} normas indexadas`
@@ -1630,31 +1849,96 @@ function initAiChat() {
   }
 
   renderProviderOptions(providerSel.value, true)
-  renderMessages()
+  try {
+    drawer.classList.toggle("is-conv-collapsed", localStorage.getItem(CONV_COLLAPSED_KEY) === "1")
+  } catch {
+    // ignora
+  }
+  renderAll()
   autoResizeInput()
 
   // A classe do <html> sobrevive à navegação SPA; aqui só alinhamos o painel recém-desenhado a ela
   setDrawerOpen(sessionStorage.getItem(STORAGE_KEYS.isOpen) === "1")
+  setFullscreen(!drawer.hidden && sessionStorage.getItem(FULLSCREEN_KEY) === "1")
+  bindResizeHandle(resizeHandle, on)
+  refreshPanelLayout()
 
   // Eventos de UI (registrados via window.addCleanup)
   on(fab, "click", () => setDrawerOpen(drawer.hidden))
   on(closeBtn, "click", () => setDrawerOpen(false))
   on(backdrop, "click", () => setDrawerOpen(false))
+  // Esc em camadas: modal ⚙ (trata antes, na captura) → edição/formulário 👎/renomear (param a propagação)
+  // → confirmação na lista → gaveta de conversas → tela cheia → fechar o painel
   on(document, "keydown", (e: Event) => {
     const ke = e as KeyboardEvent
-    if (ke.key === "Escape" && !drawer.hidden && !settings?.isOpen()) setDrawerOpen(false)
+    if (ke.key !== "Escape" || drawer.hidden || settings?.isOpen()) return
+    // Esc digitado em outro componente da página (ex.: busca Ctrl+K) é dele, não do painel
+    const t = ke.target
+    if (t instanceof Element && !drawer.contains(t) && t !== document.body && t !== document.documentElement) return
+    if (convUi?.cancelTransient()) {
+      convUi.render()
+      return
+    }
+    if (convOverlayOpen) {
+      setConvVisible(false)
+      convToggleBtn?.focus()
+      return
+    }
+    if (isFullscreen()) {
+      setFullscreen(false)
+      fullscreenBtn?.focus()
+      return
+    }
+    setDrawerOpen(false)
+  })
+  // Tela cheia é modal: Tab circula só dentro do painel (a página por trás fica escondida)
+  on(window, "keydown", (e: Event) => {
+    const ke = e as KeyboardEvent
+    if (ke.key !== "Tab" || !isFullscreen() || drawer.hidden || settings?.isOpen()) return
+    const items = Array.from(
+      drawer.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null)
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    const active = document.activeElement
+    if (ke.shiftKey && (active === first || !drawer.contains(active))) {
+      ke.preventDefault()
+      last.focus()
+    } else if (!ke.shiftKey && (active === last || !drawer.contains(active))) {
+      ke.preventDefault()
+      first.focus()
+    }
+  })
+  on(convToggleBtn, "click", () => setConvVisible(!convVisible()))
+  on(convScrim, "click", () => setConvVisible(false))
+  on(newChatBtn, "click", () => startNewChat())
+  on(convNewBtn, "click", () => startNewChat())
+  on(fullscreenBtn, "click", () => setFullscreen(!isFullscreen()))
+  on(fsChip, "click", () => setFullscreen(false))
+  // Link de norma dentro de uma resposta, na tela cheia: volta ao painel antes da navegação SPA seguir
+  on(messagesEl, "click", (e: Event) => {
+    if (!isFullscreen()) return
+    const link = (e.target as HTMLElement | null)?.closest("a.internal")
+    if (link) setFullscreen(false)
+  })
+  on(window, "resize", () => syncConvToggle())
+  // Outra aba mexeu nas conversas: recarrega (se esta aba não estiver respondendo)
+  on(window, "storage", (e: Event) => {
+    const se = e as StorageEvent
+    if (se.key !== CHATS_KEY) return
+    // Respondendo: não troca o repositório no meio; junta tudo ao terminar (finally do runTurn)
+    if (currentAbort) {
+      otherTabChanged = true
+      return
+    }
+    reloadFromStorage()
+    renderAll()
   })
   on(toggleCfgBtn, "click", () => openSettings(toggleCfgBtn))
   on(statusPill, "click", () => openSettings(statusPill))
-  on(clearBtn, "click", () => {
-    currentAbort?.abort()
-    history = []
-    editingIndex = null
-    feedbackFormIndex = null
-    saveHistory(history)
-    clearFeedbackLog() // LGPD: perguntas/comentários do feedback local saem junto com a conversa
-    renderMessages()
-  })
   on(stopBtn, "click", () => {
     currentAbort?.abort()
   })
@@ -1830,9 +2114,9 @@ function initAiChat() {
     return true
   }
 
-  function cleanTurnsForContext(): { role: "user" | "assistant"; content: string }[] {
+  function cleanTurnsForContext(msgs: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
     // Histórico anterior ao turno atual (sem a pergunta atual e sem o "carregando"), só pares concluídos
-    const prior = history.slice(0, -2)
+    const prior = msgs.slice(0, -2)
     const pairs: { role: "user" | "assistant"; content: string }[] = []
     for (let i = 0; i < prior.length - 1; i++) {
       const u = prior[i]
@@ -1850,7 +2134,10 @@ function initAiChat() {
    * Usado pelo envio normal, por "Tentar de novo" e por "Salvar e reenviar".
    */
   async function runTurn() {
-    const last = history[history.length - 1]
+    // A resposta fica presa à conversa de origem: trocar de conversa no meio não mistura nada
+    const chat = activeChat()
+    const msgs = chat.messages
+    const last = msgs[msgs.length - 1]
     if (!last || last.role !== "user" || currentAbort) return
     const question = last.content
 
@@ -1862,17 +2149,16 @@ function initAiChat() {
     const abort = new AbortController()
     const signal = abort.signal
     currentAbort = abort
-    editingIndex = null
-    feedbackFormIndex = null
-    setSendingState(true)
-    saveHistory(history) // guarda a pergunta já (se navegar no meio, ela volta como "interrompida")
+    busyChatId = chat.id
+    resetTransientUi()
+    persist(chat, true) // guarda a pergunta já (se navegar no meio, ela volta como "interrompida")
     const loadingMsg: ChatMessage = { role: "assistant", content: "", loading: true }
-    history.push(loadingMsg)
-    renderMessages()
-    // Substitui o "carregando" pela resposta final (se a conversa foi limpa no meio, descarta)
+    msgs.push(loadingMsg)
+    renderAll()
+    // Substitui o "carregando" pela resposta final (se a conversa foi excluída no meio, descarta)
     const finish = (msg: ChatMessage) => {
-      const pos = history.indexOf(loadingMsg)
-      if (pos >= 0) history[pos] = msg
+      const pos = msgs.indexOf(loadingMsg)
+      if (pos >= 0) msgs[pos] = { ...msg, messageId: newMessageId() }
     }
 
     const meta: TurnMeta = {
@@ -2059,7 +2345,7 @@ function initAiChat() {
         "  4. **Outras normas relacionadas:** destaque brevemente outras normas relevantes presentes no pacote recuperado OU expressamente citadas no corpo da norma principal (ex.: normas de arquivamento, sistemas como Integra Extrajudicial, procedimentos conexos), explicando em 1 linha como se relacionam com a dúvida."
 
       const augmentedMessages = [
-        ...cleanTurnsForContext(),
+        ...cleanTurnsForContext(msgs),
         {
           role: "user" as const,
           content: `Pergunta do usuário:\n${question}\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
@@ -2110,10 +2396,14 @@ function initAiChat() {
       )
     } finally {
       if (currentAbort === abort) currentAbort = null
+      if (busyChatId === chat.id) busyChatId = null
       if (!disposed) {
-        saveHistory(history)
-        setSendingState(false)
-        renderMessages()
+        if (findChat(store, chat.id)) {
+          if (otherTabChanged) reloadFromStorage(chat) // não apaga o que a outra aba criou/renomeou/excluiu
+          persist(chat, true)
+        }
+        otherTabChanged = false
+        renderAll()
       }
     }
   }
@@ -2145,7 +2435,7 @@ function initAiChat() {
     if (next) msg.feedback = next
     else delete msg.feedback
     msg.messageId ??= newMessageId() // respostas antigas (sem id) ganham um na primeira avaliação
-    saveHistory(history)
+    persist()
     renderMessages()
     if (same) return
     void submitFeedback(
@@ -2171,15 +2461,14 @@ function initAiChat() {
       if (!question || currentAbort || history[index]?.role !== "user") return
       if (!ensureConfigured(sendBtn)) return
       // Corta a conversa a partir desta pergunta e reenvia com o texto editado
-      history = history.slice(0, index)
-      history.push({ role: "user", content: question })
+      setHistory([...history.slice(0, index), { role: "user", content: question }])
       editingIndex = null
       void runTurn()
     },
     onRetry(index) {
       if (currentAbort || index < 1 || history[index - 1]?.role !== "user") return
       if (!ensureConfigured(sendBtn)) return
-      history = history.slice(0, index) // mantém a pergunta, descarta a resposta e o que veio depois
+      setHistory(history.slice(0, index)) // mantém a pergunta, descarta a resposta e o que veio depois
       void runTurn()
     },
     async onCopy(index, button) {

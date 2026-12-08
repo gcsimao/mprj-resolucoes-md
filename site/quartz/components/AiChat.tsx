@@ -55,7 +55,28 @@ export default (() => {
           aria-label="Assistente IA do Acervo MPRJ"
           hidden
         >
+          <div
+            id="ai-resize-handle"
+            class="ai-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar painel (arraste, setas ← → ou duplo clique para o padrão)"
+            aria-controls="ai-chat-drawer"
+            title="Arraste para redimensionar · duplo clique volta ao padrão"
+            tabIndex={0}
+          />
+
           <header class="ai-chat-header">
+            <button
+              type="button"
+              id="ai-chat-conv-toggle"
+              class="ai-chat-icon-btn"
+              title="Conversas"
+              aria-label="Mostrar conversas"
+              aria-expanded="false"
+              aria-controls="ai-conv-panel"
+              dangerouslySetInnerHTML={{ __html: aiIcon("messages", 16) }}
+            />
             <div class="ai-chat-title-wrap">
               <strong>Assistente IA</strong>
               <button
@@ -67,7 +88,35 @@ export default (() => {
                 Configure sua chave
               </button>
             </div>
+            <button
+              type="button"
+              id="ai-fs-context-chip"
+              class="ai-fs-chip"
+              title="Voltar ao painel lateral com esta página visível"
+              hidden
+            >
+              <span class="ai-fs-chip-icon" dangerouslySetInnerHTML={{ __html: aiIcon("fileText", 14) }} />
+              <span class="ai-fs-chip-label">Em tela:</span>
+              <span id="ai-fs-context-title" class="ai-fs-chip-title">{pageTitle}</span>
+            </button>
             <div class="ai-chat-header-actions">
+              <button
+                type="button"
+                id="ai-chat-new"
+                class="ai-chat-icon-btn"
+                title="Nova conversa"
+                aria-label="Nova conversa"
+                dangerouslySetInnerHTML={{ __html: aiIcon("plus", 16) }}
+              />
+              <button
+                type="button"
+                id="ai-chat-fullscreen"
+                class="ai-chat-icon-btn"
+                title="Expandir para tela cheia"
+                aria-label="Expandir para tela cheia"
+                aria-pressed="false"
+                dangerouslySetInnerHTML={{ __html: aiIcon("maximize", 16) }}
+              />
               <button
                 type="button"
                 id="ai-chat-toggle-config"
@@ -80,14 +129,6 @@ export default (() => {
               />
               <button
                 type="button"
-                id="ai-chat-clear-history"
-                class="ai-chat-icon-btn"
-                title="Limpar conversa"
-                aria-label="Limpar conversa"
-                dangerouslySetInnerHTML={{ __html: aiIcon("trash", 16) }}
-              />
-              <button
-                type="button"
                 id="ai-chat-close"
                 class="ai-chat-icon-btn"
                 title="Fechar (Esc)"
@@ -97,6 +138,20 @@ export default (() => {
             </div>
           </header>
 
+          <div class="ai-chat-body">
+          <nav id="ai-conv-panel" class="ai-conv-panel" aria-label="Conversas">
+            <div class="ai-conv-head">
+              <button type="button" id="ai-conv-new" class="ai-btn-secondary ai-conv-new">
+                <span dangerouslySetInnerHTML={{ __html: aiIcon("plus", 14) }} />
+                <span>Nova conversa</span>
+              </button>
+            </div>
+            <ul id="ai-conv-list" class="ai-conv-list"></ul>
+            <div id="ai-conv-foot" class="ai-conv-foot"></div>
+          </nav>
+          <div id="ai-conv-scrim" class="ai-conv-scrim" aria-hidden="true" />
+
+          <div class="ai-chat-main">
           <div class="ai-chat-toolbar">
             <label class="ai-checkbox-row ai-checkbox-compact">
               <input type="checkbox" id="ai-include-revoked" />
@@ -173,6 +228,8 @@ export default (() => {
           <footer class="ai-chat-disclaimer">
             As respostas são geradas pela API configurada pelo usuário com base no acervo público e não substituem a consulta ao texto oficial nos portais do MPRJ e do CNMP.
           </footer>
+          </div>
+          </div>
         </aside>
 
         <div id="ai-settings-modal" class="ai-settings-backdrop" hidden>

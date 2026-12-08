@@ -116,6 +116,23 @@ export function clearFeedbackLog(): void {
   }
 }
 
+/** Apaga do registro local o feedback destas respostas (usado ao excluir conversas). */
+export function removeFeedbackFor(messageIds: string[]): void {
+  if (messageIds.length === 0) return
+  try {
+    const raw = localStorage.getItem(FEEDBACK_LOG_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return
+    const drop = new Set(messageIds)
+    const kept = parsed.filter((entry: any) => !drop.has(entry?.messageId))
+    if (kept.length === 0) localStorage.removeItem(FEEDBACK_LOG_KEY)
+    else localStorage.setItem(FEEDBACK_LOG_KEY, JSON.stringify(kept))
+  } catch {
+    // storage bloqueado: nada a apagar
+  }
+}
+
 export async function submitFeedback(payload: FeedbackPayload): Promise<FeedbackDelivery> {
   if (!FEEDBACK_ENDPOINT_URL) {
     upsertLocalLog(payload)
