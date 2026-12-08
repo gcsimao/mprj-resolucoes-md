@@ -19,6 +19,8 @@ function isTypingTarget(el: HTMLElement | null): boolean {
 
 function isModalOverlayOpen(): boolean {
   if (document.querySelector(".search-container.active")) return true
+  // Norma fora do filtro global do acervo (FEAT-014): texto escondido, sem busca na página
+  if (document.documentElement.classList.contains("mgp-norm-excluded")) return true
   if (document.querySelector(".ai-chat-drawer.is-open")) return true
   return false
 }
@@ -174,10 +176,14 @@ function initIndexFilter(root: HTMLElement, slug: string): void {
     hiddenElements.clear()
   }
 
+  /** Escondido pelo texto digitado (/) OU pelo filtro global do acervo (FEAT-014) — operam em AND. */
+  const isHid = (el: HTMLElement) =>
+    el.dataset.findHidden === "true" || el.dataset.globalFilterHidden === "true"
+
   function hideEmptySections(): void {
     const hideLevel = (sections: MappedSection[]) => {
       for (const sec of sections) {
-        if (sec.sectionItems.every((it) => it.el.dataset.findHidden === "true")) {
+        if (sec.sectionItems.every((it) => isHid(it.el))) {
           for (const sEl of sec.sectionEls) setHidden(sEl, true)
         }
       }
@@ -186,15 +192,20 @@ function initIndexFilter(root: HTMLElement, slug: string): void {
     hideLevel(h2Sections)
   }
 
-  function syncUiState(queryRaw: string, visibleCount: number): void {
+  function syncUiState(queryRaw: string, visibleCount: number, inScope = items.length, globalOn = false): void {
     const hasQuery = queryRaw.trim().length > 0
     if (clearBtn) clearBtn.hidden = !hasQuery
     if (kbdEl) kbdEl.hidden = hasQuery || document.activeElement === input
 
     if (countEl) {
       if (hasQuery) {
-        countEl.textContent = `Exibindo ${visibleCount} de ${items.length} itens`
+        countEl.textContent = `Exibindo ${visibleCount} de ${inScope} itens${globalOn ? " no recorte" : ""}`
         countEl.classList.toggle("is-empty", visibleCount === 0)
+        countEl.hidden = false
+      } else if (globalOn) {
+        countEl.textContent = `${inScope} de ${items.length} no filtro`
+        countEl.title = "Itens desta página dentro do filtro do acervo ativo"
+        countEl.classList.toggle("is-empty", inScope === 0)
         countEl.hidden = false
       } else {
         countEl.textContent = ""
@@ -220,30 +231,35 @@ function initIndexFilter(root: HTMLElement, slug: string): void {
 
     restoreAll()
 
-    if (tokens.length === 0) {
+    // Filtro global do acervo ativo nesta página: mesmo sem texto digitado, seções zeradas somem
+    const globalOn = document.documentElement.classList.contains("mgp-global-filter-on")
+    if (tokens.length === 0 && !globalOn) {
       syncUiState("", items.length)
       window.dispatchEvent(new Event("mgp:pagefind-updated"))
       return
     }
 
     let visibleCount = 0
+    let inScope = 0
     for (const item of items) {
-      const matched = tokens.every(
-        (tok) => item.normText.includes(tok) || item.normCompact.includes(tok),
-      )
+      if (item.el.dataset.globalFilterHidden === "true") continue
+      inScope++
+      const matched =
+        tokens.length === 0 ||
+        tokens.every((tok) => item.normText.includes(tok) || item.normCompact.includes(tok))
       if (matched) visibleCount++
       else setHidden(item.el, true)
     }
 
     for (const container of uniqueContainers) {
       const cItems = containerItemsMap.get(container) || []
-      if (cItems.length > 0 && cItems.every((it) => it.el.dataset.findHidden === "true")) {
+      if (cItems.length > 0 && cItems.every((it) => isHid(it.el))) {
         setHidden(container, true)
       }
     }
 
     hideEmptySections()
-    syncUiState(rawQuery, visibleCount)
+    syncUiState(rawQuery, visibleCount, inScope, globalOn)
     window.dispatchEvent(new Event("mgp:pagefind-updated"))
   }
 
@@ -306,6 +322,10 @@ function initIndexFilter(root: HTMLElement, slug: string): void {
   clearBtn?.addEventListener("click", onClearClick)
   emptyResetBtn?.addEventListener("click", onEmptyResetClick)
   document.addEventListener("keydown", onDocKeydown)
+  // O filtro global marcou/desmarcou linhas (acervo-filter-apply.ts): recalcula seções e contador
+  const onGlobalApplied = () => applyFilter()
+  document.addEventListener("mprj:global-filter-applied", onGlobalApplied)
+  window.addCleanup(() => document.removeEventListener("mprj:global-filter-applied", onGlobalApplied))
 
   window.addCleanup(() => {
     if (debounceTimer !== null) window.clearTimeout(debounceTimer)

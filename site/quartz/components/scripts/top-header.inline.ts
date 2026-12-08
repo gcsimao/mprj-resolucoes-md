@@ -1,7 +1,8 @@
 // Cabeçalho global (FEAT-013): Filtrar, Configurações e Entrar. O tema fica em
 // top-header-theme.inline.ts (roda antes do DOM). Modal do Filtro e popover de Entrar moram no
 // <body>, fora da barra, e são recriados sob demanda (o micromorph remove nós extras do <body>).
-import { closeFilter, isFilterOpen, openFilter, syncFilterBadge } from "./acervo-filter-ui"
+import { closeFilter, isFilterOpen, syncFilterBadge, toggleFilter } from "./acervo-filter-ui"
+import { setupGlobalFilter } from "./acervo-filter-apply"
 
 // ---------- Hook de login (OAuth Google entra depois, sem refatorar o cabeçalho) ----------
 
@@ -168,13 +169,20 @@ document.addEventListener("nav", () => {
 
   const header = document.querySelector<HTMLElement>(".mgp-top-header")
   if (!header) return
+
+  // Botão Início aceso só na Home
+  const home = header.querySelector<HTMLElement>(".mgp-top-header-home")
+  const isHome = (document.body.dataset.slug || "index") === "index"
+  home?.classList.toggle("is-active", isHome)
+  if (isHome) home?.setAttribute("aria-current", "page")
+  else home?.removeAttribute("aria-current")
   const baseDir = header.dataset.baseUrl || "."
 
   const filterBtn = header.querySelector<HTMLButtonElement>(".mgp-filter-trigger")
   const settingsBtn = header.querySelector<HTMLButtonElement>(".mgp-settings-trigger")
   const authBtn = header.querySelector<HTMLButtonElement>(".mgp-auth-trigger")
 
-  const onFilter = () => void openFilter(filterBtn, baseDir)
+  const onFilter = () => toggleFilter(filterBtn, baseDir)
   const onSettings = () => {
     closePopover(false)
     document.dispatchEvent(new CustomEvent("mprj:open-settings", { detail: { trigger: settingsBtn } }))
@@ -196,4 +204,10 @@ document.addEventListener("nav", () => {
     authBtn?.removeEventListener("click", onAuth)
     document.removeEventListener("mprj:auth-change", onAuthChange)
   })
+
+  // Filtro Global do Acervo (FEAT-014): faixa, menu, página e índices
+  const onFilterChange = () => syncFilterBadge()
+  document.addEventListener("mprj:filter-change", onFilterChange)
+  window.addCleanup(() => document.removeEventListener("mprj:filter-change", onFilterChange))
+  setupGlobalFilter()
 })

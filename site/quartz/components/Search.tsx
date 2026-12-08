@@ -56,6 +56,12 @@ export default ((userOpts?: Partial<SearchOptions>) => {
                 <span>Incluir revogadas/exauridas</span>
               </label>
             </div>
+            <div class="mgp-search-filter-banner" role="status" hidden>
+              <span class="mgp-search-filter-text"></span>
+              <button type="button" class="mgp-btn-tertiary mgp-search-filter-clear">
+                Limpar filtro
+              </button>
+            </div>
             <div class="search-layout" data-preview={opts.enablePreview}></div>
           </div>
         </div>

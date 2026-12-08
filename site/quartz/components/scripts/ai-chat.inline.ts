@@ -1,4 +1,6 @@
 import { createSettingsModal } from "./ai-chat-settings"
+import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
+import { normalizeSlug } from "./acervo-filter"
 import { loadSharedAiIndex } from "./ai-index-cache"
 import {
   buildFeedbackPayload,
@@ -198,6 +200,7 @@ const STORAGE_KEYS = {
   bgStatus: "mprj_ai_bg_status_v1",
   includeRevoked: "mprj_ai_include_revoked",
   useCurrentPage: "mprj_ai_use_current_page",
+  restrictFilter: "mprj_ai_restrict_filter",
   modelsCache: "mprj_ai_models_cache_v1",
 }
 
@@ -982,8 +985,11 @@ function searchIndex(
   query: string,
   includeRevoked: boolean,
   topK = 8,
+  allowedSlugs: Set<string> | null = null,
 ): { primary: AiIndexItem[]; related: AiIndexItem[]; expansions: QueryExpansionInfo[] } {
   const prepared = getPreparedIndex(index)
+  // FEAT-014: recorte do Filtro Global do Acervo (null = sem recorte)
+  const inScope = (slug: string) => !allowedSlugs || allowedSlugs.has(normalizeSlug(slug))
   const qNorm = normalizeText(query)
   const { concepts, allOriginalTokens, expansions } = expandQuery(query, prepared)
   const qNumbers = extractQueryNumbers(query)
@@ -995,6 +1001,8 @@ function searchIndex(
 
   for (const doc of prepared.docs) {
     const item = doc.item
+    // O recorte vem ANTES de qualquer exceção (inclusive número exato citado na pergunta)
+    if (!inScope(item.slug)) continue
     const isExactNum = Boolean(item.numero && qNumbers.has(item.numero))
     if (!includeRevoked && (item.status === "revogada" || item.status === "exaurida") && !isExactNum) {
       continue
@@ -1052,7 +1060,7 @@ function searchIndex(
   for (const item of primary) {
     for (const relRef of [...(item.alterada_por || []), ...(item.revogada_por || [])]) {
       const relItem = resolveRelatedItem(relRef, item.colecao, prepared.byId, prepared.gpgjByNum)
-      if (relItem && !seenSlugs.has(relItem.slug)) {
+      if (relItem && inScope(relItem.slug) && !seenSlugs.has(relItem.slug)) {
         seenSlugs.add(relItem.slug)
         related.push(relItem)
       }
@@ -1065,6 +1073,7 @@ function searchIndex(
       const relItem = resolveRelatedItem(relRef, item.colecao, prepared.byId, prepared.gpgjByNum)
       if (
         relItem &&
+        inScope(relItem.slug) &&
         (relItem.status === "vigente" || relItem.status === "alterada") &&
         !seenSlugs.has(relItem.slug)
       ) {
@@ -1393,6 +1402,41 @@ function initAiChat() {
   const includeRevokedChk = document.getElementById("ai-include-revoked") as HTMLInputElement | null
   const currentCtxBar = document.getElementById("ai-current-context-bar") as HTMLElement | null
   const useCurrentPageChk = document.getElementById("ai-use-current-page") as HTMLInputElement | null
+  const filterScopeRow = document.getElementById("ai-filter-scope") as HTMLElement | null
+  const restrictFilterChk = document.getElementById("ai-restrict-filter") as HTMLInputElement | null
+  const filterScopeChips = document.getElementById("ai-filter-scope-chips") as HTMLElement | null
+  const currentOutBadge = document.getElementById("ai-current-out-of-filter") as HTMLElement | null
+  const REVOKED_TITLE = includeRevokedChk?.closest("label")?.getAttribute("title") ?? ""
+  /** Com filtro do acervo ativo e a opção marcada, a IA pesquisa só dentro do recorte. */
+  const restrictToFilter = () => getAcervoFilter().isActive() && (restrictFilterChk ? restrictFilterChk.checked : true)
+  /** Mostra/oculta a linha do recorte, os chips, o selo "fora do filtro" e trava o "Incluir revogadas". */
+  const syncFilterScope = () => {
+    const f = getAcervoFilter()
+    const on = f.isActive()
+    if (filterScopeRow) filterScopeRow.hidden = !on
+    if (filterScopeChips) {
+      filterScopeChips.replaceChildren(
+        ...(on ? f.chips() : []).map((chip) => {
+          const b = document.createElement("span")
+          b.className = "ai-context-badge ai-filter-chip"
+          b.textContent = chip.label
+          return b
+        }),
+      )
+    }
+    const restricting = on && restrictToFilter()
+    if (includeRevokedChk) {
+      const controlled = restricting && f.hasStatusFilter()
+      const label = includeRevokedChk.closest("label")
+      includeRevokedChk.disabled = controlled
+      includeRevokedChk.checked = controlled ? true : sessionStorage.getItem(STORAGE_KEYS.includeRevoked) === "1"
+      label?.classList.toggle("is-disabled", controlled)
+      if (controlled) label?.setAttribute("title", "Controlado pelo filtro do acervo")
+      else if (REVOKED_TITLE) label?.setAttribute("title", REVOKED_TITLE)
+      else label?.removeAttribute("title")
+    }
+    if (currentOutBadge) currentOutBadge.hidden = !(restricting && onNormativePage && f.matchesSlug(currentSlug) === false)
+  }
   const currentPageTitleEl = document.getElementById("ai-current-page-title") as HTMLElement | null
   const indexStatusEl = document.getElementById("ai-index-status") as HTMLElement | null
   const messagesEl = document.getElementById("ai-chat-messages") as HTMLElement | null
@@ -1997,6 +2041,11 @@ function initAiChat() {
     const savedUse = sessionStorage.getItem(STORAGE_KEYS.useCurrentPage)
     useCurrentPageChk.checked = savedUse === null ? true : savedUse === "1"
   }
+  if (restrictFilterChk) {
+    const savedRestrict = sessionStorage.getItem(STORAGE_KEYS.restrictFilter)
+    restrictFilterChk.checked = savedRestrict === null ? true : savedRestrict === "1"
+  }
+  syncFilterScope()
 
   renderProviderOptions(providerSel.value, true)
   try {
@@ -2158,6 +2207,15 @@ function initAiChat() {
     sessionStorage.setItem(STORAGE_KEYS.useCurrentPage, useCurrentPageChk?.checked ? "1" : "0")
   })
 
+  on(restrictFilterChk, "change", () => {
+    sessionStorage.setItem(STORAGE_KEYS.restrictFilter, restrictFilterChk?.checked ? "1" : "0")
+    syncFilterScope()
+  })
+
+  const onAcervoFilterChange = () => syncFilterScope()
+  document.addEventListener(FILTER_CHANGE_EVENT, onAcervoFilterChange)
+  window.addCleanup(() => document.removeEventListener(FILTER_CHANGE_EVENT, onAcervoFilterChange))
+
   on(input, "input", () => {
     autoResizeInput()
   })
@@ -2318,8 +2376,8 @@ function initAiChat() {
 
     // Caminhos absolutos e estado da página capturados agora: a navegação SPA no meio do turno muda a pasta
     const turnBase = new URL(`${baseDir.replace(/\/+$/, "") || "."}/`, window.location.href).href.replace(/\/+$/, "")
-    const includeRevoked = Boolean(includeRevokedChk?.checked)
-    const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
+    let includeRevoked = Boolean(includeRevokedChk?.checked)
+    let useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
     const pageTextAtStart = useCurrentPage ? extractCurrentPageArticleText(14000) : ""
 
     const abort = new AbortController()
@@ -2352,6 +2410,23 @@ function initAiChat() {
       const idx = await loadAiIndex(turnBase, indexStatusEl)
       if (signal.aborted) throw makeAbortError()
 
+      // FEAT-014: recorte do Filtro Global do Acervo, capturado uma vez para o turno inteiro
+      const acervoFilter = getAcervoFilter()
+      if (acervoFilter.isActive() && restrictToFilter()) {
+        try {
+          await acervoFilter.ready()
+        } catch {
+          // índice do filtro indisponível: o turno segue sem recorte
+        }
+      }
+      if (signal.aborted) throw makeAbortError()
+      const allowedSlugs = restrictToFilter() ? acervoFilter.getMatchingSlugs() : null
+      const inScope = (slug: string) => !allowedSlugs || allowedSlugs.has(normalizeSlug(slug))
+      const scopeText = allowedSlugs ? acervoFilter.chipsText() : ""
+      if (allowedSlugs && acervoFilter.hasStatusFilter()) includeRevoked = true
+      if (allowedSlugs && useCurrentPage && acervoFilter.matchesSlug(currentSlug) === false) useCurrentPage = false
+      const referencias = (idx.referencias ?? []).filter((r) => inScope(r.slug))
+
       const byId = new Map<string, AiIndexItem>()
       const gpgjByNum = new Map<string, AiIndexItem>()
       const bySlug = new Map<string, AiIndexItem>()
@@ -2364,10 +2439,16 @@ function initAiChat() {
 
       const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
       // Diploma da referencia-base/ citado (CF, LC 106/2003…): os números de artigo/lei não buscam resoluções
-      const refRequests = detectReferenceDiplomas(question, idx.referencias ?? [])
+      const refRequests = detectReferenceDiplomas(question, referencias)
       const hasExplicitRefs = refRequests.length > 0
       const searchQuery = hasExplicitRefs ? stripReferenceNumbers(question) || question : question
-      const { primary, related, expansions } = searchIndex(idx, searchQuery, includeRevoked, useCurrentPage ? 5 : 8)
+      const { primary, related, expansions } = searchIndex(
+        idx,
+        searchQuery,
+        includeRevoked,
+        useCurrentPage ? 5 : 8,
+        allowedSlugs,
+      )
       if (expansions.length > 0) {
         console.debug("[AI Search] Termos expandidos:", expansions)
       }
@@ -2385,7 +2466,7 @@ function initAiChat() {
       if (currentItem) {
         for (const relRef of [...(currentItem.alterada_por || []), ...(currentItem.revogada_por || [])]) {
           const rIt = resolveRelatedItem(relRef, currentItem.colecao, byId, gpgjByNum)
-          if (rIt && !seenRel.has(rIt.slug)) {
+          if (rIt && inScope(rIt.slug) && !seenRel.has(rIt.slug)) {
             seenRel.add(rIt.slug)
             extraRelated.push(rIt)
           }
@@ -2394,7 +2475,7 @@ function initAiChat() {
       const allRelated = [...extraRelated, ...related].slice(0, 6)
 
       // Legislação Estruturante citada na pergunta (CF, LC 106/2003, LGPD…): entra com prioridade no contexto
-      const refById = new Map((idx.referencias ?? []).map((r) => [r.id, r] as const))
+      const refById = new Map(referencias.map((r) => [r.id, r] as const))
 
       meta.expansions = expansions.map((ex) => ({ trigger: ex.trigger, targets: [...ex.targets] }))
       meta.retrievedSlugs = {
@@ -2409,8 +2490,9 @@ function initAiChat() {
       if (!currentItem && filteredPrimary.length === 0 && !hasExplicitRefs) {
         finish({
           role: "assistant",
-          content:
-            "Não encontrei normas diretamente correspondentes a esses termos no índice atual. Tente reformular a busca ou marcar **Incluir revogadas/exauridas**.",
+          content: allowedSlugs
+            ? `Não encontrei normas correspondentes a esses termos **dentro do filtro do acervo ativo** (${scopeText}). Tente reformular a busca, ajustar o filtro do acervo ou desmarcar **Restringir IA ao filtro do acervo**.`
+            : "Não encontrei normas diretamente correspondentes a esses termos no índice atual. Tente reformular a busca ou marcar **Incluir revogadas/exauridas**.",
           status: "done",
           meta,
         })
@@ -2619,7 +2701,11 @@ ${outline}`)
         "5. Formate TODA citação de norma presente no contexto como link Markdown usando exatamente o caminho fornecido (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)). Para normas apenas mencionadas no corpo do texto sem link no contexto, cite o nome sem inventar caminho.\n" +
         "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem jamais inventar artigos, parágrafos, prazos ou dispositivos.\n" +
         "7. Se houver a seção 'LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA', ela traz o texto oficial do diploma (CF/88 ou lei) que o acervo contém: responda com base nesse texto, citando os artigos como link Markdown com a âncora fornecida (ex.: [art. 5º da CF/88](referencia-base/ref-cf-1988.html#art-5)). NUNCA afirme que o acervo não contém esse diploma. Use as resoluções do MPRJ/CNMP só como complemento quando forem pertinentes; se não forem, ignore-as. Se o trecho recebido for parcial (truncado), diga que resumiu a parte disponível e indique o link do diploma para a leitura completa.\n" +
-        "8. A seção 'Dispositivos legais citados pelas resoluções' traz artigos de leis/CF mencionados nas resoluções recuperadas: use-os para explicar a base legal, com link na âncora fornecida, sem desviar o foco das resoluções.\n\n" +
+        "8. A seção 'Dispositivos legais citados pelas resoluções' traz artigos de leis/CF mencionados nas resoluções recuperadas: use-os para explicar a base legal, com link na âncora fornecida, sem desviar o foco das resoluções.\n" +
+        (allowedSlugs
+          ? `9. A pesquisa desta conversa está RESTRITA ao recorte do filtro do acervo escolhido pelo usuário (${scopeText}): todas as normas do contexto pertencem a esse recorte. Se nada dentro dele tratar do assunto, diga isso claramente e sugira ampliar ou limpar o filtro do acervo; não presuma o conteúdo de normas fora do recorte.\n`
+          : "") +
+        "\n" +
         "DIRETRIZES DE SÍNTESE OPERACIONAL E ESTRUTURA:\n" +
         "- Não se limite à ementa (estilo ficha catalográfica): quando o texto integral dos artigos estiver disponível no contexto, extraia regras concretas, prazos, exceções, vedações, requisitos e competências, citando os respectivos artigos, parágrafos e incisos.\n" +
         "- Adaptação natural à pergunta: se a pergunta for pontual (ex.: 'qual o prazo de X?'), responda de forma direta logo na primeira frase (com o dispositivo correspondente) e utilize os blocos abaixo apenas no que agregar valor, sem prolixidade.\n" +

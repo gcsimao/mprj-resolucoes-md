@@ -470,6 +470,47 @@
   background: var(--ds-surface-subtle);
 }
 
+/* FEAT-014: recorte do Filtro Global do Acervo aplicado à IA */
+.ai-filter-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0.42rem 1rem;
+  border-bottom: 1px solid var(--ds-line-warm);
+  background: var(--ds-surface);
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.ai-filter-scope-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.ai-filter-chip {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.ai-context-badge--muted {
+  background: var(--ds-neutral-bg);
+  border-color: var(--ds-neutral-bd);
+  color: var(--ds-neutral-tx);
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.ai-checkbox-row.is-disabled {
+  color: var(--ds-control-disabled-tx);
+  cursor: not-allowed;
+}
+
 .ai-current-context-bar {
   padding: 0.46rem 1rem;
   border-bottom: 1px solid var(--ds-line-warm);
@@ -1864,6 +1905,7 @@ html.ai-chat-fullscreen {
 
   /* Leitura confortável: conteúdo em coluna de até 820px, rolagem na largura toda */
   .ai-chat-toolbar,
+  .ai-filter-scope,
   .ai-current-context-bar,
   .ai-chat-messages,
   .ai-chat-form,

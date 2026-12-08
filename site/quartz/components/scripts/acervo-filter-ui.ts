@@ -1,47 +1,27 @@
-// Filtro Estruturado do Acervo (FEAT-013) — modal. Montada por JS direto no <body> (fora do
-// cabeçalho, z-index 985): o micromorph remove nós extras do <body> a cada navegação, então a
-// modal é recriada sob demanda e fechada no `nav`. Texto do índice entra só por textContent.
-import { loadSharedAiIndex } from "./ai-index-cache"
+// Filtro Global do Acervo (FEAT-014) — popover de controles ancorado ao botão Filtrar.
+// Montado no <body> (fora do cabeçalho, z-index 985); o micromorph remove nós extras do <body>
+// a cada navegação, então é recriado sob demanda e fechado no `nav`. Só controles: o recorte é
+// aplicado pela wiki inteira (acervo-filter-apply.ts, Ctrl+K e Assistente IA).
 import {
+  ACERVOS,
   ACERVO_LABELS,
-  AcervoEntry,
-  EMPTY_FILTER,
+  AcervoKey,
   FilterState,
-  IndexPayload,
-  PAGE_SIZE,
+  SITUACAO_LABELS,
   Situacao,
-  applyFilter,
-  buildEntries,
+  TEMATICA_NA_TITLE,
   countActive,
-  entryHref,
   listAnos,
   listAreas,
+  listAssuntos,
   listTemas,
-  sanitizeState,
+  temClassificacaoTematica,
+  toggleAcervo,
   toggleSituacao,
-  withArea,
 } from "./acervo-filter"
+import { getAcervoFilter } from "./acervo-filter-engine"
 
-const MODAL_ID = "mgp-filter-modal"
-const STORAGE_KEY = "mprj_acervo_filter_v1"
-
-const SITUACAO_LABELS: Record<Situacao, string> = {
-  vigente: "Vigentes",
-  alterada: "Alteradas",
-  exaurida: "Exauridas",
-  revogada: "Revogadas",
-}
-
-const STATUS_BADGE: Record<Situacao, string> = {
-  vigente: "Vigente",
-  alterada: "Alterada",
-  exaurida: "Exaurida",
-  revogada: "Revogada",
-}
-
-let entries: AcervoEntry[] | null = null
-let state: FilterState = loadState()
-let shown = PAGE_SIZE
+const POPOVER_ID = "mgp-filter-popover"
 let returnFocusTo: HTMLElement | null = null
 let baseDir = "."
 
@@ -65,41 +45,70 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-function loadState(): FilterState {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY)
-    return raw ? sanitizeState(JSON.parse(raw)) : { ...EMPTY_FILTER }
-  } catch {
-    return { ...EMPTY_FILTER }
-  }
-}
-
-function saveState() {
-  try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // Sem storage: o filtro vale até fechar a página
-  }
-}
-
 /** Badge do botão Filtrar: quantos grupos de filtro estão ativos nesta sessão. */
 export function syncFilterBadge() {
-  const n = countActive(state)
+  const n = countActive(getAcervoFilter().getState())
   for (const btn of document.querySelectorAll<HTMLButtonElement>(".mgp-filter-trigger")) {
     const badge = btn.querySelector<HTMLElement>(".mgp-header-badge")
     if (badge) {
       badge.hidden = n === 0
       badge.textContent = n > 0 ? String(n) : ""
     }
-    const label =
-      n === 0 ? "Filtrar acervo" : `Filtrar acervo (${n} ${n === 1 ? "filtro ativo" : "filtros ativos"})`
-    btn.setAttribute("aria-label", label)
+    btn.setAttribute(
+      "aria-label",
+      n === 0 ? "Filtrar acervo" : `Filtrar acervo (${n} ${n === 1 ? "filtro ativo" : "filtros ativos"})`,
+    )
   }
 }
 
-// ---------- Estrutura da modal ----------
+// ---------- Estrutura ----------
 
-function buildModal(): HTMLElement {
+const SVG_NS = "http://www.w3.org/2000/svg"
+
+/** Botão "i" com dica (hover/foco) explicando o total do filtro; texto preenchido no render. */
+function infoButton(): HTMLButtonElement {
+  const btn = el("button", { type: "button", class: "mgp-filter-info", hidden: true })
+  const svg = document.createElementNS(SVG_NS, "svg")
+  svg.setAttribute("viewBox", "0 0 16 16")
+  svg.setAttribute("width", "14")
+  svg.setAttribute("height", "14")
+  svg.setAttribute("aria-hidden", "true")
+  svg.setAttribute("focusable", "false")
+  const circle = document.createElementNS(SVG_NS, "circle")
+  circle.setAttribute("cx", "8")
+  circle.setAttribute("cy", "8")
+  circle.setAttribute("r", "6.5")
+  circle.setAttribute("fill", "none")
+  circle.setAttribute("stroke", "currentColor")
+  circle.setAttribute("stroke-width", "1.4")
+  const stem = document.createElementNS(SVG_NS, "path")
+  stem.setAttribute("d", "M8 7.2v4")
+  stem.setAttribute("stroke", "currentColor")
+  stem.setAttribute("stroke-width", "1.6")
+  stem.setAttribute("stroke-linecap", "round")
+  const dot = document.createElementNS(SVG_NS, "circle")
+  dot.setAttribute("cx", "8")
+  dot.setAttribute("cy", "4.9")
+  dot.setAttribute("r", "0.95")
+  dot.setAttribute("fill", "currentColor")
+  svg.append(circle, stem, dot)
+  btn.append(svg)
+  return btn
+}
+
+/** Explica por que o total do filtro passa do total de atos da página inicial. */
+function totalExplanation(entries: { acervo: AcervoKey }[]): string {
+  const fmt = (n: number) => n.toLocaleString("pt-BR")
+  const refs = entries.filter((e) => e.acervo === "referencia").length
+  const atos = entries.length - refs
+  return (
+    `O filtro abrange ${fmt(entries.length)} itens: ${fmt(atos)} atos normativos dos 3 acervos oficiais ` +
+    `(GPGJ, Conjuntas e CNMP) + ${fmt(refs)} diplomas da Legislação Estruturante (Referência Base). ` +
+    `O total de atos da página inicial conta só os ${fmt(atos)} atos.`
+  )
+}
+
+function buildPopover(): HTMLElement {
   const pill = (group: string, value: string, label: string) =>
     el("button", { type: "button", class: "mgp-filter-pill", "data-group": group, "data-value": value, text: label })
 
@@ -117,20 +126,18 @@ function buildModal(): HTMLElement {
       class: "mgp-filter-pill mgp-filter-pill--shortcut",
       "data-group": "situacao",
       "data-value": "vigente+alterada",
-      title: "Mostrar só as normas em vigor (vigentes e alteradas)",
+      title: "Só as normas em vigor (vigentes e alteradas)",
       text: "Vigentes + Alteradas",
     }),
   )
 
+  // Acervo: multi-seleção como a Situação (pílulas aria-pressed; vários acervos combinam em OU)
   const acervoPills = el(
     "div",
-    { class: "mgp-filter-pills", role: "radiogroup", "aria-labelledby": "mgp-filter-acervo-label" },
+    { class: "mgp-filter-pills", role: "group", "aria-labelledby": "mgp-filter-acervo-label" },
     pill("acervo", "todos", "Todos"),
-    ...(Object.keys(ACERVO_LABELS) as (keyof typeof ACERVO_LABELS)[]).map((k) =>
-      pill("acervo", k, ACERVO_LABELS[k]),
-    ),
+    ...ACERVOS.map((k) => pill("acervo", k, ACERVO_LABELS[k])),
   )
-  for (const b of acervoPills.querySelectorAll("button")) b.setAttribute("role", "radio")
 
   const select = (id: string, label: string, first: string) =>
     el(
@@ -140,104 +147,92 @@ function buildModal(): HTMLElement {
       el("select", { id, class: "mgp-select" }, el("option", { value: "", text: first })),
     )
 
-  const modal = el(
+  const pop = el(
     "div",
-    { class: "mgp-filter-backdrop", id: MODAL_ID, hidden: true },
+    { class: "mgp-filter-popover", id: POPOVER_ID, role: "dialog", "aria-labelledby": "mgp-filter-title", hidden: true },
     el(
       "div",
-      { class: "mgp-filter-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "mgp-filter-title" },
+      { class: "mgp-filter-head" },
+      el("h2", { id: "mgp-filter-title", class: "mgp-filter-title", text: "Filtrar acervo" }),
+      el("p", {
+        class: "mgp-filter-hint",
+        text: "O recorte vale para o menu, as listas, a busca (Ctrl+K) e o Assistente IA.",
+      }),
+    ),
+    el(
+      "div",
+      { class: "mgp-filter-body" },
       el(
         "div",
-        { class: "mgp-filter-head" },
-        el("h2", { id: "mgp-filter-title", class: "mgp-filter-title", text: "Filtrar acervo" }),
-        el("p", {
-          class: "mgp-filter-hint",
-          text: "Combine situação, acervo, área, tema e ano. Para procurar por palavras, use a busca (Ctrl+K).",
-        }),
+        { class: "mgp-filter-group" },
+        el("span", { class: "mgp-filter-group-label", id: "mgp-filter-sit-label", text: "Situação" }),
+        situacaoPills,
       ),
       el(
         "div",
-        { class: "mgp-filter-body" },
-        el(
-          "div",
-          { class: "mgp-filter-controls" },
-          el(
-            "div",
-            { class: "mgp-filter-group" },
-            el("span", { class: "mgp-filter-group-label", id: "mgp-filter-sit-label", text: "Situação" }),
-            situacaoPills,
-          ),
-          el(
-            "div",
-            { class: "mgp-filter-group" },
-            el("span", { class: "mgp-filter-group-label", id: "mgp-filter-acervo-label", text: "Acervo" }),
-            acervoPills,
-          ),
-          el(
-            "div",
-            { class: "mgp-filter-selects" },
-            select("mgp-filter-area", "Área temática", "Todas as áreas"),
-            select("mgp-filter-tema", "Tema", "Todos os temas"),
-            select("mgp-filter-ano", "Ano", "Todos os anos"),
-          ),
-        ),
-        el("div", { class: "mgp-filter-summary", "aria-live": "polite" }),
-        el(
-          "div",
-          { class: "mgp-filter-loading", hidden: true, "aria-hidden": "true" },
-          el("span", { class: "mgp-filter-skeleton" }),
-          el("span", { class: "mgp-filter-skeleton" }),
-          el("span", { class: "mgp-filter-skeleton" }),
-        ),
-        el(
-          "div",
-          { class: "mgp-filter-error", hidden: true, role: "alert" },
-          el("span", { text: "Não foi possível carregar o índice do acervo." }),
-          el("button", { type: "button", class: "mgp-btn-secondary mgp-filter-retry", text: "Tentar de novo" }),
-        ),
-        el("ul", { class: "mgp-filter-results" }),
-        el(
-          "div",
-          { class: "mgp-filter-more", hidden: true },
-          el("button", { type: "button", class: "mgp-btn-secondary mgp-filter-more-btn", text: "Carregar mais" }),
-        ),
+        { class: "mgp-filter-group" },
+        el("span", { class: "mgp-filter-group-label", id: "mgp-filter-acervo-label", text: "Acervo" }),
+        acervoPills,
       ),
       el(
         "div",
-        { class: "mgp-filter-foot" },
-        el("button", { type: "button", class: "mgp-btn-tertiary mgp-filter-clear", text: "Limpar filtros" }),
-        el("button", {
-          type: "button",
-          class: "mgp-btn-secondary mgp-filter-close",
-          "data-modal-initial-focus": true,
-          text: "Fechar",
-        }),
+        { class: "mgp-filter-selects" },
+        select("mgp-filter-area", "Área temática", "Todas as áreas"),
+        select("mgp-filter-tema", "Tema", "Todos os temas"),
+        select("mgp-filter-assunto", "Assunto", "Todos os assuntos"),
+        select("mgp-filter-ano", "Ano", "Todos os anos"),
+      ),
+      el("p", { class: "mgp-filter-na", hidden: true, text: "Área temática, tema e assunto existem só no GPGJ e nas Conjuntas." }),
+      el(
+        "div",
+        { class: "mgp-filter-error", hidden: true, role: "alert" },
+        el("span", { text: "Não foi possível carregar o índice do acervo." }),
+        el("button", { type: "button", class: "mgp-btn-secondary mgp-filter-retry", text: "Tentar de novo" }),
       ),
     ),
+    el(
+      "div",
+      { class: "mgp-filter-foot" },
+      el(
+        "span",
+        { class: "mgp-filter-total" },
+        el("span", { class: "mgp-filter-count", "aria-live": "polite" }),
+        infoButton(),
+      ),
+      el("button", { type: "button", class: "mgp-btn-tertiary mgp-filter-clear", text: "Limpar filtros" }),
+      el("button", { type: "button", class: "mgp-btn-secondary mgp-filter-close", text: "Fechar" }),
+    ),
   )
-  wireModal(modal)
-  return modal
+  wire(pop)
+  return pop
 }
 
-function getModal(): HTMLElement {
-  const existing = document.getElementById(MODAL_ID)
+function getPopover(): HTMLElement {
+  const existing = document.getElementById(POPOVER_ID)
   if (existing) return existing
-  const modal = buildModal()
-  document.body.appendChild(modal)
-  return modal
+  const pop = buildPopover()
+  document.body.appendChild(pop)
+  return pop
 }
 
 // ---------- Render ----------
 
-function fillSelect(sel: HTMLSelectElement, values: (string | number)[], current: string) {
+function fillSelect(sel: HTMLSelectElement, values: (string | number)[], current: string, disabled: boolean) {
   const first = sel.options[0]
   sel.replaceChildren(first)
-  for (const v of values) sel.append(el("option", { value: String(v), text: String(v) }))
+  for (const v of values) sel.append(el("option", { value: String(v), text: String(v), title: String(v) }))
   sel.value = values.map(String).includes(current) ? current : ""
+  sel.disabled = disabled
+  // Nome longo: o title mostra o valor escolhido inteiro
+  sel.title = disabled ? TEMATICA_NA_TITLE : sel.value
 }
 
-function renderControls(modal: HTMLElement) {
-  for (const b of modal.querySelectorAll<HTMLButtonElement>('.mgp-filter-pill[data-group="situacao"]')) {
+function render(pop: HTMLElement) {
+  const f = getAcervoFilter()
+  const state = f.getState()
+  const semTematica = !temClassificacaoTematica(state.acervos)
+
+  for (const b of pop.querySelectorAll<HTMLButtonElement>('.mgp-filter-pill[data-group="situacao"]')) {
     const v = b.dataset.value!
     let on: boolean
     if (v === "todas") on = state.situacoes.length === 0
@@ -246,201 +241,165 @@ function renderControls(modal: HTMLElement) {
     else on = state.situacoes.includes(v as Situacao)
     b.setAttribute("aria-pressed", on ? "true" : "false")
   }
-  for (const b of modal.querySelectorAll<HTMLButtonElement>('.mgp-filter-pill[data-group="acervo"]')) {
-    b.setAttribute("aria-checked", b.dataset.value === state.acervo ? "true" : "false")
-    b.tabIndex = b.dataset.value === state.acervo ? 0 : -1
+  for (const b of pop.querySelectorAll<HTMLButtonElement>('.mgp-filter-pill[data-group="acervo"]')) {
+    const v = b.dataset.value!
+    const on = v === "todos" ? state.acervos.length === 0 : state.acervos.includes(v as AcervoKey)
+    b.setAttribute("aria-pressed", on ? "true" : "false")
   }
-  if (!entries) return
-  fillSelect(modal.querySelector<HTMLSelectElement>("#mgp-filter-area")!, listAreas(entries), state.area)
-  fillSelect(modal.querySelector<HTMLSelectElement>("#mgp-filter-tema")!, listTemas(entries, state.area), state.tema)
-  fillSelect(modal.querySelector<HTMLSelectElement>("#mgp-filter-ano")!, listAnos(entries), state.ano)
-}
+  pop.querySelector<HTMLElement>(".mgp-filter-na")!.hidden = !semTematica
 
-function renderItem(e: AcervoEntry): HTMLLIElement {
-  const href = entryHref(baseDir, e.slug)
-  const badge = e.status
-    ? el("span", { class: `res-status-badge res-status-${e.status}`, text: STATUS_BADGE[e.status] })
-    : el("span", { class: "mgp-filter-badge-neutral", text: "Legislação" })
-  const when = e.data ? e.data.split("-").reverse().join("/") : e.ano ? String(e.ano) : ""
-  return el(
-    "li",
-    { class: "mgp-filter-result" },
-    el("a", { class: "mgp-filter-result-title", href, "data-router-ignore": true, text: e.titulo }),
-    el(
-      "div",
-      { class: "mgp-filter-result-meta" },
-      badge,
-      el("span", { class: "mgp-filter-result-acervo", text: ACERVO_LABELS[e.acervo] }),
-      when ? el("span", { class: "mgp-filter-result-date", text: when }) : null,
-    ),
-    e.ementa ? el("p", { class: "mgp-filter-result-ementa", text: e.ementa }) : null,
-  )
-}
-
-function renderResults(modal: HTMLElement) {
-  if (!entries) return
-  const results = applyFilter(entries, state)
-  const list = modal.querySelector<HTMLUListElement>(".mgp-filter-results")!
-  const summary = modal.querySelector<HTMLElement>(".mgp-filter-summary")!
-  const more = modal.querySelector<HTMLElement>(".mgp-filter-more")!
-  const total = results.length
-  summary.textContent =
-    total === 0
-      ? "Nenhuma norma encontrada com esses filtros."
-      : `${total.toLocaleString("pt-BR")} ${total === 1 ? "norma encontrada" : "normas encontradas"}`
-  list.replaceChildren(...results.slice(0, shown).map(renderItem))
-  more.hidden = shown >= total
-  const btn = more.querySelector<HTMLButtonElement>(".mgp-filter-more-btn")!
-  btn.textContent = `Carregar mais (mostrando ${Math.min(shown, total)} de ${total.toLocaleString("pt-BR")})`
-}
-
-function update(modal: HTMLElement, resetPage = true) {
-  if (resetPage) {
-    shown = PAGE_SIZE
-    modal.querySelector<HTMLElement>(".mgp-filter-body")?.scrollTo({ top: 0 })
+  const entries = f.entries()
+  const count = pop.querySelector<HTMLElement>(".mgp-filter-count")!
+  if (!entries) {
+    count.textContent = "Carregando o acervo…"
+    return
   }
-  saveState()
-  syncFilterBadge()
-  renderControls(modal)
-  renderResults(modal)
+  const { acervos, area, tema, assunto } = state
+  fillSelect(pop.querySelector("#mgp-filter-area")!, listAreas(entries, acervos), area, semTematica)
+  fillSelect(pop.querySelector("#mgp-filter-tema")!, listTemas(entries, acervos, area), tema, semTematica)
+  fillSelect(pop.querySelector("#mgp-filter-assunto")!, listAssuntos(entries, acervos, area, tema), assunto, semTematica)
+  fillSelect(pop.querySelector("#mgp-filter-ano")!, listAnos(entries, acervos, area, tema, assunto), state.ano, false)
+
+  const info = pop.querySelector<HTMLButtonElement>(".mgp-filter-info")
+  if (info) {
+    const text = totalExplanation(entries)
+    info.dataset.tooltip = text
+    info.setAttribute("aria-label", text)
+    info.hidden = false
+  }
+
+  const total = f.total() ?? 0
+  const n = f.isActive() ? f.matchingCount() ?? total : total
+  count.textContent = f.isActive()
+    ? `${n.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")} itens no recorte`
+    : `${total.toLocaleString("pt-BR")} itens (sem filtro)`
 }
 
-// ---------- Carregamento ----------
-
-async function ensureEntries(modal: HTMLElement) {
-  if (entries) return
-  const loading = modal.querySelector<HTMLElement>(".mgp-filter-loading")!
-  const error = modal.querySelector<HTMLElement>(".mgp-filter-error")!
-  const summary = modal.querySelector<HTMLElement>(".mgp-filter-summary")!
-  loading.hidden = false
-  error.hidden = true
-  summary.textContent = "Carregando o acervo…"
-  try {
-    const url = entryHref(baseDir, "static/ai-index").replace(/\.html$/, ".json")
-    const payload = await loadSharedAiIndex<IndexPayload>(url)
-    entries = buildEntries(payload)
-    // Área/Tema salvos que não existem mais no índice são descartados
-    if (state.area && !listAreas(entries).includes(state.area)) state = withArea(state, entries, "")
-    if (state.tema && !listTemas(entries, state.area).includes(state.tema)) state = { ...state, tema: "" }
-  } catch {
-    error.hidden = false
-    summary.textContent = ""
-  } finally {
-    loading.hidden = true
+function position(pop: HTMLElement, trigger: HTMLElement) {
+  const margin = 8
+  const r = trigger.getBoundingClientRect()
+  const headerBottom = trigger.closest(".mgp-top-header")?.getBoundingClientRect().bottom ?? r.bottom
+  pop.style.top = `${Math.round(Math.max(r.bottom, headerBottom) + 6)}px`
+  if (window.innerWidth <= 800) {
+    pop.style.left = `${margin}px`
+    return
   }
+  const width = pop.offsetWidth
+  const right = Math.min(window.innerWidth - margin, r.right)
+  pop.style.left = `${Math.max(margin, Math.round(right - width))}px`
 }
 
 // ---------- Eventos ----------
 
-function wireModal(modal: HTMLElement) {
-  modal.addEventListener("click", (ev) => {
+function update(partial: Partial<FilterState>) {
+  getAcervoFilter().setState(partial)
+}
+
+function wire(pop: HTMLElement) {
+  pop.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement
-    if (target === modal) return closeFilter()
+    const f = getAcervoFilter()
     const pill = target.closest<HTMLButtonElement>(".mgp-filter-pill")
-    if (pill) {
+    if (pill && !pill.disabled) {
       const { group, value } = pill.dataset
       if (group === "situacao") {
-        if (value === "todas") state = { ...state, situacoes: [] }
-        else if (value === "vigente+alterada") state = { ...state, situacoes: ["vigente", "alterada"] }
-        else state = toggleSituacao(state, value as Situacao)
+        if (value === "todas") update({ situacoes: [] })
+        else if (value === "vigente+alterada") update({ situacoes: ["vigente", "alterada"] })
+        else update({ situacoes: toggleSituacao(f.getState(), value as Situacao).situacoes })
       } else if (group === "acervo") {
-        state = { ...state, acervo: (value as FilterState["acervo"]) ?? "todos" }
+        if (value === "todos") update({ acervos: [] })
+        else update({ acervos: toggleAcervo(f.getState(), value as AcervoKey).acervos })
       }
-      return update(modal)
-    }
-    const link = target.closest<HTMLAnchorElement>("a.mgp-filter-result-title")
-    if (link) {
-      const mouse = ev as MouseEvent
-      if (mouse.ctrlKey || mouse.metaKey || mouse.shiftKey || mouse.button !== 0) return
-      ev.preventDefault()
-      const url = new URL(link.getAttribute("href")!, window.location.href)
-      closeFilter(false)
-      void window.spaNavigate(url, false)
       return
     }
     if (target.closest(".mgp-filter-close")) return closeFilter()
-    if (target.closest(".mgp-filter-clear")) {
-      state = { ...EMPTY_FILTER }
-      return update(modal)
-    }
-    if (target.closest(".mgp-filter-more-btn")) {
-      shown += PAGE_SIZE
-      return update(modal, false)
-    }
-    if (target.closest(".mgp-filter-retry")) {
-      void ensureEntries(modal).then(() => update(modal))
-    }
+    if (target.closest(".mgp-filter-clear")) return f.clear()
+    if (target.closest(".mgp-filter-retry")) void ensureLoaded(pop)
   })
 
-  modal.addEventListener("change", (ev) => {
+  pop.addEventListener("change", (ev) => {
     const sel = ev.target as HTMLSelectElement
-    if (!entries) return
-    if (sel.id === "mgp-filter-area") state = withArea(state, entries, sel.value)
-    else if (sel.id === "mgp-filter-tema") state = { ...state, tema: sel.value }
-    else if (sel.id === "mgp-filter-ano") state = { ...state, ano: sel.value }
-    else return
-    update(modal)
+    if (sel.id === "mgp-filter-area") update({ area: sel.value, tema: "", assunto: "" })
+    else if (sel.id === "mgp-filter-tema") update({ tema: sel.value })
+    else if (sel.id === "mgp-filter-assunto") update({ assunto: sel.value })
+    else if (sel.id === "mgp-filter-ano") update({ ano: sel.value })
   })
 
-  modal.addEventListener("keydown", (ev) => {
+  pop.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       ev.preventDefault()
       ev.stopPropagation()
       return closeFilter()
     }
-    // Setas no grupo de rádio do Acervo
-    const radio = (ev.target as HTMLElement).closest<HTMLButtonElement>('[role="radio"]')
-    if (radio && ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].includes(ev.key)) {
-      ev.preventDefault()
-      const radios = [...modal.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
-      const step = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1 : -1
-      const next = radios[(radios.indexOf(radio) + step + radios.length) % radios.length]
-      state = { ...state, acervo: (next.dataset.value as FilterState["acervo"]) ?? "todos" }
-      update(modal)
-      next.focus()
-      return
-    }
-    if (ev.key !== "Tab") return
-    const focusables = [
-      ...modal.querySelectorAll<HTMLElement>(
-        'button:not([disabled]):not([tabindex="-1"]), select:not([disabled]), a[href]',
-      ),
-    ].filter((n) => n.offsetParent !== null)
-    if (focusables.length === 0) return
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    if (ev.shiftKey && document.activeElement === first) {
-      ev.preventDefault()
-      last.focus()
-    } else if (!ev.shiftKey && document.activeElement === last) {
-      ev.preventDefault()
-      first.focus()
-    }
   })
 }
 
-export function isFilterOpen(): boolean {
-  const modal = document.getElementById(MODAL_ID)
-  return !!modal && !modal.hidden
+async function ensureLoaded(pop: HTMLElement) {
+  const error = pop.querySelector<HTMLElement>(".mgp-filter-error")!
+  error.hidden = true
+  try {
+    await getAcervoFilter().ready(baseDir)
+  } catch {
+    error.hidden = false
+  }
+  render(pop)
 }
 
-export async function openFilter(trigger: HTMLElement | null, siteBase: string) {
+function onOutsidePointer(e: PointerEvent) {
+  const pop = document.getElementById(POPOVER_ID)
+  const t = e.target as Node
+  if (!pop || pop.hidden) return
+  if (pop.contains(t) || returnFocusTo?.contains(t)) return
+  closeFilter(false)
+}
+
+function onResize() {
+  const pop = document.getElementById(POPOVER_ID)
+  if (pop && !pop.hidden && returnFocusTo?.isConnected) position(pop, returnFocusTo)
+}
+
+function onChange() {
+  const pop = document.getElementById(POPOVER_ID)
+  syncFilterBadge()
+  if (pop && !pop.hidden) render(pop)
+}
+
+let changeListening = false
+
+export function isFilterOpen(): boolean {
+  const pop = document.getElementById(POPOVER_ID)
+  return !!pop && !pop.hidden
+}
+
+export function openFilter(trigger: HTMLElement | null, siteBase: string) {
   baseDir = siteBase || "."
   returnFocusTo = trigger
-  const modal = getModal()
-  modal.hidden = false
-  document.documentElement.classList.add("mgp-filter-open")
+  const pop = getPopover()
+  pop.hidden = false
+  if (trigger) position(pop, trigger)
   trigger?.setAttribute("aria-expanded", "true")
-  modal.querySelector<HTMLElement>("[data-modal-initial-focus]")?.focus({ preventScroll: true })
-  renderControls(modal)
-  await ensureEntries(modal)
-  if (!modal.hidden) update(modal, true)
+  pop.setAttribute("tabindex", "-1")
+  pop.focus({ preventScroll: true })
+  document.addEventListener("pointerdown", onOutsidePointer, true)
+  window.addEventListener("resize", onResize)
+  if (!changeListening) {
+    document.addEventListener("mprj:filter-change", onChange)
+    changeListening = true
+  }
+  render(pop)
+  void ensureLoaded(pop)
+}
+
+export function toggleFilter(trigger: HTMLElement | null, siteBase: string) {
+  if (isFilterOpen()) closeFilter()
+  else openFilter(trigger, siteBase)
 }
 
 export function closeFilter(restoreFocus = true) {
-  const modal = document.getElementById(MODAL_ID)
-  if (modal) modal.hidden = true
-  document.documentElement.classList.remove("mgp-filter-open")
+  const pop = document.getElementById(POPOVER_ID)
+  if (pop) pop.hidden = true
+  document.removeEventListener("pointerdown", onOutsidePointer, true)
+  window.removeEventListener("resize", onResize)
   for (const b of document.querySelectorAll(".mgp-filter-trigger")) b.setAttribute("aria-expanded", "false")
   if (restoreFocus && returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true })
   returnFocusTo = null

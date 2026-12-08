@@ -15,6 +15,7 @@ import {
   RankInput,
   stripAccents,
 } from "./search-ranking"
+import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 
 interface Item {
   id: number
@@ -31,6 +32,9 @@ let searchType: SearchType = "basic"
 let currentSearchTerm: string = ""
 // Revogadas/exauridas ficam fora da busca por padrão; vale para a sessão da aba (sobrevive à navegação SPA).
 let includeHistorical = false
+// FEAT-014: recorte do Filtro Global do Acervo, capturado no início de cada busca.
+let filterScopeOn = false
+let statusByFilter = false
 const HISTORICAL_LABEL: Record<string, string> = { revogada: "Revogada", exaurida: "Exaurida" }
 const escapeRegex = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -131,6 +135,8 @@ const fetchContentCache: Map<FullSlug, Element[]> = new Map()
 const contextWindowWords = 30
 const numSearchResults = 50
 const candidatePoolLimit = 300
+// Com o filtro global ativo, o pool cresce para o recorte não esvaziar os 50 primeiros.
+const poolLimit = () => (filterScopeOn ? 10000 : candidatePoolLimit)
 const numTagResults = 5
 
 function isExcludedSearchSlug(rawSlug: string): boolean {
@@ -316,6 +322,49 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   ) as HTMLInputElement | null
   if (historicalToggle) historicalToggle.checked = includeHistorical
 
+  // ---------- FEAT-014: Filtro Global do Acervo ----------
+  const filterBanner = searchElement.querySelector<HTMLElement>(".mgp-search-filter-banner")
+  const filterBannerText = filterBanner?.querySelector<HTMLElement>(".mgp-search-filter-text") ?? null
+  const HISTORICAL_TITLE = historicalToggle?.closest("label")?.getAttribute("title") ?? ""
+
+  async function captureFilterScope() {
+    const f = getAcervoFilter()
+    if (f.isActive() && !f.isLoaded()) {
+      try {
+        await f.ready()
+      } catch {
+        // Índice indisponível: a busca segue sem recorte (o popover do filtro mostra o erro).
+      }
+    }
+    filterScopeOn = f.isActive() && f.isLoaded()
+    statusByFilter = filterScopeOn && f.hasStatusFilter()
+  }
+
+  function syncFilterUi() {
+    const f = getAcervoFilter()
+    const on = f.isActive()
+    if (filterBanner) filterBanner.hidden = !on
+    if (filterBannerText) filterBannerText.textContent = on ? `Filtro do acervo ativo: ${f.chipsText()}` : ""
+    if (historicalToggle) {
+      const controlled = on && f.hasStatusFilter()
+      const label = historicalToggle.closest("label")
+      historicalToggle.disabled = controlled
+      historicalToggle.checked = controlled ? true : includeHistorical
+      label?.classList.toggle("is-disabled", controlled)
+      label?.setAttribute("title", controlled ? "Controlado pelo filtro do acervo" : HISTORICAL_TITLE)
+    }
+  }
+  syncFilterUi()
+
+  const onBannerClick = (ev: Event) => {
+    if ((ev.target as HTMLElement).closest(".mgp-search-filter-clear")) {
+      getAcervoFilter().clear()
+      searchBar.focus()
+    }
+  }
+  filterBanner?.addEventListener("click", onBannerClick)
+  window.addCleanup(() => filterBanner?.removeEventListener("click", onBannerClick))
+
   const idDataMap = Object.keys(data) as FullSlug[]
   const referenceIdentities = getReferenceIdentities(idDataMap, data)
   const appendLayout = (el: HTMLElement) => {
@@ -385,6 +434,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   function showSearch(searchTypeNew: SearchType) {
     searchType = searchTypeNew
     if (sidebar) sidebar.style.zIndex = "1"
+    syncFilterUi()
     container.classList.add("active")
     searchBar.focus()
   }
@@ -545,7 +595,18 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   async function displayResults(finalResults: Item[], totalMatches?: number, hiddenHistorical = 0) {
     removeAllChildren(results)
     const total = totalMatches ?? finalResults.length
-    if (finalResults.length === 0) {
+    if (finalResults.length === 0 && filterScopeOn) {
+      // Texto do recorte vem de dados do acervo: entra por textContent.
+      const card = document.createElement("a")
+      card.className = "result-card no-match"
+      const h3 = document.createElement("h3")
+      h3.textContent = "Nenhum resultado no filtro do acervo ativo."
+      const hint = document.createElement("p")
+      hint.className = "mgp-search-empty-hint"
+      hint.textContent = `Recorte atual: ${getAcervoFilter().chipsText()}. Ajuste ou limpe o filtro do acervo para pesquisar fora dele.`
+      card.append(h3, hint)
+      results.appendChild(card)
+    } else if (finalResults.length === 0) {
       results.innerHTML =
         hiddenHistorical > 0
           ? `<a class="result-card no-match">
@@ -643,6 +704,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     for (const id of ids) {
       const slug = idDataMap[id]
       if (!slug || isExcludedSearchSlug(slug)) continue
+      // Fora do recorte do filtro (false); páginas que não são normas (null) continuam.
+      if (filterScopeOn && getAcervoFilter().matchesSlug(slug) === false) continue
       out.push({ id, slug, item: data[slug], inTitle: titleIds.has(id) })
     }
     return out
@@ -654,6 +717,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   async function runSearch(rawValue: string) {
     if (!searchLayout || !index) return
+    await captureFilterScope()
     currentSearchTerm = rawValue
     searchLayout.classList.toggle("display-results", currentSearchTerm !== "")
     searchType = currentSearchTerm.startsWith("#") ? "tags" : "basic"
@@ -669,12 +733,12 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         searchResults = await index.searchAsync({
           query: query,
           // return at least 10000 documents, so it is enough to filter them by tag (implemented in flexsearch)
-          limit: Math.max(candidatePoolLimit, 10000),
+          limit: Math.max(poolLimit(), 10000),
           index: ["title", "content"],
           tag: { tags: tag },
         })
         for (let searchResult of searchResults) {
-          searchResult.result = searchResult.result.slice(0, candidatePoolLimit)
+          searchResult.result = searchResult.result.slice(0, poolLimit())
         }
         // set search type to basic and remove tag from term for proper highlightning and scroll
         searchType = "basic"
@@ -683,7 +747,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         // default search by tags index
         searchResults = await index.searchAsync({
           query: currentSearchTerm,
-          limit: candidatePoolLimit,
+          limit: poolLimit(),
           index: ["tags"],
         })
       }
@@ -717,7 +781,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         const { ranked, hiddenHistorical } = rankCandidates(
           toRankInputs(exactIds, exactTitleIds),
           currentSearchTerm,
-          includeHistorical,
+          includeHistorical || statusByFilter,
           diplomaMatches,
         )
         const finalResults = ranked
@@ -729,7 +793,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
       searchResults = await index.searchAsync({
         query: parsed.cleanQuery || currentSearchTerm,
-        limit: candidatePoolLimit,
+        limit: poolLimit(),
         index: ["title", "content"],
       })
     }
@@ -755,7 +819,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     const { ranked, hiddenHistorical } = rankCandidates(
       toRankInputs(allIds, titleIdSet),
       currentSearchTerm,
-      includeHistorical || queryTargetsHistorical(rawValue),
+      includeHistorical || statusByFilter || queryTargetsHistorical(rawValue),
       diplomaMatches,
     )
     const finalResults = ranked
@@ -780,6 +844,13 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     historicalToggle.addEventListener("change", onToggleHistorical)
     window.addCleanup(() => historicalToggle.removeEventListener("change", onToggleHistorical))
   }
+
+  const onGlobalFilterChange = async () => {
+    syncFilterUi()
+    if (container.classList.contains("active") && searchBar.value.trim() !== "") await runSearch(searchBar.value)
+  }
+  document.addEventListener(FILTER_CHANGE_EVENT, onGlobalFilterChange)
+  window.addCleanup(() => document.removeEventListener(FILTER_CHANGE_EVENT, onGlobalFilterChange))
 
   registerEscapeHandler(container, hideSearch)
   await fillDocument(data)

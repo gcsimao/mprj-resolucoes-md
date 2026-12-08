@@ -71,7 +71,8 @@ export default (() => {
         <div class="mgp-top-header-inner">
           <a
             href={baseDir}
-            class={"mgp-top-header-home" + (isHome ? " is-home" : "")}
+            class={"mgp-top-header-home" + (isHome ? " is-active" : "")}
+            aria-current={isHome ? "page" : undefined}
             title="Ir para a página inicial"
           >
             <span class="mgp-top-header-home-icon" aria-label="Início" role="img">

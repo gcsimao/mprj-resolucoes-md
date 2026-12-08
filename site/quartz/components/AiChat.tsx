@@ -160,12 +160,23 @@ export default (() => {
             <span id="ai-index-status" class="ai-index-status"></span>
           </div>
 
+          <div id="ai-filter-scope" class="ai-filter-scope" hidden>
+            <label class="ai-checkbox-row ai-checkbox-compact">
+              <input type="checkbox" id="ai-restrict-filter" checked />
+              <span>Restringir IA ao filtro do acervo</span>
+            </label>
+            <span id="ai-filter-scope-chips" class="ai-filter-scope-chips"></span>
+          </div>
+
           <div id="ai-current-context-bar" class="ai-current-context-bar" hidden>
             <label class="ai-checkbox-row ai-checkbox-compact">
               <input type="checkbox" id="ai-use-current-page" checked />
               <span class="ai-current-context-label">
                 <span class="ai-context-badge">Em tela</span>
                 <span id="ai-current-page-title">Resolução aberta</span>
+                <span id="ai-current-out-of-filter" class="ai-context-badge ai-context-badge--muted" hidden>
+                  Fora do filtro
+                </span>
               </span>
             </label>
           </div>

@@ -121,6 +121,11 @@
             color: var(--ds-text);
           }
 
+          &.is-disabled {
+            color: var(--ds-control-disabled-tx);
+            cursor: not-allowed;
+          }
+
           @media all and ($mobile) {
             & > span {
               white-space: normal;
@@ -128,6 +133,30 @@
               max-width: 7.5rem;
             }
           }
+        }
+      }
+
+      /* FEAT-014: aviso do filtro global (sobrescreve o estilo de cartão de .search-space > *) */
+      & > .mgp-search-filter-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem 0.75rem;
+        box-sizing: border-box;
+        margin-top: -1.4em;
+        margin-bottom: 1em;
+        padding: 0.4rem 0.75rem;
+        border: 1px solid var(--ds-brand-soft-bd);
+        border-radius: var(--ds-radius-box);
+        background: var(--ds-brand-soft);
+        box-shadow: none;
+        color: var(--ds-brand);
+        font-size: 0.82rem;
+        font-weight: 600;
+
+        &[hidden] {
+          display: none;
         }
       }
 
