@@ -34,8 +34,10 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Instalar dependências Python (PyYAML)
-        run: pip install PyYAML
+      - name: Instalar dependências Python (requirements.txt)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
       - name: Gerar índice leve para o Chat IA (ai-index.json)
         run: python scripts/4_build_ai_index.py
