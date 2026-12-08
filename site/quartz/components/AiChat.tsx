@@ -187,6 +187,7 @@ export default (() => {
                   title="Expandir caixa de texto"
                   aria-label="Expandir caixa de texto"
                   aria-pressed="false"
+                  hidden
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"

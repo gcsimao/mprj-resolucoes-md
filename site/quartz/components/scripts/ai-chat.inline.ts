@@ -1477,6 +1477,7 @@ function initAiChat() {
     resetTransientUi()
     persist()
     renderAll()
+    autoResizeInput()
   }
 
   function startNewChat() {
@@ -1581,6 +1582,7 @@ function initAiChat() {
 
   function setFullscreen(enabled: boolean) {
     htmlEl.classList.toggle("ai-chat-fullscreen", enabled)
+    requestAnimationFrame(() => autoResizeInput()) // largura da caixa muda com a tela cheia
     try {
       sessionStorage.setItem(FULLSCREEN_KEY, enabled ? "1" : "0")
     } catch {
@@ -1870,15 +1872,35 @@ function initAiChat() {
     messagesEl!.scrollTop = messagesEl!.scrollHeight
   }
 
+  // ---- Caixa de pergunta: cresce sozinha até ~6 linhas; "Expandir" só aparece quando o texto passa disso ----
+  const COMPOSER_MAX_PX = 150
+  const chatMain = drawer.querySelector<HTMLElement>(".ai-chat-main")
+  const isComposerExpanded = () => Boolean(composerBox?.classList.contains("is-expanded"))
+
   function autoResizeInput() {
     if (!input) return
-    if (composerBox?.classList.contains("is-expanded")) {
-      input.style.height = ""
+    if (isComposerExpanded()) {
+      input.style.height = "" // no modo expandido a altura vem do CSS (~70% da área do chat)
+      if (expandInputBtn) expandInputBtn.hidden = false
       return
     }
     input.style.height = "auto"
-    const maxPx = 150
-    input.style.height = `${Math.min(input.scrollHeight, maxPx)}px`
+    const contentPx = input.scrollHeight
+    input.style.height = `${Math.min(contentPx, COMPOSER_MAX_PX)}px`
+    if (expandInputBtn) expandInputBtn.hidden = contentPx < COMPOSER_MAX_PX
+  }
+
+  function setComposerExpanded(expanded: boolean) {
+    composerBox?.classList.toggle("is-expanded", expanded)
+    chatMain?.classList.toggle("is-composer-expanded", expanded)
+    if (expandInputBtn) {
+      const label = expanded ? "Recolher caixa de texto" : "Expandir caixa de texto"
+      expandInputBtn.setAttribute("aria-pressed", String(expanded))
+      expandInputBtn.title = label
+      expandInputBtn.setAttribute("aria-label", label)
+      expandInputBtn.innerHTML = aiIcon(expanded ? "minimize" : "maximize", 15) // SVG estático
+    }
+    autoResizeInput()
   }
 
   /**
@@ -2003,6 +2025,11 @@ function initAiChat() {
     // Esc digitado em outro componente da página (ex.: busca Ctrl+K) é dele, não do painel
     const t = ke.target
     if (t instanceof Element && !drawer.contains(t) && t !== document.body && t !== document.documentElement) return
+    // Caixa de pergunta expandida com foco: Esc só recolhe a caixa
+    if (t === input && isComposerExpanded()) {
+      setComposerExpanded(false)
+      return
+    }
     if (convUi?.cancelTransient()) {
       convUi.render()
       return
@@ -2052,7 +2079,10 @@ function initAiChat() {
     const link = (e.target as HTMLElement | null)?.closest("a.internal")
     if (link) setFullscreen(false)
   })
-  on(window, "resize", () => syncConvToggle())
+  on(window, "resize", () => {
+    syncConvToggle()
+    autoResizeInput()
+  })
   // Outra aba mexeu nas conversas: recarrega (se esta aba não estiver respondendo)
   on(window, "storage", (e: Event) => {
     const se = e as StorageEvent
@@ -2128,14 +2158,21 @@ function initAiChat() {
   })
 
   on(expandInputBtn, "click", () => {
-    if (!composerBox || !expandInputBtn) return
-    const expanded = composerBox.classList.toggle("is-expanded")
-    expandInputBtn.setAttribute("aria-pressed", String(expanded))
-    expandInputBtn.title = expanded ? "Recolher caixa de texto" : "Expandir caixa de texto"
-    expandInputBtn.setAttribute("aria-label", expanded ? "Recolher caixa de texto" : "Expandir caixa de texto")
-    autoResizeInput()
+    setComposerExpanded(!isComposerExpanded())
     input.focus()
   })
+  // A largura da caixa muda com o painel (arraste, tela cheia, janela): recalcula linhas e o botão Expandir
+  if (composerBox && "ResizeObserver" in window) {
+    let lastWidth = 0
+    const ro = new ResizeObserver((entries) => {
+      const w = Math.round(entries[0]?.contentRect.width ?? 0)
+      if (w === lastWidth) return
+      lastWidth = w
+      autoResizeInput()
+    })
+    ro.observe(composerBox)
+    window.addCleanup(() => ro.disconnect())
+  }
 
   on(keyVisBtn, "click", () => {
     const isNowMasked = apiKeyInput.classList.toggle("ai-key-masked")
@@ -2689,11 +2726,7 @@ ${outline}`)
     if (!ensureConfigured(sendBtn)) return
 
     input.value = ""
-    if (composerBox?.classList.contains("is-expanded")) {
-      composerBox.classList.remove("is-expanded")
-      expandInputBtn?.setAttribute("aria-pressed", "false")
-    }
-    autoResizeInput()
+    setComposerExpanded(false) // volta ao tamanho inicial e esconde o Expandir
     history.push({ role: "user", content: question })
     void runTurn()
   })
