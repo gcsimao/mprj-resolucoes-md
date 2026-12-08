@@ -35,6 +35,21 @@ import {
   copyToClipboard,
   flashCopyResult,
 } from "./ai-chat-message-actions"
+import {
+  type AiRefDiploma,
+  type RefCitation,
+  articleLabel,
+  describeHeading,
+  detectReferenceDiplomas,
+  extractArticle,
+  extractFrom,
+  extractRefCitations,
+  fetchRefBlocks,
+  formatOutline,
+  rankCitations,
+  refDisplayName,
+  stripReferenceNumbers,
+} from "./ai-chat-referencia"
 
 interface AiIndexItem {
   slug: string
@@ -68,6 +83,8 @@ interface AiIndexPayload {
   total: number
   synonyms?: AiSynonyms
   items: AiIndexItem[]
+  /** Legislação Estruturante (referencia-base/): só metadados + sumário; o texto vem sob demanda. */
+  referencias?: AiRefDiploma[]
 }
 
 interface QueryExpansionInfo {
@@ -241,6 +258,7 @@ function getShortCollectionBadge(item: { tipo_ato?: string; colecao?: string }):
     return tipo.includes("conjunt") ? "CNMP · Conjunta" : "CNMP"
   }
   if (item.colecao === "conjuntas") return "MPRJ · Conjunta"
+  if (item.colecao === "referencia") return "Legislação"
   return "MPRJ · GPGJ"
 }
 
@@ -558,11 +576,16 @@ function sanitizeHref(rawHref: string, baseDir: string): { href: string; externa
     trimmed.startsWith("../") ||
     /^(?:resolucoes|conjuntas|cnmp|referencia-base|areas|indice)\b/i.test(trimmed)
   ) {
-    const cleanSlug = trimmed
+    // Mantém a âncora de artigo (ex.: referencia-base/ref-cf-1988.html#art-5); descarta âncora estranha
+    const hashAt = trimmed.indexOf("#")
+    const rawHash = hashAt >= 0 ? trimmed.slice(hashAt) : ""
+    const hash = /^#[a-z0-9-]+$/i.test(rawHash) ? rawHash : ""
+    const cleanSlug = (hashAt >= 0 ? trimmed.slice(0, hashAt) : trimmed)
       .replace(/^(?:\.\.\/)+/, "")
       .replace(/^\.\//, "")
       .replace(/\.(?:md|html)$/i, "")
-    const href = resolveSiteUrl(baseDir, `${cleanSlug}.html`)
+    if (!cleanSlug) return null
+    const href = `${resolveSiteUrl(baseDir, `${cleanSlug}.html`)}${hash}`
     return { href, external: false, slug: cleanSlug }
   }
 
@@ -1053,12 +1076,13 @@ function searchIndex(
   return { primary, related: related.slice(0, 6), expansions }
 }
 
+/** Texto integral da norma + links dela para artigos da referencia-base/ (apoio normativo sob demanda). */
 async function fetchFullArticleText(
   baseDir: string,
   slug: string,
   maxChars = 4500,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ text: string; citations: RefCitation[] }> {
   const candidates = [resolveSiteUrl(baseDir, `${slug}.html`), resolveSiteUrl(baseDir, slug)]
   for (const url of candidates) {
     try {
@@ -1068,17 +1092,18 @@ async function fetchFullArticleText(
       const doc = new DOMParser().parseFromString(html, "text/html")
       const article = doc.querySelector("article")
       if (!article) continue
+      const citations = extractRefCitations(article.innerHTML)
       const text = (article.textContent || "").replace(/\s+/g, " ").trim()
       if (text.length > maxChars) {
-        return text.slice(0, maxChars).trimEnd() + "… [texto truncado]"
+        return { text: text.slice(0, maxChars).trimEnd() + "… [texto truncado]", citations }
       }
-      return text
+      return { text, citations }
     } catch (err) {
       if (signal?.aborted) throw makeAbortError()
       continue
     }
   }
-  return ""
+  return { text: "", citations: [] }
 }
 
 function getSavedApiKey(): string {
@@ -2191,7 +2216,11 @@ function initAiChat() {
       }
 
       const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
-      const { primary, related, expansions } = searchIndex(idx, question, includeRevoked, useCurrentPage ? 5 : 8)
+      // Diploma da referencia-base/ citado (CF, LC 106/2003…): os números de artigo/lei não buscam resoluções
+      const refRequests = detectReferenceDiplomas(question, idx.referencias ?? [])
+      const hasExplicitRefs = refRequests.length > 0
+      const searchQuery = hasExplicitRefs ? stripReferenceNumbers(question) || question : question
+      const { primary, related, expansions } = searchIndex(idx, searchQuery, includeRevoked, useCurrentPage ? 5 : 8)
       if (expansions.length > 0) {
         console.debug("[AI Search] Termos expandidos:", expansions)
       }
@@ -2217,13 +2246,20 @@ function initAiChat() {
       }
       const allRelated = [...extraRelated, ...related].slice(0, 6)
 
+      // Legislação Estruturante citada na pergunta (CF, LC 106/2003, LGPD…): entra com prioridade no contexto
+      const refById = new Map((idx.referencias ?? []).map((r) => [r.id, r] as const))
+
       meta.expansions = expansions.map((ex) => ({ trigger: ex.trigger, targets: [...ex.targets] }))
       meta.retrievedSlugs = {
-        primary: [...(currentItem ? [currentItem.slug] : []), ...filteredPrimary.map((it) => it.slug)],
+        primary: [
+          ...(currentItem ? [currentItem.slug] : []),
+          ...refRequests.map((r) => r.ref.slug),
+          ...filteredPrimary.map((it) => it.slug),
+        ],
         related: allRelated.map((it) => it.slug),
       }
 
-      if (!currentItem && filteredPrimary.length === 0) {
+      if (!currentItem && filteredPrimary.length === 0 && !hasExplicitRefs) {
         finish({
           role: "assistant",
           content:
@@ -2235,7 +2271,8 @@ function initAiChat() {
       }
 
       const CURRENT_PAGE_MAX_CHARS = 14000
-      const TOP_PRIMARY_FULL_COUNT = 2
+      // Com diploma citado na pergunta, as resoluções viram complemento (texto mais curto)
+      const TOP_PRIMARY_FULL_COUNT = hasExplicitRefs ? 0 : 2
       const TOP_PRIMARY_MAX_CHARS = 14000
       const MID_PRIMARY_FULL_COUNT = 5
       const MID_PRIMARY_MAX_CHARS = 4500
@@ -2254,6 +2291,78 @@ function initAiChat() {
         ),
       )
       if (signal.aborted) throw makeAbortError()
+
+      // Trechos da referencia-base/: artigo pedido, Título/Capítulo casado ou, na falta, sumário + início
+      const REF_FIRST_MAX_CHARS = 16000
+      const REF_OTHER_MAX_CHARS = 7000
+      const refBlockFor = async (ref: AiRefDiploma, articles: string[], heading: typeof refRequests[number]["heading"], maxChars: number) => {
+        const url = resolveSiteUrl(baseDir, `${ref.slug}.html`)
+        const name = refDisplayName(ref)
+        const lines = [
+          `### [${name}](${ref.slug}.html)`,
+          `- Origem: Legislação Estruturante (referencia-base/) · ${ref.tipo_ato}${ref.esfera ? ` · esfera ${ref.esfera}` : ""} · texto compilado oficial`,
+        ]
+        if (ref.ementa) lines.push(`- Ementa: ${ref.ementa}`)
+        let blocks: Awaited<ReturnType<typeof fetchRefBlocks>> = []
+        try {
+          blocks = await fetchRefBlocks(url, signal)
+        } catch (err) {
+          if (signal.aborted) throw makeAbortError()
+        }
+        if (articles.length > 0) {
+          const per = Math.max(1500, Math.floor(maxChars / articles.length))
+          for (const anchor of articles) {
+            const txt = blocks.length ? extractArticle(blocks, anchor, per) : ""
+            const label = articleLabel(anchor)
+            lines.push(
+              txt
+                ? `- Texto do ${label} (link: [${label}](${ref.slug}.html#${anchor})): ${txt}`
+                : `- ${label}: dispositivo não localizado no texto disponível deste diploma.`,
+            )
+          }
+        } else {
+          const outline = formatOutline(ref, heading ? 1500 : 3000)
+          if (outline) lines.push(`- Sumário estrutural (para orientar a resposta):
+${outline}`)
+          const used = lines.join("\n").length
+          const room = Math.max(1500, maxChars - used)
+          const txt = blocks.length ? extractFrom(blocks, heading ? heading[2] : null, room) : ""
+          if (txt) {
+            const from = heading ? `a partir de ${describeHeading(heading)}` : "do início do texto"
+            const anchor = heading ? heading[2] : ""
+            const link = anchor ? ` (link: [${articleLabel(anchor)}](${ref.slug}.html#${anchor}))` : ""
+            lines.push(`- Trecho ${from}${link}:\n${txt}`)
+          }
+        }
+        return lines.join("\n")
+      }
+      const explicitRefTexts = await Promise.all(
+        refRequests.map((r, i) => refBlockFor(r.ref, r.articles, r.heading, i === 0 ? REF_FIRST_MAX_CHARS : REF_OTHER_MAX_CHARS)),
+      )
+      if (signal.aborted) throw makeAbortError()
+
+      // Apoio normativo sob demanda: sem diploma na pergunta, busca só os #art-X citados pelas resoluções do Top 5
+      const SUPPORT_ARTICLE_MAX_CHARS = 1800
+      const supportCitations = hasExplicitRefs
+        ? []
+        : rankCitations(fullTexts.map((f) => f.citations), 3).filter((c) => refById.has(c.id))
+      const supportTexts = await Promise.all(
+        supportCitations.map(async (c) => {
+          const ref = refById.get(c.id)!
+          try {
+            const blocks = await fetchRefBlocks(resolveSiteUrl(baseDir, `${ref.slug}.html`), signal)
+            const txt = extractArticle(blocks, c.anchor, SUPPORT_ARTICLE_MAX_CHARS)
+            if (!txt) return ""
+            const label = `${articleLabel(c.anchor)} — ${refDisplayName(ref)}`
+            return `- [${label}](${ref.slug}.html#${c.anchor}): ${txt}`
+          } catch {
+            if (signal.aborted) throw makeAbortError()
+            return ""
+          }
+        }),
+      )
+      if (signal.aborted) throw makeAbortError()
+      const supportLines = supportTexts.filter(Boolean)
 
       const contextBlocks: string[] = []
       let totalContextChars = 0
@@ -2281,8 +2390,20 @@ function initAiChat() {
         }
       }
 
+      // 1b. Legislação de referência citada na pergunta (prioridade sobre as resoluções)
+      if (explicitRefTexts.length > 0) {
+        pushContextBlock(
+          "## LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA (texto oficial da referencia-base/ — use como base principal da resposta)\n\n" +
+            explicitRefTexts.join("\n\n"),
+        )
+        if (filteredPrimary.length > 0) {
+          pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
+        }
+      }
+
       // 2. Injeta as normas recuperadas pela busca (orçamento escalonado com teto global seguro)
-      const relatedReserve = allRelated.length > 0 ? 3500 : 0
+      const supportChars = supportLines.reduce((n, l) => n + l.length + 1, 0)
+      const relatedReserve = (allRelated.length > 0 ? 3500 : 0) + (supportChars ? Math.min(supportChars + 120, 6000) : 0)
       for (let i = 0; i < filteredPrimary.length; i++) {
         const item = filteredPrimary[i]
         const metaHeader = buildNormMetadataLines(item)
@@ -2297,11 +2418,22 @@ function initAiChat() {
           continue
         }
 
-        let bodyTxt = i < fullTexts.length && fullTexts[i] ? fullTexts[i] : item.excerto
+        let bodyTxt = i < fullTexts.length && fullTexts[i].text ? fullTexts[i].text : item.excerto
         if (bodyTxt.length > availableForBody) {
           bodyTxt = bodyTxt.slice(0, availableForBody).trimEnd() + "… [texto truncado pelo limite de contexto]"
         }
         pushContextBlock(`${metaHeader}\n- Texto: ${bodyTxt}`)
+      }
+
+      // 2b. Apoio normativo: artigos de leis/CF citados pelas resoluções recuperadas
+      if (supportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
+        pushContextBlock(
+          "\n## Dispositivos legais citados pelas resoluções acima (apoio normativo da referencia-base/):",
+        )
+        for (const line of supportLines) {
+          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
+          pushContextBlock(line)
+        }
       }
 
       // 3. Injeta normas relacionadas (metadados completos + ementa + excerto curto quando couber)
@@ -2331,14 +2463,16 @@ function initAiChat() {
       }
 
       const systemPrompt =
-        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP).\n\n" +
+        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP). O acervo também contém a Legislação Estruturante (referencia-base/): Constituição Federal de 1988 e leis estruturantes (ex.: LC estadual 106/2003 – LOMPRJ, Lei 8.625/1993 – LONMP, LGPD, LAI, ECA, LEP, Lei de Improbidade).\n\n" +
         "REGRAS OBRIGATÓRIAS DE FIDELIDADE JURÍDICA:\n" +
         "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
         "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
         "3. Sempre identifique explicitamente o tipo/origem de cada norma (Resolução GPGJ, Resolução Conjunta GPGJ/CGMP, Resolução CNMP ou Resolução Conjunta CNMP), nunca confundindo normas de mesmo número pertencentes a acervos diferentes.\n" +
         "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada, revogada ou eficácia exaurida) e alerte caso exista alteração, revogação ou exaurimento posterior.\n" +
         "5. Formate TODA citação de norma presente no contexto como link Markdown usando exatamente o caminho fornecido (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)). Para normas apenas mencionadas no corpo do texto sem link no contexto, cite o nome sem inventar caminho.\n" +
-        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem jamais inventar artigos, parágrafos, prazos ou dispositivos.\n\n" +
+        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem jamais inventar artigos, parágrafos, prazos ou dispositivos.\n" +
+        "7. Se houver a seção 'LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA', ela traz o texto oficial do diploma (CF/88 ou lei) que o acervo contém: responda com base nesse texto, citando os artigos como link Markdown com a âncora fornecida (ex.: [art. 5º da CF/88](referencia-base/ref-cf-1988.html#art-5)). NUNCA afirme que o acervo não contém esse diploma. Use as resoluções do MPRJ/CNMP só como complemento quando forem pertinentes; se não forem, ignore-as. Se o trecho recebido for parcial (truncado), diga que resumiu a parte disponível e indique o link do diploma para a leitura completa.\n" +
+        "8. A seção 'Dispositivos legais citados pelas resoluções' traz artigos de leis/CF mencionados nas resoluções recuperadas: use-os para explicar a base legal, com link na âncora fornecida, sem desviar o foco das resoluções.\n\n" +
         "DIRETRIZES DE SÍNTESE OPERACIONAL E ESTRUTURA:\n" +
         "- Não se limite à ementa (estilo ficha catalográfica): quando o texto integral dos artigos estiver disponível no contexto, extraia regras concretas, prazos, exceções, vedações, requisitos e competências, citando os respectivos artigos, parágrafos e incisos.\n" +
         "- Adaptação natural à pergunta: se a pergunta for pontual (ex.: 'qual o prazo de X?'), responda de forma direta logo na primeira frase (com o dispositivo correspondente) e utilize os blocos abaixo apenas no que agregar valor, sem prolixidade.\n" +
@@ -2371,13 +2505,21 @@ function initAiChat() {
         ...filteredPrimary.slice(0, currentItem ? 3 : 5),
         ...allRelated.slice(0, 3),
       ]
-      const sources = sourcesRaw.map((it) => ({
-        titulo: it.titulo,
-        slug: it.slug,
-        status: it.status,
-        tipo_ato: getActOriginLabel(it),
-        colecao: it.colecao,
-      }))
+      const refSourceIds = [...refRequests.map((r) => r.ref.id), ...supportCitations.map((c) => c.id)]
+      const refSources = [...new Set(refSourceIds)].map((id) => {
+        const ref = refById.get(id)!
+        return { titulo: refDisplayName(ref), slug: ref.slug, status: "vigente", tipo_ato: ref.tipo_ato, colecao: "referencia" }
+      })
+      const sources = [
+        ...refSources.slice(0, hasExplicitRefs ? 3 : 2),
+        ...sourcesRaw.map((it) => ({
+          titulo: it.titulo,
+          slug: it.slug,
+          status: it.status,
+          tipo_ato: getActOriginLabel(it),
+          colecao: it.colecao,
+        })),
+      ]
 
       finish({
         role: "assistant",

@@ -1,0 +1,401 @@
+// Legislação Estruturante (referencia-base/) no Chat IA — Etapa 2 (FEAT-008).
+// O ai-index.json traz só metadados + sumário estrutural de cada diploma; o texto vem sob demanda do HTML
+// da própria wiki, recortado por artigo (#art-X) ou pelo Título/Capítulo/Seção que casou com a pergunta.
+// Funções puras (sem DOM) para poderem ser testadas em Node.
+
+/** [nível do heading (2–4), título, 1º artigo, último artigo] */
+export type RefOutlineEntry = [number, string, string, string]
+
+export interface AiRefDiploma {
+  slug: string
+  id: string
+  titulo: string
+  tipo_ato: string
+  tipo_chave: string
+  numero: string
+  ano: number | null
+  esfera: string
+  apelido: string
+  siglas: string[]
+  aliases: string[]
+  ementa: string
+  estrutura: RefOutlineEntry[]
+}
+
+export interface RefRequest {
+  ref: AiRefDiploma
+  /** Âncoras pedidas explicitamente (ex.: "art-129", "adct-art-2"). */
+  articles: string[]
+  /** Título/Capítulo/Seção que casou com os termos da pergunta (quando não há artigo explícito). */
+  heading: RefOutlineEntry | null
+}
+
+export interface RefCitation {
+  id: string
+  anchor: string
+}
+
+interface RefBlock {
+  text: string
+  anchors: string[]
+  heading: boolean
+}
+
+function norm(str: string): string {
+  return (str || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/(\d)\.(\d{3})(?!\d)/g, "$1$2") // "8.625" → "8625"
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/** Expressão (já normalizada) → regex com separadores flexíveis e bordas de palavra. */
+function phraseRe(phrase: string): RegExp | null {
+  const parts = norm(phrase).split(/[^a-z0-9]+/).filter(Boolean)
+  if (parts.length === 0) return null
+  return new RegExp(`(?<![a-z0-9])${parts.map(escapeRe).join("[^a-z0-9]+")}(?![a-z0-9])`, "g")
+}
+
+const NUM_PREFIX = "(?:\\s+(?:n|no|nr|numero))?[^a-z0-9]*"
+
+function numberRe(ref: AiRefDiploma): RegExp | null {
+  const num = (ref.numero || "").replace(/\D/g, "")
+  if (!num) return null
+  const tail = `${NUM_PREFIX}0*${num}(?![0-9])`
+  switch (ref.tipo_chave) {
+    case "lc":
+      return new RegExp(`(?<![a-z0-9])(?:lc|lei complementar)(?:\\s+(?:estadual|federal))?${tail}`, "g")
+    case "lei":
+      return new RegExp(`(?<![a-z0-9])lei(?:\\s+(?:estadual|federal|ordinaria))?${tail}`, "g")
+    case "dl":
+      return new RegExp(`(?<![a-z0-9])(?:dl|decreto[^a-z0-9]+lei)(?:\\s+estadual)?${tail}`, "g")
+    case "dec":
+      return new RegExp(`(?<![a-z0-9])decreto(?:\\s+estadual)?${tail}`, "g")
+    default:
+      return null
+  }
+}
+
+/** Posições em que o diploma é citado na pergunta (siglas curtas incluídas, antes de qualquer filtro de tamanho). */
+function mentionPositions(ref: AiRefDiploma, q: string): number[] {
+  const res: RegExp[] = []
+  for (const s of [...ref.siglas, ...ref.aliases, ref.apelido]) {
+    const re = s ? phraseRe(s) : null
+    if (re) res.push(re)
+  }
+  const nre = numberRe(ref)
+  if (nre) res.push(nre)
+  // "Constituição" sozinha = CF/88 (a Constituição Estadual não está no acervo de referência)
+  if (ref.tipo_chave === "cf") {
+    res.push(/(?<![a-z0-9])(?:constituicao|carta constitucional)(?![a-z0-9])(?![^a-z0-9]+(?:estadual|do estado|dos estados|fluminense))/g)
+  }
+  const pos: number[] = []
+  for (const re of res) {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(q)) !== null) {
+      pos.push(m.index)
+      if (m[0].length === 0) re.lastIndex++
+    }
+  }
+  return pos
+}
+
+interface ArticleHit {
+  anchor: string
+  pos: number
+}
+
+function articleHits(q: string): ArticleHit[] {
+  const hits: ArticleHit[] = []
+  const adct = /(?<![a-z])adct(?![a-z])/.test(q)
+  const re = /(?<![a-z])art(?:igo)?s?\.?\s*((?:\d+\s*(?:o|º|°)?(?:\s*-\s*[a-z](?![a-z]))?(?:\s*(?:,|e|\/)\s*(?=\d))?)+)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(q)) !== null) {
+    for (const part of m[1].matchAll(/(\d+)\s*(?:o|º|°)?(?:\s*-\s*([a-z])(?![a-z]))?/g)) {
+      const n = parseInt(part[1], 10)
+      if (!n || n > 2000) continue
+      const anchor = `${adct ? "adct-" : ""}art-${n}${part[2] ? `-${part[2]}` : ""}`
+      hits.push({ anchor, pos: m.index })
+    }
+  }
+  return hits
+}
+
+// Palavras que não ajudam a achar o Título/Capítulo (pedidos genéricos e nomes de diplomas)
+const OUTLINE_IGNORE = new Set([
+  "a", "o", "as", "os", "um", "uma", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "por",
+  "para", "com", "sem", "sobre", "que", "qual", "quais", "quem", "onde", "como", "quando", "se", "ou", "e",
+  "meu", "meus", "minha", "minhas", "seu", "seus", "sua", "suas", "nosso", "nossos", "nossa", "nossas",
+  "segundo", "conforme", "diz", "dizem", "fala", "trata", "preve", "previsto", "prevista", "garante",
+  "quero", "saber", "explique", "explica", "resuma", "resumo", "texto", "norma", "lei", "leis", "federal",
+  "estadual", "constituicao", "constitucional", "complementar", "decreto", "art", "artigo", "artigos",
+  "titulo", "capitulo", "secao", "cf", "crfb", "carta", "magna", "republica", "brasil", "ser", "estar",
+  "ter", "tem", "sao", "esta", "este", "isso", "isto", "pode", "deve", "ha", "mais", "menos", "muito",
+])
+
+function stem(tok: string): string {
+  if (tok.endsWith("oes")) return `${tok.slice(0, -3)}ao`
+  if (tok.endsWith("aes")) return `${tok.slice(0, -3)}ao`
+  if (tok.endsWith("is") && tok.length > 4) return `${tok.slice(0, -2)}l`
+  if (tok.endsWith("es") && tok.length > 5 && /[rsz]es$/.test(tok)) return tok.slice(0, -2)
+  if (tok.endsWith("s") && tok.length > 3) return tok.slice(0, -1)
+  return tok
+}
+
+function tokensMatch(a: string, b: string): boolean {
+  const sa = stem(a)
+  const sb = stem(b)
+  if (sa === sb) return true
+  const short = sa.length <= sb.length ? sa : sb
+  const long = sa.length <= sb.length ? sb : sa
+  return short.length >= 5 && long.startsWith(short)
+}
+
+function contentTokens(text: string, exclude: Set<string>): string[] {
+  return norm(text)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 4 && !/^\d+$/.test(t) && !OUTLINE_IGNORE.has(t) && !exclude.has(t))
+}
+
+/** Melhor Título/Capítulo/Seção para os termos da pergunta (singular/plural e prefixo casam). */
+export function pickOutlineHeading(ref: AiRefDiploma, query: string): RefOutlineEntry | null {
+  const exclude = new Set<string>()
+  for (const s of [...ref.siglas, ...ref.aliases, ref.apelido]) {
+    for (const t of norm(s).split(/[^a-z0-9]+/)) if (t) exclude.add(t)
+  }
+  const qTokens = [...new Set(contentTokens(query, exclude))]
+  if (qTokens.length === 0) return null
+  let best: RefOutlineEntry | null = null
+  let bestScore = 0
+  for (const entry of ref.estrutura || []) {
+    // Ignora o rótulo ("Título II —") e casa só o nome
+    const name = entry[1].replace(/^[^—–-]*[—–-]\s*/, "")
+    const hTokens = norm(name).split(/[^a-z0-9]+/).filter((t) => t.length >= 4)
+    let score = 0
+    for (const qt of qTokens) if (hTokens.some((ht) => tokensMatch(qt, ht))) score++
+    // Empate: fica o mais abrangente (Título antes de Capítulo) e o primeiro na ordem do texto
+    if (score > bestScore || (score === bestScore && score > 0 && best && entry[0] < best[0])) {
+      best = entry
+      bestScore = score
+    }
+  }
+  return bestScore > 0 ? best : null
+}
+
+/** Diplomas da referencia-base/ citados na pergunta, com os artigos pedidos (ou o Título/Capítulo casado). */
+export function detectReferenceDiplomas(query: string, refs: AiRefDiploma[], max = 3): RefRequest[] {
+  const q = norm(query)
+  const found: { ref: AiRefDiploma; pos: number[] }[] = []
+  for (const ref of refs || []) {
+    const pos = mentionPositions(ref, q)
+    if (pos.length > 0) found.push({ ref, pos })
+  }
+  if (found.length === 0) return []
+  found.sort((a, b) => Math.min(...a.pos) - Math.min(...b.pos))
+  const chosen = found.slice(0, max)
+
+  const articlesBy = new Map<string, string[]>()
+  for (const hit of articleHits(q)) {
+    // Artigo vai para o diploma citado mais perto (de preferência logo depois: "art. 38 da LC 106")
+    let target = chosen[0]
+    let bestDist = Infinity
+    for (const c of chosen) {
+      for (const p of c.pos) {
+        const d = p >= hit.pos ? p - hit.pos : (hit.pos - p) * 1.5
+        if (d < bestDist) {
+          bestDist = d
+          target = c
+        }
+      }
+    }
+    const list = articlesBy.get(target.ref.id) || []
+    if (!list.includes(hit.anchor)) list.push(hit.anchor)
+    articlesBy.set(target.ref.id, list)
+  }
+
+  return chosen.map(({ ref }) => {
+    const articles = (articlesBy.get(ref.id) || []).slice(0, 4)
+    return { ref, articles, heading: articles.length === 0 ? pickOutlineHeading(ref, query) : null }
+  })
+}
+
+/** "art-130-a" → "art. 130-A"; "adct-art-2" → "art. 2º do ADCT". */
+export function articleLabel(anchor: string): string {
+  const m = anchor.match(/^(adct-)?art-(\d+)(?:-([a-z]))?$/)
+  if (!m) return anchor
+  const n = parseInt(m[2], 10)
+  const num = `${n}${n < 10 ? "º" : ""}${m[3] ? `-${m[3].toUpperCase()}` : ""}`
+  return m[1] ? `art. ${num} do ADCT` : `art. ${num}`
+}
+
+function rangeLabel(entry: RefOutlineEntry): string {
+  const a = articleLabel(entry[2]).replace(/^art\. /, "")
+  const b = articleLabel(entry[3]).replace(/^art\. /, "")
+  return a === b ? `art. ${a}` : `arts. ${a} a ${b}`
+}
+
+/** Sumário compacto do diploma (Títulos/Capítulos/Seções e faixas de artigos). */
+export function formatOutline(ref: AiRefDiploma, maxChars = 2500): string {
+  const lines: string[] = []
+  let total = 0
+  for (const entry of ref.estrutura || []) {
+    const line = `${"  ".repeat(Math.max(0, entry[0] - 2))}- ${entry[1]} (${rangeLabel(entry)})`
+    if (total + line.length > maxChars) {
+      lines.push("  … [sumário truncado]")
+      break
+    }
+    lines.push(line)
+    total += line.length + 1
+  }
+  return lines.join("\n")
+}
+
+export function describeHeading(entry: RefOutlineEntry): string {
+  return `${entry[1]} (${rangeLabel(entry)})`
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (all, code: string) => {
+    if (code[0] === "#") {
+      const n = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)
+      return Number.isFinite(n) ? String.fromCodePoint(n) : all
+    }
+    return ENTITIES[code.toLowerCase()] ?? all
+  })
+}
+
+const stripTags = (s: string) =>
+  decodeEntities(s.replace(/<svg[\s\S]*?<\/svg>/gi, "").replace(/<[^>]+>/g, ""))
+    .replace(/\s+/g, " ")
+    .trim()
+
+/** Quebra o <article> da página do diploma em blocos (parágrafos e headings) com as âncoras de artigo. */
+export function parseRefHtml(html: string): RefBlock[] {
+  const start = html.indexOf("<article")
+  const end = html.lastIndexOf("</article>")
+  const body = start >= 0 && end > start ? html.slice(start, end) : html
+  const blocks: RefBlock[] = []
+  const re = /<(h[2-6]|p|li|blockquote|td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(body)) !== null) {
+    const inner = m[2]
+    const text = stripTags(inner)
+    const anchors = [...inner.matchAll(/id="((?:adct-)?art-\d+(?:-[a-z])?)"/g)].map((a) => a[1])
+    if (!text && anchors.length === 0) continue
+    blocks.push({ text, anchors, heading: /^h/i.test(m[1]) })
+  }
+  return blocks
+}
+
+function truncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  return `${text.slice(0, maxChars).trimEnd()}… [trecho truncado pelo limite de contexto]`
+}
+
+/** Texto de um artigo (caput, incisos e parágrafos) até o próximo artigo ou heading. */
+export function extractArticle(blocks: RefBlock[], anchor: string, maxChars: number): string {
+  const i = blocks.findIndex((b) => b.anchors.includes(anchor))
+  if (i < 0) return ""
+  const parts = [blocks[i].text]
+  let len = parts[0].length
+  for (let j = i + 1; j < blocks.length && len < maxChars; j++) {
+    const b = blocks[j]
+    if (b.heading || b.anchors.some((a) => a !== anchor)) break
+    parts.push(b.text)
+    len += b.text.length + 1
+  }
+  return truncate(parts.join("\n"), maxChars)
+}
+
+/** Texto corrido a partir de um artigo (ex.: início do Título II), com os headings no caminho, até o orçamento. */
+export function extractFrom(blocks: RefBlock[], anchor: string | null, maxChars: number): string {
+  let i = anchor ? blocks.findIndex((b) => b.anchors.includes(anchor)) : blocks.findIndex((b) => b.anchors.length > 0)
+  if (i < 0) i = 0
+  // Inclui os headings logo acima (Título/Capítulo) para dar contexto
+  let s = i
+  while (s > 0 && blocks[s - 1].heading && i - s < 3) s--
+  const parts: string[] = []
+  let len = 0
+  for (let j = s; j < blocks.length && len < maxChars; j++) {
+    const t = blocks[j].heading ? `\n${blocks[j].text}` : blocks[j].text
+    parts.push(t)
+    len += t.length + 1
+  }
+  return truncate(parts.join("\n").trim(), maxChars)
+}
+
+/** Links das resoluções para dispositivos da referencia-base/ (gerados pelo ReferenciaLinker). */
+export function extractRefCitations(html: string): RefCitation[] {
+  const out: RefCitation[] = []
+  const seen = new Set<string>()
+  const re = /href="[^"]*referencia-base\/(ref-[a-z0-9-]+)(?:\.html)?#((?:adct-)?art-\d+(?:-[a-z])?)"/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    const key = `${m[1]}#${m[2]}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ id: m[1], anchor: m[2] })
+  }
+  return out
+}
+
+/** Escolhe até `max` dispositivos citados, priorizando os mais citados e os das resoluções mais bem colocadas. */
+export function rankCitations(perDoc: RefCitation[][], max = 3): RefCitation[] {
+  const score = new Map<string, { c: RefCitation; n: number; first: number }>()
+  perDoc.forEach((list, rank) => {
+    for (const c of list) {
+      const key = `${c.id}#${c.anchor}`
+      const cur = score.get(key)
+      if (cur) cur.n++
+      else score.set(key, { c, n: 1, first: rank })
+    }
+  })
+  return [...score.values()]
+    .sort((a, b) => b.n - a.n || a.first - b.first)
+    .slice(0, max)
+    .map((x) => x.c)
+}
+
+const blocksCache = new Map<string, Promise<RefBlock[]>>()
+
+/** Baixa e quebra em blocos a página do diploma (cache por sessão da página). */
+export function fetchRefBlocks(url: string, signal?: AbortSignal): Promise<RefBlock[]> {
+  const cached = blocksCache.get(url)
+  if (cached) return cached
+  const p = fetch(url, { signal })
+    .then(async (resp) => {
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      return parseRefHtml(await resp.text())
+    })
+    .catch((err) => {
+      blocksCache.delete(url)
+      throw err
+    })
+  blocksCache.set(url, p)
+  return p
+}
+
+/** Rótulo curto do diploma para cabeçalhos ("CF/88 — Constituição da República…"). */
+export function refDisplayName(ref: AiRefDiploma): string {
+  return ref.apelido && !ref.titulo.includes(ref.apelido) ? `${ref.apelido} — ${ref.titulo}` : ref.titulo
+}
+
+/**
+ * Tira da pergunta os números de artigo e de diploma ("art. 129", "LC 106/2003") antes da busca de resoluções,
+ * para a busca não confundir esses números com o número de uma resolução (ex.: Res. GPGJ 129/1982).
+ */
+export function stripReferenceNumbers(query: string): string {
+  return query
+    .replace(/(?<![\p{L}])art(?:igo)?s?\.?\s*\d+[ºo°]?(?:-[a-z])?(?:\s*(?:,|e)\s*\d+[ºo°]?(?:-[a-z])?)*/giu, " ")
+    .replace(
+      /(?<![\p{L}])(?:lc|lei\s+complementar|lei|decreto(?:[\s-]+lei)?|dl)(?:\s+(?:estadual|federal))?\s*(?:n[º°o.]*\s*)?\d[\d.]*(?:\s*\/\s*\d{2,4})?/giu,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim()
+}
