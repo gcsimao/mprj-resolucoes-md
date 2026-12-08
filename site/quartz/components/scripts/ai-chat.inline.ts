@@ -1268,6 +1268,82 @@ function looksLikePlausibleApiKey(provider: string, key: string): boolean {
   return false
 }
 
+// ---- Resposta em andamento (escopo do módulo: sobrevive à navegação SPA) ----
+// Só Parar, Excluir conversa (a que está respondendo) e Excluir todas abortam a resposta.
+/** Conversa da resposta em andamento (uma por vez, presa à conversa de origem). */
+let busyChatId: string | null = null
+/** Turno em andamento (Parar = abort). */
+let currentAbort: AbortController | null = null
+
+/** Interface do chat montada na página atual (troca a cada `nav`). */
+interface MountedChatUi {
+  /** Grava a resposta na conversa certa (ainda com o turno marcado como em andamento). */
+  deliverTurn(chatId: string, msg: ChatMessage): void
+  /** Atualiza a tela depois que o turno saiu de "em andamento" (botão Enviar, botão flutuante). */
+  afterTurn(): void
+}
+let mountedUi: MountedChatUi | null = null
+
+function readPendingFab(): "ready" | "error" | null {
+  try {
+    const v = sessionStorage.getItem(STORAGE_KEYS.bgStatus)
+    return v === "ready" || v === "error" ? v : null
+  } catch {
+    return null
+  }
+}
+
+function writePendingFab(v: "ready" | "error" | null) {
+  try {
+    if (v) sessionStorage.setItem(STORAGE_KEYS.bgStatus, v)
+    else sessionStorage.removeItem(STORAGE_KEYS.bgStatus)
+  } catch {
+    // storage bloqueado: o aviso vale só nesta página
+  }
+}
+
+/**
+ * Ao recarregar as conversas no meio de uma resposta, a pergunta sem resposta volta marcada como
+ * "interrompida" (sanitizeMessages). Se ela é a da resposta em andamento, vira "carregando" de novo.
+ */
+function reviveBusyChat(store: { chats: StoredChat<ChatMessage>[] }): void {
+  if (!busyChatId) return
+  const chat = store.chats.find((c) => c.id === busyChatId)
+  const msgs = chat?.messages
+  if (!msgs || msgs.length < 2) return
+  const last = msgs[msgs.length - 1]
+  if (last.role === "assistant" && last.status === "aborted" && last.content === ABORTED_TEXT && msgs[msgs.length - 2].role === "user") {
+    msgs[msgs.length - 1] = { role: "assistant", content: "", loading: true }
+  }
+}
+
+/** Troca o "carregando" pela resposta; se a conversa foi editada no meio (sem pergunta pendente), descarta. */
+function placeTurnResult(msgs: ChatMessage[], msg: ChatMessage): boolean {
+  const last = msgs[msgs.length - 1]
+  if (last?.role === "assistant" && last.loading) {
+    msgs[msgs.length - 1] = msg
+    return true
+  }
+  if (last?.role === "user") {
+    msgs.push(msg)
+    return true
+  }
+  return false
+}
+
+/** Nenhuma interface montada (entre duas páginas): grava direto no repositório do navegador. */
+function deliverTurnWithoutUi(chatId: string, msg: ChatMessage): void {
+  const store = loadStore<ChatMessage>(sanitizeMessages, STORAGE_KEYS.history)
+  reviveBusyChat(store)
+  const chat = findChat(store, chatId)
+  if (chat && placeTurnResult(chat.messages, msg)) {
+    touchChat(chat)
+    saveStore(store, chatId)
+  }
+  if (msg.status === "done") writePendingFab("ready")
+  else if (msg.status === "error") writePendingFab("error")
+}
+
 function initAiChat() {
   const root = document.getElementById("ai-chat-root")
   if (!root || root.dataset.aiBound === "1") return
@@ -1343,20 +1419,19 @@ function initAiChat() {
 
   // Conversas salvas neste navegador; `history` é sempre o array de mensagens da conversa ativa
   const store = loadStore<ChatMessage>(sanitizeMessages, STORAGE_KEYS.history)
+  reviveBusyChat(store) // resposta iniciada em outra página ainda em andamento: mostra "carregando"
   let history: ChatMessage[] = getActiveChat(store).messages
-  /** Conversa da resposta em andamento (uma por vez, presa à conversa de origem). */
-  let busyChatId: string | null = null
   let keyDebounceTimer: number | null = null
-  /** Turno em andamento (Parar = abort). */
-  let currentAbort: AbortController | null = null
-  /** Esta instância foi desmontada por navegação SPA: não grava nem redesenha mais nada. */
+  /** Esta instância foi desmontada por navegação SPA: não redesenha mais nada (a resposta segue no módulo). */
   let disposed = false
+  /** Interface desta página (registrada em `mountedUi` no fim da montagem). */
+  let uiRef: MountedChatUi | null = null
   let editingIndex: number | null = null
   let feedbackFormIndex: number | null = null
   window.addCleanup(() => {
     disposed = true
-    currentAbort?.abort()
-    currentAbort = null
+    // Não aborta a resposta em andamento: ela termina e é entregue à página que estiver montada
+    if (mountedUi && mountedUi === uiRef) mountedUi = null
     if (keyDebounceTimer !== null) {
       window.clearTimeout(keyDebounceTimer)
       keyDebounceTimer = null
@@ -1445,6 +1520,7 @@ function initAiChat() {
     const before = activeChat()
     const beforeLen = before.messages.length
     const fresh = loadStore<ChatMessage>(sanitizeMessages, STORAGE_KEYS.history)
+    reviveBusyChat(fresh)
     if (keep) {
       const pos = fresh.chats.findIndex((c) => c.id === keep.id)
       if (pos >= 0) fresh.chats[pos] = keep // excluída na outra aba: respeita a exclusão
@@ -1836,22 +1912,6 @@ function initAiChat() {
     ready: "Resposta pronta — clique para abrir o Assistente IA",
     error: "Erro ao responder — clique para tentar novamente",
   }
-  function readPendingFab(): "ready" | "error" | null {
-    try {
-      const v = sessionStorage.getItem(STORAGE_KEYS.bgStatus)
-      return v === "ready" || v === "error" ? v : null
-    } catch {
-      return null
-    }
-  }
-  function writePendingFab(v: "ready" | "error" | null) {
-    try {
-      if (v) sessionStorage.setItem(STORAGE_KEYS.bgStatus, v)
-      else sessionStorage.removeItem(STORAGE_KEYS.bgStatus)
-    } catch {
-      // storage bloqueado: o aviso vale só nesta página
-    }
-  }
   /** Recalcula o estado do botão: gerando > aviso pendente > normal. Com o painel aberto, sempre normal. */
   function syncFabStatus() {
     const closed = drawer!.hidden
@@ -2214,6 +2274,12 @@ function initAiChat() {
     const model = getActiveModel()
     const baseUrl = baseUrlInput?.value.trim() || ""
 
+    // Caminhos absolutos e estado da página capturados agora: a navegação SPA no meio do turno muda a pasta
+    const turnBase = new URL(`${baseDir.replace(/\/+$/, "") || "."}/`, window.location.href).href.replace(/\/+$/, "")
+    const includeRevoked = Boolean(includeRevokedChk?.checked)
+    const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
+    const pageTextAtStart = useCurrentPage ? extractCurrentPageArticleText(14000) : ""
+
     const abort = new AbortController()
     const signal = abort.signal
     currentAbort = abort
@@ -2225,12 +2291,10 @@ function initAiChat() {
     const loadingMsg: ChatMessage = { role: "assistant", content: "", loading: true }
     msgs.push(loadingMsg)
     renderAll()
-    // Substitui o "carregando" pela resposta final (se a conversa foi excluída no meio, descarta)
-    let outcome: ChatMessage["status"] = undefined
+    // Resposta final do turno; é entregue (no finally) à interface montada na página atual
+    let finalMsg: ChatMessage | null = null
     const finish = (msg: ChatMessage) => {
-      outcome = msg.status
-      const pos = msgs.indexOf(loadingMsg)
-      if (pos >= 0) msgs[pos] = { ...msg, messageId: newMessageId() }
+      finalMsg = { ...msg, messageId: newMessageId() }
     }
 
     const meta: TurnMeta = {
@@ -2243,10 +2307,8 @@ function initAiChat() {
     }
 
     try {
-      const idx = await loadAiIndex(baseDir, indexStatusEl)
+      const idx = await loadAiIndex(turnBase, indexStatusEl)
       if (signal.aborted) throw makeAbortError()
-      const includeRevoked = Boolean(includeRevokedChk?.checked)
-      const useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
 
       const byId = new Map<string, AiIndexItem>()
       const gpgjByNum = new Map<string, AiIndexItem>()
@@ -2326,7 +2388,7 @@ function initAiChat() {
       const fullTexts = await Promise.all(
         topFullTargets.map((item, idxTarget) =>
           fetchFullArticleText(
-            baseDir,
+            turnBase,
             item.slug,
             idxTarget < TOP_PRIMARY_FULL_COUNT ? TOP_PRIMARY_MAX_CHARS : MID_PRIMARY_MAX_CHARS,
             signal,
@@ -2339,7 +2401,7 @@ function initAiChat() {
       const REF_FIRST_MAX_CHARS = 16000
       const REF_OTHER_MAX_CHARS = 7000
       const refBlockFor = async (ref: AiRefDiploma, articles: string[], heading: typeof refRequests[number]["heading"], maxChars: number) => {
-        const url = resolveSiteUrl(baseDir, `${ref.slug}.html`)
+        const url = resolveSiteUrl(turnBase, `${ref.slug}.html`)
         const name = refDisplayName(ref)
         const lines = [
           `### [${name}](${ref.slug}.html)`,
@@ -2393,7 +2455,7 @@ ${outline}`)
         supportCitations.map(async (c) => {
           const ref = refById.get(c.id)!
           try {
-            const blocks = await fetchRefBlocks(resolveSiteUrl(baseDir, `${ref.slug}.html`), signal)
+            const blocks = await fetchRefBlocks(resolveSiteUrl(turnBase, `${ref.slug}.html`), signal)
             const txt = extractArticle(blocks, c.anchor, SUPPORT_ARTICLE_MAX_CHARS)
             if (!txt) return ""
             const label = `${articleLabel(c.anchor)} — ${refDisplayName(ref)}`
@@ -2416,7 +2478,7 @@ ${outline}`)
 
       // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
       if (useCurrentPage) {
-        const liveText = extractCurrentPageArticleText(CURRENT_PAGE_MAX_CHARS)
+        const liveText = pageTextAtStart.slice(0, CURRENT_PAGE_MAX_CHARS + 40)
         if (currentItem) {
           pushContextBlock(
             `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
@@ -2584,23 +2646,40 @@ ${outline}`)
           },
       )
     } finally {
+      const result: ChatMessage = finalMsg ?? { role: "assistant", content: ABORTED_TEXT, status: "aborted", messageId: newMessageId() }
+      // 1º grava na conversa certa (na página que estiver montada agora, que pode não ser esta)
+      const ui = mountedUi
+      if (ui) ui.deliverTurn(chat.id, result)
+      else deliverTurnWithoutUi(chat.id, result)
       if (currentAbort === abort) currentAbort = null
       if (busyChatId === chat.id) busyChatId = null
-      if (!disposed) {
-        // Painel fechado: avisa no botão flutuante (Parar não gera aviso)
-        if (drawer!.hidden && (outcome === "done" || outcome === "error")) {
-          writePendingFab(outcome === "done" ? "ready" : "error")
-        }
-        syncFabStatus()
-        if (findChat(store, chat.id)) {
-          if (otherTabChanged) reloadFromStorage(chat) // não apaga o que a outra aba criou/renomeou/excluiu
-          persist(chat, true)
-        }
-        otherTabChanged = false
-        renderAll()
-      }
+      // 2º atualiza a tela montada (Enviar de volta, botão flutuante)
+      mountedUi?.afterTurn()
     }
   }
+
+  // Esta página passa a receber as respostas em andamento (inclusive as iniciadas em outra página)
+  const ui: MountedChatUi = {
+    deliverTurn(chatId, msg) {
+      if (otherTabChanged) reloadFromStorage(findChat(store, chatId)) // junta o que a outra aba gravou
+      otherTabChanged = false
+      const chat = findChat(store, chatId)
+      if (chat && placeTurnResult(chat.messages, msg)) {
+        if (chat.id === store.activeChatId) history = chat.messages
+        persist(chat, true)
+      }
+      // Painel fechado (ou aberto em outra conversa): avisa no botão flutuante. Parar não gera aviso.
+      const notice = msg.status === "done" ? "ready" : msg.status === "error" ? "error" : null
+      if (notice && (drawer!.hidden || store.activeChatId !== chatId)) writePendingFab(notice)
+    },
+    afterTurn() {
+      if (disposed) return
+      syncFabStatus()
+      renderAll()
+    },
+  }
+  uiRef = ui
+  mountedUi = ui
 
   on(form, "submit", (e: Event) => {
     e.preventDefault()
