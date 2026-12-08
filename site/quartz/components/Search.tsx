@@ -36,17 +36,26 @@ export default ((userOpts?: Partial<SearchOptions>) => {
         </button>
         <div class="search-container">
           <div class="search-space">
-            <input
-              autocomplete="off"
-              class="search-bar"
-              name="search"
-              type="search"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-form-type="search"
-              aria-label={searchPlaceholder}
-              placeholder={searchPlaceholder}
-            />
+            <div class="mgp-search-bar-row">
+              <input
+                autocomplete="off"
+                class="search-bar"
+                name="search"
+                type="search"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="search"
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+              />
+              <label
+                class="mgp-search-opt"
+                title="Normas revogadas e exauridas ficam fora da busca por padrão"
+              >
+                <input type="checkbox" class="mgp-checkbox search-include-historical" />
+                <span>Incluir revogadas/exauridas</span>
+              </label>
+            </div>
             <div class="search-layout" data-preview={opts.enablePreview}></div>
           </div>
         </div>

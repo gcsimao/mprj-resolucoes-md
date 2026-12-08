@@ -2,6 +2,19 @@ import FlexSearch, { DefaultDocumentSearchResults } from "flexsearch"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
 import { registerEscapeHandler, removeAllChildren } from "./util"
 import { FullSlug, normalizeRelativeURLs, resolveRelative } from "../../util/path"
+import {
+  buildDiplomaIdentity,
+  DiplomaIdentity,
+  getHistoricalStatus,
+  isReferenceSlug,
+  matchDiploma,
+  normalizeForMatch,
+  parseSearchQuery,
+  queryTargetsHistorical,
+  rankCandidates,
+  RankInput,
+  stripAccents,
+} from "./search-ranking"
 
 interface Item {
   id: number
@@ -16,12 +29,9 @@ interface Item {
 type SearchType = "basic" | "tags"
 let searchType: SearchType = "basic"
 let currentSearchTerm: string = ""
-const stripAccents = (str: string): string =>
-  str.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-
-const normalizeForMatch = (str: string): string =>
-  stripAccents(str).toLowerCase().replace(/\s+/g, " ")
-
+// Revogadas/exauridas ficam fora da busca por padrão; vale para a sessão da aba (sobrevive à navegação SPA).
+let includeHistorical = false
+const HISTORICAL_LABEL: Record<string, string> = { revogada: "Revogada", exaurida: "Exaurida" }
 const escapeRegex = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 // Builds a case- and accent-insensitive RegExp for a literal string
@@ -47,32 +57,6 @@ function buildAccentInsensitiveRegex(term: string): RegExp {
     }
   }
   return new RegExp(pattern, "gi")
-}
-
-interface ParsedQuery {
-  phrases: string[]
-  freeTerms: string[]
-  cleanQuery: string
-  hasQuotes: boolean
-}
-
-function parseSearchQuery(raw: string): ParsedQuery {
-  const phrases: string[] = []
-  const phraseRe = /"([^"]+)"/g
-  let m: RegExpExecArray | null
-  while ((m = phraseRe.exec(raw)) !== null) {
-    const p = m[1].trim()
-    if (p) phrases.push(p)
-  }
-  const remainder = raw.replace(/"[^"]*"/g, " ").replace(/"/g, " ").trim()
-  const freeTerms = remainder ? remainder.split(/\s+/).filter(Boolean) : []
-  const cleanQuery = [...phrases, ...freeTerms].join(" ").trim()
-  return {
-    phrases,
-    freeTerms,
-    cleanQuery,
-    hasQuotes: phrases.length > 0,
-  }
 }
 
 const encoder = (str: string): string[] => {
@@ -172,73 +156,6 @@ function isExcludedSearchSlug(rawSlug: string): boolean {
     /^(?:resolucoes|conjuntas|cnmp)\/\d{4}(?:\/index)?$/.test(s) ||
     /^anos(?:\/\d{4})?(?:\/index)?$/.test(low)
   )
-}
-
-function countCappedOccurrences(haystack: string, needle: string, cap = 20): number {
-  if (!needle || !haystack) return 0
-  let count = 0
-  let pos = 0
-  while (count < cap) {
-    const found = haystack.indexOf(needle, pos)
-    if (found === -1) break
-    count++
-    pos = found + needle.length
-  }
-  return count
-}
-
-function getStatusBoost(tags?: string[]): number {
-  if (!tags || tags.length === 0) return 0
-  if (tags.includes("status/vigente")) return 6
-  if (tags.includes("status/alterada")) return 4
-  if (tags.includes("status/exaurida")) return -2
-  if (tags.includes("status/revogada")) return -4
-  if (tags.includes("status/inexistente")) return -6
-  return 0
-}
-
-function scoreLegalRelevance(
-  item: ContentDetails,
-  parsed: ParsedQuery,
-  inTitleField: boolean,
-): number {
-  const normTitle = normalizeForMatch(item.title ?? "")
-  const normContent = normalizeForMatch(item.content ?? "")
-  const normIntro = normContent.slice(0, 600)
-
-  let score = inTitleField ? 10 : 0
-
-  const normFull = normalizeForMatch(parsed.cleanQuery)
-  if (normFull && normTitle.includes(normFull)) {
-    score += 25
-  }
-
-  for (const ph of parsed.phrases) {
-    const nph = normalizeForMatch(ph)
-    if (!nph) continue
-    if (normTitle.includes(nph)) score += 40
-    if (normIntro.includes(nph)) score += 16
-    const freq = countCappedOccurrences(normContent, nph, 20)
-    if (freq > 0) score += Math.log2(1 + freq) * 6
-  }
-
-  const terms = parsed.freeTerms.length > 0
-    ? parsed.freeTerms
-    : parsed.hasQuotes
-      ? []
-      : parsed.cleanQuery.split(/\s+/).filter((t) => t.length >= 2)
-
-  for (const t of terms) {
-    const nt = normalizeForMatch(t)
-    if (!nt) continue
-    if (normTitle.includes(nt)) score += 18
-    if (normIntro.includes(nt)) score += 8
-    const freq = countCappedOccurrences(normContent, nt, 20)
-    if (freq > 0) score += Math.log2(1 + freq) * 3
-  }
-
-  score += getStatusBoost(item.tags)
-  return score
 }
 
 const tokenizeTerm = (term: string) => {
@@ -396,7 +313,13 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   const searchLayout = searchElement.querySelector(".search-layout") as HTMLElement
   if (!searchLayout) return
 
+  const historicalToggle = searchElement.querySelector(
+    ".search-include-historical",
+  ) as HTMLInputElement | null
+  if (historicalToggle) historicalToggle.checked = includeHistorical
+
   const idDataMap = Object.keys(data) as FullSlug[]
+  const referenceIdentities = getReferenceIdentities(idDataMap, data)
   const appendLayout = (el: HTMLElement) => {
     searchLayout.appendChild(el)
   }
@@ -542,6 +465,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       title: searchType === "tags" ? data[slug].title : highlight(term, data[slug].title ?? ""),
       content: highlight(term, data[slug].content ?? "", true),
       tags: highlightTags(term.substring(1), data[slug].tags),
+      status: getHistoricalStatus(data[slug].tags),
     }
   }
 
@@ -565,13 +489,19 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return new URL(resolveRelative(currentSlug, slug), location.toString())
   }
 
-  const resultToHTML = ({ slug, title, content, tags }: Item, index: number) => {
+  const resultToHTML = ({ slug, title, content, tags, status }: Item, index: number) => {
     const htmlTags = tags.length > 0 ? `<ul class="tags">${tags.join("")}</ul>` : ``
     const itemTile = document.createElement("a")
     itemTile.classList.add("result-card")
     itemTile.id = slug
     itemTile.href = resolveUrl(slug).toString()
+    // status vem de uma lista fechada (revogada/exaurida), nunca de texto livre
+    const statusBadge =
+      status && HISTORICAL_LABEL[status]
+        ? `<span class="res-status-badge res-status-${status} mgp-search-status">${HISTORICAL_LABEL[status]}</span>`
+        : ``
     itemTile.innerHTML = `
+      ${statusBadge}
       <h3 class="card-title">${title}</h3>
       ${htmlTags}
       <p class="card-description">${content}</p>
@@ -614,11 +544,17 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return itemTile
   }
 
-  async function displayResults(finalResults: Item[], totalMatches?: number) {
+  async function displayResults(finalResults: Item[], totalMatches?: number, hiddenHistorical = 0) {
     removeAllChildren(results)
     const total = totalMatches ?? finalResults.length
     if (finalResults.length === 0) {
-      results.innerHTML = `<a class="result-card no-match">
+      results.innerHTML =
+        hiddenHistorical > 0
+          ? `<a class="result-card no-match">
+          <h3>Nenhum resultado vigente encontrado.</h3>
+          <p class="mgp-search-empty-hint">Marque «Incluir revogadas/exauridas» para pesquisar no histórico (${hiddenHistorical} ${hiddenHistorical === 1 ? "norma encontrada" : "normas encontradas"}).</p>
+      </a>`
+          : `<a class="result-card no-match">
           <h3>Nenhum resultado encontrado.</h3>
           <p>Tente outro termo ou remova as aspas.</p>
       </a>`
@@ -627,11 +563,16 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       counterEl.className = "search-results-count"
       counterEl.setAttribute("role", "status")
       counterEl.setAttribute("aria-live", "polite")
+      let counterText: string
       if (total > finalResults.length) {
-        counterEl.textContent = `Exibindo ${finalResults.length} de ${total} resultados`
+        counterText = `Exibindo ${finalResults.length} de ${total} resultados`
       } else {
-        counterEl.textContent = total === 1 ? "1 resultado" : `${total} resultados`
+        counterText = total === 1 ? "1 resultado" : `${total} resultados`
       }
+      if (hiddenHistorical > 0) {
+        counterText += ` · ${hiddenHistorical} ${hiddenHistorical === 1 ? "revogada/exaurida oculta" : "revogadas/exauridas ocultas"}`
+      }
+      counterEl.textContent = counterText
       results.appendChild(counterEl)
       results.append(...finalResults.map((item, idx) => resultToHTML(item, idx)))
     }
@@ -689,9 +630,33 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     highlights[0]?.scrollIntoView({ block: "start" })
   }
 
-  async function onType(e: HTMLElementEventMap["input"]) {
+  // Diplomas da referencia-base cujo número/espécie/apelido casa com a consulta
+  function findDiplomaMatches(rawQuery: string): Map<number, 0 | 1 | 2> {
+    const out = new Map<number, 0 | 1 | 2>()
+    for (const [id, identity] of referenceIdentities) {
+      const m = matchDiploma(identity, rawQuery)
+      if (m > 0) out.set(id, m)
+    }
+    return out
+  }
+
+  function toRankInputs(ids: Iterable<number>, titleIds: Set<number>): RankInput[] {
+    const out: RankInput[] = []
+    for (const id of ids) {
+      const slug = idDataMap[id]
+      if (!slug || isExcludedSearchSlug(slug)) continue
+      out.push({ id, slug, item: data[slug], inTitle: titleIds.has(id) })
+    }
+    return out
+  }
+
+  async function onType() {
+    await runSearch(searchBar.value)
+  }
+
+  async function runSearch(rawValue: string) {
     if (!searchLayout || !index) return
-    currentSearchTerm = (e.target as HTMLInputElement).value
+    currentSearchTerm = rawValue
     searchLayout.classList.toggle("display-results", currentSearchTerm !== "")
     searchType = currentSearchTerm.startsWith("#") ? "tags" : "basic"
 
@@ -730,7 +695,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         // Exact phrase search (accent- and case-insensitive) across all indexed normative acts
         const normPhrases = parsed.phrases.map(normalizeForMatch)
         const normFree = parsed.freeTerms.map(normalizeForMatch)
-        const scoredExact: { id: number; score: number }[] = []
+        const diplomaMatches = findDiplomaMatches(currentSearchTerm)
+        const exactIds: number[] = []
+        const exactTitleIds = new Set<number>()
 
         idDataMap.forEach((slug, docId) => {
           if (isExcludedSearchSlug(slug)) return
@@ -741,20 +708,24 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
           const phrasesOk = normPhrases.every((ph) => combined.includes(ph))
           const freeOk = normFree.every((t) => combined.includes(t))
-          if (phrasesOk && freeOk) {
-            const inTitle = normPhrases.some((ph) => normTitle.includes(ph))
-            scoredExact.push({
-              id: docId,
-              score: scoreLegalRelevance(item, parsed, inTitle),
-            })
+          // Diploma identificado pela consulta ("lei complementar 106") entra mesmo que o título
+          // oficial traga palavras no meio ("Lei Complementar Estadual nº 106").
+          if ((phrasesOk && freeOk) || diplomaMatches.get(docId) === 2) {
+            exactIds.push(docId)
+            if (normPhrases.some((ph) => normTitle.includes(ph))) exactTitleIds.add(docId)
           }
         })
 
-        scoredExact.sort((a, b) => b.score - a.score || a.id - b.id)
-        const totalMatches = scoredExact.length
-        const exactIds = scoredExact.slice(0, numSearchResults).map((x) => x.id)
-        const finalResults = exactIds.map((id) => formatForDisplay(currentSearchTerm, id))
-        await displayResults(finalResults, totalMatches)
+        const { ranked, hiddenHistorical } = rankCandidates(
+          toRankInputs(exactIds, exactTitleIds),
+          currentSearchTerm,
+          includeHistorical,
+          diplomaMatches,
+        )
+        const finalResults = ranked
+          .slice(0, numSearchResults)
+          .map((x) => formatForDisplay(currentSearchTerm, x.id))
+        await displayResults(finalResults, ranked.length, hiddenHistorical)
         return
       }
 
@@ -777,23 +748,22 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       ...getByField("tags"),
     ])
 
-    const parsedForRank = parseSearchQuery(currentSearchTerm)
-    const ranked = [...allIds]
-      .filter((id) => {
-        const slug = idDataMap[id]
-        return Boolean(slug) && !isExcludedSearchSlug(slug)
-      })
-      .map((id) => ({
-        id,
-        score: scoreLegalRelevance(data[idDataMap[id]], parsedForRank, titleIdSet.has(id)),
-      }))
+    // Diplomas da referencia-base reconhecidos pela consulta entram no conjunto mesmo fora do
+    // pool do FlexSearch; a prioridade deles é aplicada ANTES do corte em numSearchResults.
+    const diplomaMatches =
+      searchType === "basic" ? findDiplomaMatches(currentSearchTerm) : new Map<number, 0 | 1 | 2>()
+    for (const [id, m] of diplomaMatches) if (m === 2) allIds.add(id)
 
-    ranked.sort((a, b) => b.score - a.score || a.id - b.id)
-    const totalMatches = ranked.length
+    const { ranked, hiddenHistorical } = rankCandidates(
+      toRankInputs(allIds, titleIdSet),
+      currentSearchTerm,
+      includeHistorical || queryTargetsHistorical(rawValue),
+      diplomaMatches,
+    )
     const finalResults = ranked
       .slice(0, numSearchResults)
       .map((x) => formatForDisplay(currentSearchTerm, x.id))
-    await displayResults(finalResults, totalMatches)
+    await displayResults(finalResults, ranked.length, hiddenHistorical)
   }
 
   document.addEventListener("keydown", shortcutHandler)
@@ -803,8 +773,32 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   searchBar.addEventListener("input", onType)
   window.addCleanup(() => searchBar.removeEventListener("input", onType))
 
+  if (historicalToggle) {
+    const onToggleHistorical = async () => {
+      includeHistorical = historicalToggle.checked
+      if (searchBar.value.trim() !== "") await runSearch(searchBar.value)
+      searchBar.focus()
+    }
+    historicalToggle.addEventListener("change", onToggleHistorical)
+    window.addCleanup(() => historicalToggle.removeEventListener("change", onToggleHistorical))
+  }
+
   registerEscapeHandler(container, hideSearch)
   await fillDocument(data)
+}
+
+let referenceIdentityCache: Map<number, DiplomaIdentity> | null = null
+function getReferenceIdentities(
+  idDataMap: FullSlug[],
+  data: ContentIndex,
+): Map<number, DiplomaIdentity> {
+  if (referenceIdentityCache) return referenceIdentityCache
+  const map = new Map<number, DiplomaIdentity>()
+  idDataMap.forEach((slug, id) => {
+    if (isReferenceSlug(slug)) map.set(id, buildDiplomaIdentity(slug, data[slug]))
+  })
+  referenceIdentityCache = map
+  return map
 }
 
 /**

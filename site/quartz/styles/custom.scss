@@ -2986,8 +2986,10 @@ body[data-slug^="resolucoes/"]:not([data-slug$="/index"]):not([data-slug="resolu
 body[data-slug^="conjuntas/"]:not([data-slug$="/index"]):not([data-slug="conjuntas"]),
 body[data-slug^="cnmp/"]:not([data-slug$="/index"]):not([data-slug="cnmp"]),
 body[data-slug^="referencia-base/ref-"] {
+  /* Escala estritamente decrescente: TÍTULO (h2) > CAPÍTULO (h3) > SEÇÃO (h4) > SUBSEÇÃO (h5).
+     Cada nível é menor, mais leve ou de contraste mais contido que o anterior (ver DESIGN_SYSTEM). */
   article h2 {
-    font-size: 1.02rem;
+    font-size: 1.1rem;
     font-weight: 700;
     letter-spacing: -0.01em;
     color: var(--ds-brand);
@@ -3002,12 +3004,34 @@ body[data-slug^="referencia-base/ref-"] {
   }
 
   article h3 {
-    font-size: 0.94rem;
-    font-weight: 600;
+    font-size: 1rem;
+    font-weight: 650;
     letter-spacing: 0;
     color: var(--ds-subsecao-tx);
     margin-top: 1.35rem;
     margin-bottom: 0.65rem;
+    scroll-margin-top: 2rem;
+  }
+
+  article h4 {
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--ds-text-muted);
+    margin-top: 1.15rem;
+    margin-bottom: 0.5rem;
+    scroll-margin-top: 2rem;
+  }
+
+  article h5,
+  article h6 {
+    font-size: 0.86rem;
+    font-weight: 600;
+    font-style: italic;
+    letter-spacing: 0;
+    color: var(--ds-text-muted);
+    margin-top: 1rem;
+    margin-bottom: 0.45rem;
     scroll-margin-top: 2rem;
   }
 

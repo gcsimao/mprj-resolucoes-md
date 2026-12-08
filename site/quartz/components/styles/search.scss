@@ -76,16 +76,58 @@
         margin-bottom: 2em;
       }
 
-      & > input {
+      & > .mgp-search-bar-row {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
         box-sizing: border-box;
-        padding: 0.5em 1em;
-        font-family: var(--bodyFont);
-        color: var(--dark);
-        font-size: 1.1em;
         border: 1px solid var(--lightgray);
+        padding-right: 0.9rem;
 
-        &:focus {
-          outline: none;
+        &:focus-within {
+          border-color: var(--ds-brand);
+          box-shadow: var(--ds-shadow-search), var(--ds-focus-halo);
+        }
+
+        & > input.search-bar {
+          flex: 1 1 auto;
+          min-width: 0;
+          box-sizing: border-box;
+          padding: 0.5em 1em;
+          font-family: var(--bodyFont);
+          color: var(--dark);
+          font-size: 1.1em;
+          border: none;
+          background: transparent;
+
+          &:focus {
+            outline: none;
+          }
+        }
+
+        & > .mgp-search-opt {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.4rem;
+          flex: 0 0 auto;
+          font-size: 0.78rem;
+          font-weight: 500;
+          color: var(--ds-text-muted);
+          white-space: nowrap;
+          cursor: pointer;
+          user-select: none;
+
+          &:hover {
+            color: var(--ds-text);
+          }
+
+          @media all and ($mobile) {
+            & > span {
+              white-space: normal;
+              line-height: 1.2;
+              max-width: 7.5rem;
+            }
+          }
         }
       }
 
@@ -150,6 +192,24 @@
           scroll-margin-top: 2rem;
         }
 
+        // Prévia e cards: o tachado de redação revogada/alterada nunca corta nem esconde
+        // os termos encontrados. O trecho histórico continua distinguível pela cor atenuada.
+        & del,
+        & s {
+          text-decoration: none;
+          color: var(--ds-text-muted);
+          opacity: 1;
+          display: inline;
+          visibility: visible;
+        }
+
+        & del .highlight,
+        & s .highlight,
+        & .highlight {
+          text-decoration: none;
+          opacity: 1;
+        }
+
         & > .preview-container {
           flex-grow: 1;
           display: block;
@@ -173,6 +233,7 @@
 
         & > .results-container {
           overflow-y: auto;
+
           overscroll-behavior: contain;
 
           & .search-results-count {
@@ -186,6 +247,12 @@
             color: var(--ds-text-muted);
             background-color: var(--ds-bg);
             border-bottom: 1px solid var(--ds-line-warm);
+          }
+
+          & .result-card.no-match .mgp-search-empty-hint {
+            color: var(--ds-text-muted);
+            font-size: 0.85rem;
+            line-height: 1.45;
           }
 
           & .result-card {
@@ -216,6 +283,13 @@
 
             & > h3 {
               margin: 0;
+            }
+
+            & > .mgp-search-status {
+              float: right;
+              margin: 0 0 0.3rem 0.5rem;
+              padding: 0.05rem 0.45rem;
+              font-size: 0.7rem;
             }
 
             @media all and not ($mobile) {
