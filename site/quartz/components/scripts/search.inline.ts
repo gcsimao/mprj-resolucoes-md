@@ -145,8 +145,6 @@ function isExcludedSearchSlug(rawSlug: string): boolean {
     low.endsWith("/indice") ||
     low === "areas" ||
     low.startsWith("areas/") ||
-    low === "temas" ||
-    low.startsWith("temas/") ||
     low === "tags" ||
     low.startsWith("tags/") ||
     low === "resolucoes" ||

@@ -13,8 +13,6 @@ function isIndexLikeSlug(rawSlug: string): boolean {
     s === "graph/INDICE" ||
     s === "areas" ||
     s.startsWith("areas/") ||
-    s === "temas" ||
-    s.startsWith("temas/") ||
     s === "tags" ||
     s.startsWith("tags/") ||
     s === "resolucoes" ||

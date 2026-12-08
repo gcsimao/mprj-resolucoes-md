@@ -15,7 +15,10 @@ async function* processFile(ctx: BuildCtx, file: VFile) {
         : aliasTarget
     ) as FullSlug
 
-    const redirUrl = resolveRelative(aliasTargetSlug, ogSlug)
+    // Projeto usa prettyLinks: false (CrawlLinks): páginas são servidas como `<slug>.html`.
+    // Destino de página ganha `.html` explícito; destino de pasta (termina em "/") cai no index.html.
+    const baseUrl = resolveRelative(aliasTargetSlug, ogSlug)
+    const redirUrl = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}.html`
     yield write({
       ctx,
       content: `

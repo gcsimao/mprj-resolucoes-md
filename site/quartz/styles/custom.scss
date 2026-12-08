@@ -561,15 +561,17 @@ article img:focus-visible {
 /* =========================================================
    2. GRID RESPONSIVO E CARTÃO DE LEITURA QUENTE (SEM ESTOURAR A COLUNA)
    ========================================================= */
+/* Grid desktop (FEAT-010, 08/12): container 1560px = 270 (esq.) + centro até ~950 + 255 (dir.)
+   + gaps/padding. Em 1366/1440 o centro absorve todo o espaço livre (minmax(0, 1fr)). */
 .page {
-  max-width: 1464px; /* --ds-container-max do MGP Pro */
+  max-width: 1560px;
 }
 
 @media all and (min-width: 1200px) {
   .page > #quartz-body {
-    grid-template-columns: 280px minmax(0, 1fr) 250px !important;
-    column-gap: 1.5rem !important;
-    padding: 0 1.25rem;
+    grid-template-columns: 270px minmax(0, 1fr) 255px !important;
+    column-gap: 1.25rem !important;
+    padding: 0 1rem;
     box-sizing: border-box;
   }
 
@@ -888,6 +890,13 @@ article {
     scroll-margin-top: 1.5rem;
   }
 
+  /* Âncoras explícitas da árvore Área → Tema (#tema-*, #assunto-*): respiro ao pular para a tabela */
+  a[id^="tema-"],
+  a[id^="assunto-"] {
+    display: block;
+    scroll-margin-top: 1.5rem;
+  }
+
   h1 {
     font-size: 1.85rem;
     font-weight: 700;
@@ -1171,6 +1180,18 @@ a.internal.tag-link[href*="/tags/assunto/"] {
       font-size: 0.87rem;
       text-decoration: none !important;
       background: transparent !important;
+    }
+
+    /* Pasta com página (folderClickBehavior: "link"): a linha inteira abre a página da pasta;
+       só a setinha (.folder-icon) recolhe/expande. */
+    > div {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    a.folder-title {
+      display: block;
+      width: 100%;
     }
 
     svg.folder-icon,
@@ -1565,6 +1586,102 @@ article table {
     &:hover {
       background-color: var(--mgp-surface-reading-hover);
     }
+  }
+}
+
+/* Tabelas fluidas: ocupam 100% da coluna central e quebram texto em vez de rolar.
+   `overflow-x: auto` do .table-container fica só como fallback em telas estreitas (< 1024px). */
+article .table-container > table {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  table-layout: auto; /* tabelas genéricas (Home, anexos, quadros de 2–3 colunas) */
+  margin: 0 !important;
+  padding: 0;
+
+  th,
+  td {
+    min-width: 0; /* anula o min-width: 75px do base.scss, que somado forçava rolagem */
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+}
+
+/* Listas de atos (têm pílula de status): padding compacto; só Data e Status em 1 linha.
+   A 1ª coluna (Ato / Acervo / Ato) quebra normalmente para não empurrar a Ementa para fora. */
+article table:has(.res-status-badge) {
+  th,
+  td {
+    padding-left: 0.65rem;
+    padding-right: 0.65rem;
+  }
+
+  th:nth-child(2),
+  td:nth-child(2),
+  th:nth-child(3),
+  td:nth-child(3) {
+    white-space: nowrap;
+  }
+}
+
+/* Desktop (>= 1024px): layout fixo com larguras por quantidade de colunas (CSS puro via :has()).
+   Com table-layout: fixed as larguras vêm do cabeçalho; a Ementa (última) fica com o restante. */
+@media all and (min-width: 1024px) {
+  article .table-container > table:has(.res-status-badge) {
+    table-layout: fixed;
+
+    /* Larguras incluem o padding (senão 105px viram 126px e a Ementa é esmagada) */
+    th {
+      box-sizing: border-box;
+    }
+
+    th:nth-child(2) {
+      width: 105px;
+    }
+
+    th:nth-child(3) {
+      width: 115px;
+    }
+  }
+
+  /* 4 colunas: Ato | Data | Status | Ementa (páginas de Tema e de Ano) */
+  article .table-container > table:has(.res-status-badge):has(thead th:nth-child(4):last-child) {
+    th:nth-child(1) {
+      width: 18%;
+    }
+  }
+
+  /* 5 colunas: Ato | Data | Status | Assunto/Tema/Categoria | Ementa (páginas de Área e de Ano) */
+  article .table-container > table:has(.res-status-badge):has(thead th:nth-child(5):last-child) {
+    th:nth-child(1) {
+      width: 16%;
+    }
+
+    th:nth-child(4) {
+      width: 18%;
+    }
+  }
+
+  /* 6 colunas: Acervo/Ato | Data | Status | Área/Categoria | Tema | Ementa (Índice Completo) */
+  article .table-container > table:has(.res-status-badge):has(thead th:nth-child(6):last-child) {
+    th:nth-child(1) {
+      width: 15%;
+    }
+
+    th:nth-child(4) {
+      width: 15%;
+    }
+
+    th:nth-child(5) {
+      width: 16%;
+    }
+  }
+}
+
+/* Telas estreitas: Ementa com largura mínima legível; o contêiner rola se precisar */
+@media all and (max-width: 800px) {
+  article table:has(.res-status-badge) td:last-child {
+    min-width: 14rem;
   }
 }
 
@@ -2301,10 +2418,8 @@ article.clean-view-unstrike del a.external,
   gap: 0.45rem 0.6rem;
 }
 
-/* Mantém colunas de número e status legíveis e sem quebra feia nas tabelas */
-table td:first-child a.internal {
-  white-space: nowrap;
-}
+/* 1ª coluna das tabelas (Ato / Acervo / Ato) quebra normalmente: o `nowrap` antigo inflava a coluna
+   com nomes longos (ex.: Res. Conjunta GPGJ/CGMP) e empurrava a Ementa para fora do card. */
 
 
 /* =========================================================

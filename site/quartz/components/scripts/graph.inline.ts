@@ -87,7 +87,6 @@ function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): b
     s === "indice" ||
     s === "graph/INDICE" ||
     s === "areas" ||
-    s === "temas" ||
     s === "resolucoes" ||
     s === "conjuntas" ||
     s === "cnmp" ||
@@ -95,7 +94,6 @@ function isExcludedGraphSlug(rawSlug: string, excludePatterns: string[] = []): b
     s.startsWith("referencia-base/") ||
     s.endsWith("/index") ||
     /^areas\/.+/.test(s) ||
-    /^temas\/.+/.test(s) ||
     /^(?:resolucoes|conjuntas|cnmp)\/\d{4}(?:\/index)?$/.test(s) ||
     /^anos(?:\/\d{4})?(?:\/index)?$/.test(s)
   ) {

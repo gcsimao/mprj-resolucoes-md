@@ -49,6 +49,14 @@ from referencia import load_catalog
 from link_reanchor import LinkReanchor
 from referencia_linker import ReferenciaLinker
 from wiki_referencia import build_referencia_pages
+from wiki_areas import (
+    GERAL,
+    SEM_CLASSIFICACAO,
+    AreaPageHelpers,
+    AreaTemaTree,
+    build_area_tema_pages,
+    canonical_temas,
+)
 
 # Auto-linker da Legislação Estruturante (inicializado em build_wiki_content)
 _REF_LINKER: ReferenciaLinker | None = None
@@ -1542,7 +1550,7 @@ def generate_collection_year_indexes(
                 fm = d["fm"]
                 num_lbl = format_numero_br(d["numero"]) or d["slug"]
                 lbl = f"Res. Conjunta nº {num_lbl}" if col_key == "conjuntas" else f"Res. nº {num_lbl}"
-                tema_assunto = " / ".join(x for x in (str(fm.get("tema") or ""), str(fm.get("assunto") or "")) if x) or "-"
+                tema_assunto = " / ".join(x for x in ("; ".join(canonical_temas(split_multi_taxonomy(str(fm.get("tema") or "")))), str(fm.get("assunto") or "")) if x) or "-"
                 year_lines.append(
                     f"| [{lbl}](./{d['slug']}.md) | {escape_cell(str(fm.get('data_publicacao') or ''))} | "
                     f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
@@ -1631,9 +1639,8 @@ def build_wiki_content() -> int:
         fix_year_dot_spacing(merge_split_same_url_links(d["body"], Counter())) for d in docs_by_slug.values()
     )
 
-    by_area: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_tema_global: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    tema_area_counts: dict[str, Counter[str]] = defaultdict(Counter)
+    # Árvore temática única (Área → Tema), agrupada estritamente por (area, tema)
+    area_tree = AreaTemaTree(slugify=slugify_tag)
     status_counter: Counter[str] = Counter()
     status_by_col: dict[str, Counter[str]] = defaultdict(Counter)
     link_stats: Counter[str] = Counter()
@@ -1657,18 +1664,14 @@ def build_wiki_content() -> int:
         status_by_col[col][status] += 1
 
         area = str(fm.get("area") or ("Sem classificação" if col != "cnmp" else doc["tipo_ato"]))
-        temas_list = split_multi_taxonomy(str(fm.get("tema") or ""))
+        temas_list = canonical_temas(split_multi_taxonomy(str(fm.get("tema") or "")))
         assuntos_list = split_multi_taxonomy(str(fm.get("assunto") or ""))
         ementa = fix_year_dot_spacing(str(fm.get("ementa") or ""))
         data_pub = str(fm.get("data_publicacao") or "")
         fonte_url = str(fm.get("fonte_url") or "")
 
         if col in ("gpgj", "conjuntas"):
-            by_area[area].append(doc)
-            for t_name in temas_list:
-                by_tema_global[t_name].append(doc)
-                if area and area != "Sem classificação":
-                    tema_area_counts[t_name][area] += 1
+            area_tree.add(doc, area, temas_list)
 
         tags = [f"acervo/{slugify_tag(col)}", f"status/{slugify_tag(status)}"]
         if ano.isdigit():
@@ -1733,47 +1736,36 @@ def build_wiki_content() -> int:
         if title_fn_html and title_fn_plain:
             link_stats["title_footnotes_linked"] += 1
 
-        # Monta classificação clicável (Área › Tema › Assunto) para atos do MPRJ (omitida no CNMP)
+        # Monta classificação clicável (Área › Tema › Assunto) para atos do MPRJ (omitida no CNMP).
+        # Destinos na árvore única: areas/<area>/index.md, areas/<area>/<tema>.md e #assunto-<slug>.
         classificacao_md = ""
         classificacao_html_parts: list[str] = []
         if col in ("gpgj", "conjuntas"):
             clf_parts: list[str] = []
-            if area and area != "Sem classificação" and area_slug:
-                a_rel = rel_wiki_link(from_dir, f"areas/{area_slug}.md")
-                clf_parts.append(f"[{area}]({a_rel})")
-                classificacao_html_parts.append(
-                    f'<a href="{html.escape(md_href_to_html_href(a_rel), quote=True)}" class="internal">{html.escape(area)}</a>'
+
+            def _clf_link(label: str, target_rel: str, anchor: str = "") -> tuple[str, str]:
+                rel = rel_wiki_link(from_dir, target_rel)
+                html_href = md_href_to_html_href(rel) + (f"#{anchor}" if anchor else "")
+                md_href = rel + (f"#{anchor}" if anchor else "")
+                return (
+                    f"[{label}]({md_href})",
+                    f'<a href="{html.escape(html_href, quote=True)}" class="internal">{html.escape(label)}</a>',
                 )
-            elif area and area != "Sem classificação":
-                clf_parts.append(area)
-                classificacao_html_parts.append(html.escape(area))
+
+            if area and area != SEM_CLASSIFICACAO:
+                a_md, a_html = _clf_link(area, area_tree.area_index_rel(area))
+                clf_parts.append(a_md)
+                classificacao_html_parts.append(a_html)
             if temas_list:
-                t_links = [
-                    f"[{t_name}]({rel_wiki_link(from_dir, f'temas/{slugify_tag(t_name)}.md')})"
-                    for t_name in temas_list
-                ]
-                clf_parts.append(" · ".join(t_links))
-                t_html = [
-                    f'<a href="{html.escape(md_href_to_html_href(rel_wiki_link(from_dir, f"temas/{slugify_tag(t_name)}.md")), quote=True)}" class="internal">{html.escape(t_name)}</a>'
-                    for t_name in temas_list
-                ]
-                classificacao_html_parts.append(" · ".join(t_html))
+                t_pairs = [_clf_link(t_name, area_tree.tema_rel(area, t_name)) for t_name in temas_list]
+                clf_parts.append(" · ".join(x[0] for x in t_pairs))
+                classificacao_html_parts.append(" · ".join(x[1] for x in t_pairs))
             if assuntos_list:
-                if temas_list:
-                    first_t_slug = slugify_tag(temas_list[0])
-                    s_links = [
-                        f"[{s_name}]({rel_wiki_link(from_dir, f'temas/{first_t_slug}.md')}#assunto-{slugify_tag(s_name)})"
-                        for s_name in assuntos_list
-                    ]
-                    clf_parts.append(" · ".join(s_links))
-                    s_html = [
-                        f'<a href="{html.escape(md_href_to_html_href(rel_wiki_link(from_dir, f"temas/{first_t_slug}.md")) + "#assunto-" + slugify_tag(s_name), quote=True)}" class="internal">{html.escape(s_name)}</a>'
-                        for s_name in assuntos_list
-                    ]
-                    classificacao_html_parts.append(" · ".join(s_html))
-                else:
-                    clf_parts.append(" · ".join(assuntos_list))
-                    classificacao_html_parts.append(" · ".join(html.escape(s_name) for s_name in assuntos_list))
+                # Assunto aponta para a seção do 1º tema (ou do agrupador 'Geral', quando o ato não tem tema)
+                s_target = area_tree.tema_rel(area, temas_list[0] if temas_list else GERAL)
+                s_pairs = [_clf_link(s_name, s_target, f"assunto-{slugify_tag(s_name)}") for s_name in assuntos_list]
+                clf_parts.append(" · ".join(x[0] for x in s_pairs))
+                classificacao_html_parts.append(" · ".join(x[1] for x in s_pairs))
             if clf_parts:
                 classificacao_md = " › ".join(clf_parts)
 
@@ -1989,161 +1981,18 @@ def build_wiki_content() -> int:
     # 3b. Legislação Estruturante: páginas planas por diploma + índice por bloco (A, B, C)
     ref_count = build_referencia_pages(WIKI_CONTENT_DIR) if referencia_enabled() else 0
 
-    # 4. Gera páginas por Área Temática (MPRJ: GPGJ + Conjuntas)
-    areas_dir = WIKI_CONTENT_DIR / "areas"
-    areas_dir.mkdir(parents=True, exist_ok=True)
-    areas_overview_lines = [
-        "Consulte o acervo do MPRJ (Resoluções GPGJ e Resoluções Conjuntas) organizado pela taxonomia oficial (**Área → Tema**).",
-        "",
-        "| Área | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
-        "|---|---:|---:|---:|---:|---:|",
-    ]
-
-    for area_name in sorted(by_area.keys()):
-        area_docs = by_area[area_name]
-        area_slug = slugify_tag(area_name) or "sem-classificacao"
-        c = Counter(str(d["fm"].get("status") or "vigente") for d in area_docs)
-        areas_overview_lines.append(
-            f"| [{area_name}](./{area_slug}.md) | {len(area_docs)} | {c['vigente']} | {c['alterada']} | {c['exaurida']} | {c['revogada']} |"
-        )
-
-        by_tema: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for d in area_docs:
-            t_items = split_multi_taxonomy(str(d["fm"].get("tema") or "")) or ["Geral"]
-            for t_name in t_items:
-                by_tema[t_name].append(d)
-
-        exaur_part = f", {c['exaurida']} eficácia exaurida" if c["exaurida"] else ""
-        area_lines = [
-            f"Total nesta área: **{len(area_docs)}** atos "
-            f"({c['vigente']} vigentes, {c['alterada']} alteradas{exaur_part}, {c['revogada']} revogadas).",
-            "",
-        ]
-        for tema_name in sorted(by_tema.keys()):
-            t_docs = by_tema[tema_name]
-            t_slug = slugify_tag(tema_name)
-            area_lines.append(f"## {tema_name} ({len(t_docs)})")
-            if tema_name != "Geral" and t_slug:
-                area_lines.append("")
-                area_lines.append(f"→ [Abrir página dedicada do tema (agrupada por assunto)](../temas/{t_slug}.md)")
-            area_lines.append("")
-            area_lines.append("| Ato | Data | Status | Assunto | Ementa |")
-            area_lines.append("|---|---|---|---|---|")
-            for d in t_docs:
-                fm = d["fm"]
-                lbl = format_short_table_label(d, include_collection=False)
-                area_lines.append(
-                    f"| [{lbl}]({rel_wiki_link('areas', d['wiki_rel'])}) | "
-                    f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
-                    f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
-                    f"{escape_cell(str(fm.get('assunto') or '-'))} | "
-                    f"{escape_cell(str(fm.get('ementa') or ''))} |"
-                )
-            area_lines.append("")
-
-        (areas_dir / f"{area_slug}.md").write_text(
-            render_md_with_frontmatter(
-                {"title": area_name, "description": f"Atos normativos do MPRJ na área {area_name}."},
-                "\n".join(area_lines),
-            ),
-            encoding="utf-8",
-            newline="\n",
-        )
-
-    (areas_dir / "index.md").write_text(
-        render_md_with_frontmatter(
-            {"title": "Resoluções por Área Temática", "description": "Navegação temática do acervo normativo do MPRJ."},
-            "\n".join(areas_overview_lines),
-        ),
-        encoding="utf-8",
-        newline="\n",
+    # 4. Árvore única "Resoluções por Área e Tema" (MPRJ: GPGJ + Conjuntas) em areas/<area>/<tema>.md
+    area_helpers = AreaPageHelpers(
+        slugify=slugify_tag,
+        rel_link=rel_wiki_link,
+        render=render_md_with_frontmatter,
+        row_label=lambda d: format_short_table_label(d, include_collection=False),
+        status_pill=lambda s: status_pill_html(s, short=True),
+        escape_cell=escape_cell,
+        split_multi=split_multi_taxonomy,
     )
-
-    # 4b. Gera seção dedicada por Tema -> Assunto (site/content/temas/)
-    temas_dir = WIKI_CONTENT_DIR / "temas"
-    temas_dir.mkdir(parents=True, exist_ok=True)
-    temas_overview_lines = [
-        f"Consulte os **{len(by_tema_global)} temas oficiais** do acervo normativo do MPRJ, cada um detalhado internamente por **Assunto**.",
-        "",
-        "| Tema | Área principal | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
-        "|---|---|---:|---:|---:|---:|---:|",
-    ]
-
-    for tema_name in sorted(by_tema_global.keys(), key=lambda x: slugify_tag(x)):
-        t_docs = by_tema_global[tema_name]
-        t_slug = slugify_tag(tema_name)
-        c = Counter(str(d["fm"].get("status") or "vigente") for d in t_docs)
-        main_area = tema_area_counts[tema_name].most_common(1)[0][0] if tema_area_counts[tema_name] else "-"
-        main_area_md = (
-            f"[{main_area}](../areas/{slugify_tag(main_area)}.md)"
-            if main_area != "-"
-            else "-"
-        )
-        temas_overview_lines.append(
-            f"| [{tema_name}](./{t_slug}.md) | {main_area_md} | {len(t_docs)} | {c['vigente']} | {c['alterada']} | {c['exaurida']} | {c['revogada']} |"
-        )
-
-        by_assunto: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for d in t_docs:
-            s_items = split_multi_taxonomy(str(d["fm"].get("assunto") or "")) or ["Geral"]
-            for s_name in s_items:
-                by_assunto[s_name].append(d)
-
-        exaur_part = f", {c['exaurida']} eficácia exaurida" if c["exaurida"] else ""
-        tema_lines = [
-            f"- **Área principal:** {main_area_md}",
-            f"- **Total neste tema:** **{len(t_docs)}** atos ({c['vigente']} vigentes, {c['alterada']} alteradas{exaur_part}, {c['revogada']} revogadas).",
-            "",
-        ]
-        sorted_assuntos = sorted(
-            by_assunto.keys(),
-            key=lambda x: (1 if x == "Geral" else 0, -len(by_assunto[x]), slugify_tag(x)),
-        )
-        if len(sorted_assuntos) > 1 or (len(sorted_assuntos) == 1 and sorted_assuntos[0] != "Geral"):
-            quick_assuntos = " · ".join(
-                f"[{s_name}](#assunto-{slugify_tag(s_name)}) ({len(by_assunto[s_name])})"
-                for s_name in sorted_assuntos
-            )
-            tema_lines.append(f"**Assuntos neste tema:** {quick_assuntos}")
-            tema_lines.append("")
-
-        for s_name in sorted_assuntos:
-            s_docs = by_assunto[s_name]
-            s_slug = slugify_tag(s_name)
-            tema_lines.append(f'<a id="assunto-{s_slug}"></a>')
-            tema_lines.append("")
-            tema_lines.append(f"## {s_name} ({len(s_docs)})")
-            tema_lines.append("")
-            tema_lines.append("| Ato | Data | Status | Ementa |")
-            tema_lines.append("|---|---|---|---|")
-            for d in s_docs:
-                fm = d["fm"]
-                lbl = format_short_table_label(d, include_collection=False)
-                tema_lines.append(
-                    f"| [{lbl}]({rel_wiki_link('temas', d['wiki_rel'])}) | "
-                    f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
-                    f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
-                    f"{escape_cell(str(fm.get('ementa') or ''))} |"
-                )
-            tema_lines.append("")
-
-        (temas_dir / f"{t_slug}.md").write_text(
-            render_md_with_frontmatter(
-                {"title": tema_name, "description": f"Atos normativos do MPRJ no tema {tema_name}, agrupados por assunto."},
-                "\n".join(tema_lines),
-            ),
-            encoding="utf-8",
-            newline="\n",
-        )
-
-    (temas_dir / "index.md").write_text(
-        render_md_with_frontmatter(
-            {"title": "Resoluções por Tema e Assunto", "description": "Índice completo dos temas oficiais do MPRJ, detalhados por assunto."},
-            "\n".join(temas_overview_lines),
-        ),
-        encoding="utf-8",
-        newline="\n",
-    )
+    tema_pages = build_area_tema_pages(area_tree, area_helpers, WIKI_CONTENT_DIR)
+    official_temas = area_tree.official_temas()
 
     # 5. Gera Índice Completo Multi-Acervo
     indice_lines = [
@@ -2160,7 +2009,7 @@ def build_wiki_content() -> int:
             f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
             f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
             f"{escape_cell(str(fm.get('area') or '-'))} | "
-            f"{escape_cell(str(fm.get('tema') or '-'))} | "
+            f"{escape_cell('; '.join(canonical_temas(split_multi_taxonomy(str(fm.get('tema') or '')))) or '-')} | "
             f"{escape_cell(str(fm.get('ementa') or ''))} |"
         )
     (WIKI_CONTENT_DIR / "indice.md").write_text(
@@ -2200,12 +2049,17 @@ def build_wiki_content() -> int:
     ]
 
     area_links = [
-        f"- [{area_name}](./areas/{slugify_tag(area_name) or 'sem-classificacao'}.md) ({len(by_area[area_name])} atos)"
-        for area_name in sorted(by_area.keys())
+        f"- [{area_name}](./{area_tree.area_index_rel(area_name)}) ({len(area_tree.by_area[area_name])} atos)"
+        for area_name in area_tree.sorted_areas()
     ]
-    top_temas = sorted(by_tema_global.keys(), key=lambda t: (-len(by_tema_global[t]), slugify_tag(t)))[:12]
+    # Principais temas: link para a página do tema na área principal, com a contagem DAQUELA página
+    tema_main = {t: area_tree.main_area(t) for t in official_temas}
+    top_temas = sorted(
+        official_temas,
+        key=lambda t: (-len(area_tree.by_area_tema[tema_main[t]][t]), slugify_tag(t)),
+    )[:12]
     tema_quick = " · ".join(
-        f"[{t}](./temas/{slugify_tag(t)}.md) ({len(by_tema_global[t])})"
+        f"[{t}](./{area_tree.tema_rel(tema_main[t], t)}) ({len(area_tree.by_area_tema[tema_main[t]][t])})"
         for t in top_temas
     )
     year_quick = " · ".join(f"[{y}](./resolucoes/{y}/index.md)" for y in gpgj_years[:12])
@@ -2243,7 +2097,7 @@ def build_wiki_content() -> int:
         "",
         "- [Índice Completo (todos os acervos)](./indice.md)",
         "- [Resoluções GPGJ por Ano](./resolucoes/index.md) · [Resoluções Conjuntas MPRJ](./conjuntas/index.md) · [Atos do CNMP](./cnmp/index.md)",
-        "- [Navegar por Área Temática (MPRJ)](./areas/index.md) · [Navegar por Tema e Assunto](./temas/index.md)",
+        "- [Navegar por Área e Tema (MPRJ)](./areas/index.md)",
         (
             f"- [Legislação Estruturante](./referencia-base/index.md) — **{ref_count}** diplomas com texto compilado oficial; "
             f"**{link_stats['referencia_links_rewritten'] + link_stats['referencia_plaintext']}** citações nas resoluções levam ao diploma "
@@ -2254,7 +2108,7 @@ def build_wiki_content() -> int:
         "",
         f"**Anos recentes (GPGJ):** {year_quick} · [ver todos](./resolucoes/index.md)",
         "",
-        f"**Principais temas (MPRJ):** {tema_quick} · [ver todos os {len(by_tema_global)} temas](./temas/index.md)",
+        f"**Principais temas (MPRJ):** {tema_quick} · [ver todos os {len(official_temas)} temas](./areas/index.md#temas)",
         "",
         "## Áreas Temáticas (MPRJ)",
         "",
@@ -2299,7 +2153,7 @@ def build_wiki_content() -> int:
         f"vazamentos aparados={link_stats['bleeding_links_trimmed']}, vazamentos limpos={link_stats['bleeding_links_unwrapped']}, "
         f"autorreferências limpas={link_stats['self_links_unwrapped']}, detalhes reconstruídos={link_stats['detalhes_reconstructed']}, "
         f"headings promovidos={link_stats['headings_promoted']}, notas de título={link_stats['title_footnotes_linked']}, "
-        f"cabeçalhos PDF removidos={link_stats['pdf_page_headers_removed']}, parágrafos reagrupados={link_stats['broken_paragraphs_rejoined']}, temas={len(by_tema_global)} | "
+        f"cabeçalhos PDF removidos={link_stats['pdf_page_headers_removed']}, parágrafos reagrupados={link_stats['broken_paragraphs_rejoined']}, temas={len(official_temas)}, páginas de tema por área={tema_pages} | "
         f"referencia-base: diplomas={ref_count}, links oficiais convertidos={link_stats['referencia_links_rewritten']}, "
         f"menções auto-linkadas={link_stats['referencia_plaintext']}, com #art-X={link_stats['referencia_anchor_links']}, "
         f"âncoras inexistentes (fallback topo)={link_stats['referencia_anchor_fallbacks']} | "

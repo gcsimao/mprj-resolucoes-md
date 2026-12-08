@@ -48,8 +48,6 @@ const isNormativePage = (page: any): boolean => {
     s.startsWith("tags/") ||
     s.startsWith("areas/") ||
     s === "areas" ||
-    s.startsWith("temas/") ||
-    s === "temas" ||
     s.endsWith("/index") ||
     s === "resolucoes" ||
     s === "conjuntas" ||
@@ -73,13 +71,12 @@ const isReferenciaPage = (page: any): boolean => {
 // Ordenação do Explorer (100% autocontida, sem variáveis externas, pois o Quartz serializa sortFn.toString())
 const explorerSortFn = (a: any, b: any) => {
   const order: Record<string, number> = {
-    resolucoes: 1,
-    areas: 2,
-    temas: 3,
-    conjuntas: 4,
-    cnmp: 5,
-    "referencia-base": 6,
-    indice: 7,
+    areas: 1,
+    resolucoes: 2,
+    conjuntas: 3,
+    cnmp: 4,
+    "referencia-base": 5,
+    indice: 6,
   }
   const segA = (a?.slugSegment ?? a?.displayName ?? "") as string
   const segB = (b?.slugSegment ?? b?.displayName ?? "") as string
@@ -88,6 +85,11 @@ const explorerSortFn = (a: any, b: any) => {
   if (ordA !== undefined && ordB !== undefined) return ordA - ordB
   if (ordA !== undefined) return -1
   if (ordB !== undefined) return 1
+
+  // Árvore Área → Tema: agrupadores "Geral" (atos sem tema) e "Sem classificação" sempre no fim
+  const lastA = segA === "geral" || segA === "sem-classificacao"
+  const lastB = segB === "geral" || segB === "sem-classificacao"
+  if (lastA !== lastB) return lastA ? 1 : -1
 
   const isYearA = /^\d{4}$/.test(segA)
   const isYearB = /^\d{4}$/.test(segB)
@@ -103,6 +105,16 @@ const explorerSortFn = (a: any, b: any) => {
     return segA.localeCompare(segB, "pt-BR", { numeric: true, sensitivity: "base" })
   }
   return a.isFolder ? -1 : 1
+}
+
+// Explorer: pastas de ano (resolucoes/2026, conjuntas/2020, cnmp/2019...) mostram só o ano no menu,
+// já que a pasta-mãe ("Resoluções GPGJ (por Ano)") diz de qual acervo se trata. O título completo
+// da página ("Resoluções de 2026") continua no cabeçalho e na trilha. Autocontida (serializada).
+const explorerMapFn = (node: any) => {
+  if (node?.isFolder && /^\d{4}$/.test(node?.slugSegment ?? "")) {
+    node.displayName = node.slugSegment
+  }
+  return node
 }
 
 export const sharedPageComponents: SharedLayout = {
@@ -159,6 +171,7 @@ export const defaultContentPageLayout: PageLayout = {
       folderDefaultState: "collapsed",
       folderClickBehavior: "link",
       sortFn: explorerSortFn,
+      mapFn: explorerMapFn,
     }),
   ],
   right: [
@@ -179,7 +192,7 @@ export const defaultContentPageLayout: PageLayout = {
           showTags: false,
           focusOnHover: true,
           removeTags: ["status/vigente", "status/alterada", "status/exaurida", "status/revogada"],
-          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*", "temas/*"],
+          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*"],
           maxNodes: 80,
         },
         globalGraph: {
@@ -193,7 +206,7 @@ export const defaultContentPageLayout: PageLayout = {
           showTags: false,
           focusOnHover: true,
           removeTags: ["status/vigente", "status/alterada", "status/exaurida", "status/revogada"],
-          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*", "temas/*"],
+          excludePatterns: ["index", "indice", "graph/INDICE", "areas/*"],
           maxNodes: 140,
         },
       }),
@@ -231,7 +244,10 @@ export const defaultListPageLayout: PageLayout = {
       folderDefaultState: "collapsed",
       folderClickBehavior: "link",
       sortFn: explorerSortFn,
+      mapFn: explorerMapFn,
     }),
   ],
-  right: [],
+  // "Nesta página" nas páginas de pasta (ex.: areas/<area>/index): o TOC só aparece quando a
+  // página tem seções (##); índices de ano/tag sem seções seguem com a coluna direita vazia.
+  right: [Component.DesktopOnly(Component.TableOfContents())],
 }

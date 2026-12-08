@@ -1081,8 +1081,6 @@ function isNormativeSlug(rawSlug: string): boolean {
     s.startsWith("tags/") ||
     s.startsWith("areas/") ||
     s === "areas" ||
-    s.startsWith("temas/") ||
-    s === "temas" ||
     s.endsWith("/index") ||
     s === "resolucoes" ||
     s === "conjuntas" ||
