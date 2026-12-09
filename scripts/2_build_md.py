@@ -21,6 +21,7 @@ from markdownify import markdownify as md_convert
 
 from common import (
     COLLECTIONS,
+    DATA_DIR,
     ERROS_PATH,
     active_collections,
     collection_dir,
@@ -98,6 +99,14 @@ def extract_html_markdown(html_path: Path) -> str:
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript"]):
         tag.decompose()
+    # Botões do portal CNMP ("Imprimir conteúdo" -> ?tmpl=component&print=1) viram link relativo quebrado
+    for a in soup.select('a[href*="tmpl=component"]'):
+        parent = a.parent
+        a.decompose()
+        while parent is not None and parent.name in ("li", "ul", "ol") and not parent.get_text(strip=True):
+            nxt = parent.parent
+            parent.decompose()
+            parent = nxt
     main = soup.select_one("#norma") or soup.find("main") or soup.find("article") or soup.body or soup
     raw_md = md_convert(str(main), heading_style="ATX")
     return clean_extracted_markdown(raw_md)
@@ -142,6 +151,26 @@ def clean_extracted_markdown(text: str) -> str:
 
 def useful_char_count(text: str) -> int:
     return len(re.sub(r"[^0-9A-Za-zÀ-ÿ]+", "", text))
+
+
+OCR_DIR = DATA_DIR / "ocr"
+
+
+def load_ocr_override(col_key: str, slug: str, sha256: str) -> str | None:
+    """Texto revisado de PDF escaneado (data/ocr/<coleção>/<slug>.md), versionado no Git.
+
+    Só vale enquanto o `hash_origem` do arquivo bater com o sha256 do PDF atual: se o portal
+    trocar o PDF, volta a extração normal (e o aviso `precisa_ocr`), sinalizando refazer o OCR.
+    Não depende de data/raw/, então funciona no CI e com --force.
+    """
+    path = OCR_DIR / col_key / f"{slug}.md"
+    if not sha256 or not path.exists():
+        return None
+    fm, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+    if str(fm.get("hash_origem", "")) != sha256:
+        return None
+    text = clean_extracted_markdown(body)
+    return text if useful_char_count(text) >= 100 else None
 
 
 def format_heading(col_key: str, tipo_ato: str, numero: str, ano: int | None, titulo: str) -> str:
@@ -225,8 +254,12 @@ def build_collection(
         base_status = map_portal_situacao(rec.get("situacao_portal"))
         tipo_ato = str(rec.get("tipo_ato") or COLLECTIONS[col_key]["tipo_ato_default"])
 
+        # Texto revisado de PDF escaneado (data/ocr/) vale antes de data/raw/, com --force e no CI.
+        # Com ele, o .md é sempre recalculado (write_text_if_changed evita regravar à toa).
+        ocr_text = load_ocr_override(col_key, slug, str(rec.get("sha256") or ""))
+
         # Verifica idempotência sem exigir data/raw/ no CI
-        if not force and existing_fm:
+        if not force and existing_fm and ocr_text is None:
             same_hash = str(existing_fm.get("hash_origem", "")) == str(rec.get("sha256", ""))
             same_meta = (
                 str(existing_fm.get("ementa", "")) == str(rec.get("ementa", ""))
@@ -291,7 +324,8 @@ def build_collection(
 
         # Se apenas metadados mudaram mas o hash do PDF não mudou e o .md já existe, preserva o corpo
         if (
-            not force
+            ocr_text is None
+            and not force
             and existing_fm
             and str(existing_fm.get("hash_origem", "")) == str(rec.get("sha256", ""))
             and (raw_path is None or not raw_path.exists())
@@ -320,7 +354,7 @@ def build_collection(
                 skipped_count += 1
             continue
 
-        if raw_path is None or not raw_path.exists():
+        if ocr_text is None and (raw_path is None or not raw_path.exists()):
             missing_raw_count += 1
             print(f"  [{col_key} aviso] Arquivo bruto ausente para {slug}: {raw_file}", flush=True)
             continue
@@ -328,25 +362,28 @@ def build_collection(
         fmt = (rec.get("formato") or "").lower()
         precisa_ocr = False
         extracted = ""
-        try:
-            if fmt == "pdf":
-                extracted = extract_pdf_markdown(raw_path)
-            elif fmt == "html":
-                extracted = extract_html_markdown(raw_path)
-            else:
-                extracted = ""
-        except Exception as exc:
-            print(f"  [{col_key} erro extração] {slug}: {exc}", flush=True)
-            precisa_ocr = True
-            erros[slug] = {
-                "slug": slug,
-                "colecao": col_key,
-                "numero": rec.get("numero", ""),
-                "titulo": rec.get("titulo", ""),
-                "motivo": "erro_extracao",
-                "detalhe": str(exc),
-                "fonte_url": rec.get("fonte_url", ""),
-            }
+        if ocr_text is not None:
+            extracted = ocr_text
+        else:
+            try:
+                if fmt == "pdf":
+                    extracted = extract_pdf_markdown(raw_path)
+                elif fmt == "html":
+                    extracted = extract_html_markdown(raw_path)
+                else:
+                    extracted = ""
+            except Exception as exc:
+                print(f"  [{col_key} erro extração] {slug}: {exc}", flush=True)
+                precisa_ocr = True
+                erros[slug] = {
+                    "slug": slug,
+                    "colecao": col_key,
+                    "numero": rec.get("numero", ""),
+                    "titulo": rec.get("titulo", ""),
+                    "motivo": "erro_extracao",
+                    "detalhe": str(exc),
+                    "fonte_url": rec.get("fonte_url", ""),
+                }
 
         if not precisa_ocr and useful_char_count(extracted) < 100:
             precisa_ocr = True

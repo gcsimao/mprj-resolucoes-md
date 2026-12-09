@@ -168,11 +168,19 @@ CHAINED_ITEM_RE = re.compile(
 )
 
 OTHER_EXTERNAL_AFTER_RE = re.compile(
-    r"^\s*(?:,\s*de\s+[^,;.\n]{3,40})?\s*(?:do|da|dos|das)?\s*"
+    r"^\s*(?:,\s*de\s+[^,;.\n]{3,40})?\s*,?\s*(?:do|da|dos|das)?\s*"
     r"(?:CONAMA|TSE|TRE|TJ|TJRJ|STF|STJ|CSMP|OECPJ|ANVISA|BCB|CMN|CFM|OAB|"
     r"SENADO|C[ÂA]MARA|CONGRESSO|CONSUNI|CONSELHO\s+SUPERIOR|CORREGEDORIA|CONANDA|CNAS)\b",
     flags=re.IGNORECASE,
 )
+
+# "Resolução nº 12, de 14 de fevereiro de 2006, do Conselho Nacional de Justiça": ato do CNJ, não do CNMP.
+# Não vale para Resoluções Conjuntas (CNJ + CNMP) nem quando o CNMP/MP é citado logo em seguida.
+CNJ_AFTER_RE = re.compile(
+    r"^\s*(?:,\s*de\s+[^,;.\n]{3,40})?\s*,?\s*(?:do|da)?\s*(?:CNJ|CONSELHO\s+NACIONAL\s+DE\s+JUSTI[ÇC]A)\b",
+    flags=re.IGNORECASE,
+)
+CNJ_WITH_MP_RE = re.compile(r"\bcnmp\b|minist[ée]rio\s+p[úu]blico", flags=re.IGNORECASE)
 
 BODY_START_RE = re.compile(
     r"^(?:~~)?(?:O|A)\s+(?:~~)?\*\*(?:PROCURADOR|CONSELHO|PRESIDENTE|CORREGEDOR)|"
@@ -1230,6 +1238,13 @@ def rewrite_body_links_to_internal(
             if re.match(r"^\s*cnj\b", qual) and "cnmp" not in qual and "cnmp" not in org_do and "cnmp" not in after_low:
                 return full
             if not re.search(r"\b(?:gpgj|pgj|cnmp)\b", f"{qual} {org_do}") and OTHER_EXTERNAL_AFTER_RE.match(after_ctx):
+                return full
+            if (
+                not re.search(r"\b(?:gpgj|pgj|cnmp)\b", f"{qual} {org_do}")
+                and "conjunt" not in qual
+                and CNJ_AFTER_RE.match(after_ctx)
+                and not CNJ_WITH_MP_RE.search(segment[sm.end() : sm.end() + 120])
+            ):
                 return full
 
             has_cnmp = bool(
