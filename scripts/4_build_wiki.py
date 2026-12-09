@@ -1546,7 +1546,7 @@ def generate_collection_year_indexes(
                 fm = d["fm"]
                 lbl = format_short_table_label(d, include_collection=False)
                 year_lines.append(
-                    f"| [{lbl}](./{d['slug']}.md) | {escape_cell(str(fm.get('data_publicacao') or ''))} | "
+                    f"| [{lbl}](./{d['slug']}.md) | {escape_cell(format_date_br(str(fm.get('data_publicacao') or '')))} | "
                     f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
                     f"{escape_cell(str(fm.get('area') or d['tipo_ato']))} | {escape_cell(str(fm.get('ementa') or ''))} |"
                 )
@@ -1567,7 +1567,7 @@ def generate_collection_year_indexes(
                 lbl = f"Res. Conjunta nº {num_lbl}" if col_key == "conjuntas" else f"Res. nº {num_lbl}"
                 tema_assunto = " / ".join(x for x in ("; ".join(canonical_temas(split_multi_taxonomy(str(fm.get("tema") or "")))), str(fm.get("assunto") or "")) if x) or "-"
                 year_lines.append(
-                    f"| [{lbl}](./{d['slug']}.md) | {escape_cell(str(fm.get('data_publicacao') or ''))} | "
+                    f"| [{lbl}](./{d['slug']}.md) | {escape_cell(format_date_br(str(fm.get('data_publicacao') or '')))} | "
                     f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
                     f"{escape_cell(tema_assunto)} | {escape_cell(str(fm.get('ementa') or ''))} |"
                 )
@@ -2021,7 +2021,7 @@ def build_wiki_content() -> int:
         lbl = format_short_table_label(d, include_collection=True)
         indice_lines.append(
             f"| [{lbl}](./{d['wiki_rel']}) | "
-            f"{escape_cell(str(fm.get('data_publicacao') or ''))} | "
+            f"{escape_cell(format_date_br(str(fm.get('data_publicacao') or '')))} | "
             f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
             f"{escape_cell(str(fm.get('area') or '-'))} | "
             f"{escape_cell('; '.join(canonical_temas(split_multi_taxonomy(str(fm.get('tema') or '')))) or '-')} | "
@@ -2047,17 +2047,18 @@ def build_wiki_content() -> int:
     def _year_range(col_docs: list[dict[str, Any]]) -> str:
         yrs = [int(d["ano"]) for d in col_docs if d["ano"].isdigit()]
         return f"{min(yrs)}–{max(yrs)}" if yrs else "-"
+        format_date=format_date_br,
 
     recent_gpgj_rows = [
         f"| [{format_short_table_label(d)}](./{d['wiki_rel']}) | "
-        f"{escape_cell(str(d['fm'].get('data_publicacao') or ''))} | "
+        f"{escape_cell(format_date_br(str(d['fm'].get('data_publicacao') or '')))} | "
         f"{status_pill_html(str(d['fm'].get('status') or 'vigente'), short=True)} | "
         f"{escape_cell(str(d['fm'].get('ementa') or ''))} |"
         for d in gpgj_docs[:10]
     ]
     recent_cnmp_rows = [
         f"| [{format_short_table_label(d)}](./{d['wiki_rel']}) | "
-        f"{escape_cell(str(d['fm'].get('data_publicacao') or ''))} | "
+        f"{escape_cell(format_date_br(str(d['fm'].get('data_publicacao') or '')))} | "
         f"{status_pill_html(str(d['fm'].get('status') or 'vigente'), short=True)} | "
         f"{escape_cell(str(d['fm'].get('ementa') or ''))} |"
         for d in cnmp_docs[:5]

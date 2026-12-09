@@ -54,6 +54,7 @@ class AreaPageHelpers:
     status_pill: Callable[[str], str]
     escape_cell: Callable[[str], str]
     split_multi: Callable[[str], list[str]]
+    format_date: Callable[[str], str]  # ISO AAAA-MM-DD -> DD/MM/AAAA (só exibição; a ordem vem da ISO)
 
 
 @dataclass
@@ -185,7 +186,7 @@ def _build_tema_page(tree: AreaTemaTree, area: str, tema: str, h: AreaPageHelper
             fm = d["fm"]
             lines.append(
                 f"| [{h.row_label(d)}]({h.rel_link(area_dir, d['wiki_rel'])}) | "
-                f"{h.escape_cell(str(fm.get('data_publicacao') or ''))} | "
+                f"{h.escape_cell(h.format_date(str(fm.get('data_publicacao') or '')))} | "
                 f"{h.status_pill(str(fm.get('status') or 'vigente'))} | "
                 f"{h.escape_cell(str(fm.get('ementa') or ''))} |"
             )
@@ -239,7 +240,7 @@ def _build_area_index(tree: AreaTemaTree, area: str, h: AreaPageHelpers, content
             fm = d["fm"]
             lines.append(
                 f"| [{h.row_label(d)}]({h.rel_link(area_dir, d['wiki_rel'])}) | "
-                f"{h.escape_cell(str(fm.get('data_publicacao') or ''))} | "
+                f"{h.escape_cell(h.format_date(str(fm.get('data_publicacao') or '')))} | "
                 f"{h.status_pill(str(fm.get('status') or 'vigente'))} | "
                 f"{h.escape_cell(str(fm.get('assunto') or '-'))} | "
                 f"{h.escape_cell(str(fm.get('ementa') or ''))} |"
