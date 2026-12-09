@@ -1347,8 +1347,10 @@ html.ai-chat-open .ai-chat-fab {
     box-shadow: none;
   }
 
-  html.ai-chat-open:not(.ai-chat-fullscreen) body {
-    padding-right: var(--ai-panel-width, 400px);
+  /* Dock direito: o token fica no <html> (sobrevive ao micromorph) e o body o lê (custom.scss).
+     Fechado, em tela cheia ou abaixo de 1024px volta ao 0px do :root. */
+  html.ai-chat-open:not(.ai-chat-fullscreen) {
+    --ds-dock-right-width: var(--ai-panel-width, 400px);
   }
 
   html.ai-chat-open .ai-chat-backdrop {
@@ -1412,7 +1414,7 @@ html.ai-compact-right .page > #quartz-body > .sidebar.right {
 
 @media (min-width: 1200px) {
   html.ai-compact-right:not(.ai-compact-left) .page > #quartz-body {
-    grid-template-columns: 270px minmax(0, 1fr) !important;
+    grid-template-columns: var(--ds-shell-col-left) minmax(0, 1fr) !important;
     grid-template-areas:
       "grid-sidebar-left grid-header"
       "grid-sidebar-left grid-center"

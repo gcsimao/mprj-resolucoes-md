@@ -242,6 +242,14 @@
   --ds-radius-control: 6px;
   /* Altura do cabeçalho global fixo (FEAT-013); não é cor, o tema escuro herda */
   --ds-header-height: 54px;
+  /* Casca da wiki (não são cores, o tema escuro herda): teto do conteúdo e colunas laterais */
+  --ds-shell-max-width: 1440px;
+  --ds-shell-col-left: 250px;
+  --ds-shell-col-right: 245px;
+  /* Docks laterais que empurram a página (push layout). Direita = Assistente IA (ai-chat.scss);
+     esquerda = gancho para um painel futuro. Uma classe no <html> define o valor; o body só lê. */
+  --ds-dock-left-width: 0px;
+  --ds-dock-right-width: 0px;
   --ds-shadow-card-warm: 0 1px 2px rgba(38, 35, 34, 0.05), 0 3px 10px rgba(38, 35, 34, 0.03);
   --ds-shadow-sm: 0 1px 3px rgba(43, 42, 41, 0.1);
   --ds-shadow-md: 0 6px 20px rgba(43, 42, 41, 0.18);
@@ -434,6 +442,19 @@ html {
 
 body {
   padding-top: var(--ds-header-height);
+  /* Docks laterais: o bloco de 1440px desliza e se recentraliza no espaço que sobra.
+     No arraste do painel, html.ai-resizing * { transition: none } corta a animação. */
+  padding-left: var(--ds-dock-left-width);
+  padding-right: var(--ds-dock-right-width);
+  transition:
+    padding-left 0.22s ease,
+    padding-right 0.22s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    transition: none;
+  }
 }
 
 /* Barras laterais sticky começam abaixo da barra (mobile/tablet seguem as regras do base.scss,
@@ -591,15 +612,16 @@ article img:focus-visible {
 /* =========================================================
    2. GRID RESPONSIVO E CARTÃO DE LEITURA QUENTE (SEM ESTOURAR A COLUNA)
    ========================================================= */
-/* Grid desktop (FEAT-010, 08/12): container 1560px = 270 (esq.) + centro até ~950 + 255 (dir.)
-   + gaps/padding. Em 1366/1440 o centro absorve todo o espaço livre (minmax(0, 1fr)). */
+/* Grid desktop (09/12): teto 1440px = 250 (esq.) + centro ~873 + 245 (dir.) + 2 gaps de 20
+   + padding 2×16. O TopHeader é fixed e segue de ponta a ponta. Em 1366 o centro fica ~799
+   (minmax(0, 1fr) absorve o espaço livre). Limites do Assistente IA em ai-chat-resize.ts. */
 .page {
-  max-width: 1560px;
+  max-width: var(--ds-shell-max-width);
 }
 
 @media all and (min-width: 1200px) {
   .page > #quartz-body {
-    grid-template-columns: 270px minmax(0, 1fr) 255px !important;
+    grid-template-columns: var(--ds-shell-col-left) minmax(0, 1fr) var(--ds-shell-col-right) !important;
     column-gap: 1.25rem !important;
     padding: 0 1rem;
     box-sizing: border-box;

@@ -1,6 +1,8 @@
 // Painel lateral redimensionável do Assistente IA (desktop ≥ 1024px) e adaptação da wiki ao espaço que sobra.
 // A largura fica em --ai-panel-width no <html> (sobrevive à navegação SPA; o micromorph reescreve só o <body>).
 // Classes no <html>: ai-compact-right (sem "Nesta página") e ai-compact-left (sem o menu da esquerda).
+// Docks simétricos: o espaço livre desconta o dock esquerdo (--ds-dock-left-width, painel futuro)
+// e o direito (este painel, que alimenta --ds-dock-right-width via CSS).
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
@@ -9,13 +11,23 @@ export const PANEL_DEFAULT = 400
 const PANEL_MIN = 340
 const PANEL_MAX = 760
 const DESKTOP_MIN = 1024
-const COMPACT_RIGHT_BELOW = 1180
-const COMPACT_LEFT_BELOW = 880
+// Colunas em custom.scss (--ds-shell-col-*): 250 (esq.) + 245 (dir.) + 2 gaps de 20 + padding 2×16.
+// 3 colunas = 567 + centro confortável ~690 → abaixo de 1260 de sobra some "Nesta página".
+// 2 colunas = 250 + 20 + 32 = 302 + centro ~620 → abaixo de 920 some o menu da esquerda.
+const COMPACT_RIGHT_BELOW = 1260
+const COMPACT_LEFT_BELOW = 920
 const KEY_STEP = 16
 
 const html = () => document.documentElement
 /** Largura visível sem a barra de rolagem (o painel encosta nela, não na borda da janela). */
 const viewportW = () => document.documentElement.clientWidth || window.innerWidth
+
+/** Largura do dock esquerdo (--ds-dock-left-width no <html>); 0 enquanto não existir painel ali. */
+function dockLeftWidth(): number {
+  const raw = getComputedStyle(html()).getPropertyValue("--ds-dock-left-width")
+  const px = parseFloat(raw)
+  return Number.isFinite(px) && px > 0 ? px : 0
+}
 
 export function maxPanelWidth(): number {
   return Math.max(PANEL_MIN, Math.min(PANEL_MAX, Math.round(window.innerWidth * 0.6)))
@@ -64,7 +76,8 @@ function syncCompactFor(panelWidth: number): void {
     root.classList.contains("ai-chat-open") &&
     !root.classList.contains("ai-chat-fullscreen") &&
     window.innerWidth >= DESKTOP_MIN
-  const remaining = viewportW() - panelWidth
+  // O dock direito usa a largura recebida (igual ao token, mas atual a cada quadro do arraste)
+  const remaining = viewportW() - dockLeftWidth() - (active ? panelWidth : 0)
   root.classList.toggle("ai-compact-right", active && remaining < COMPACT_RIGHT_BELOW)
   root.classList.toggle("ai-compact-left", active && remaining < COMPACT_LEFT_BELOW)
 }
