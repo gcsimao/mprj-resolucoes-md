@@ -69,11 +69,60 @@ interface WordSpan {
   end: number
 }
 
-export function normalizeStr(raw: string): string {
-  return raw
+/** Caracteres invis\u00edveis que o Ctrl+F ignora (h\u00edfen suave, espa\u00e7os de largura zero, BOM). */
+const INVISIBLE_RE = /[\u00ad\u200b-\u200d\u2060\ufeff]/
+/** Qualquer espa\u00e7o Unicode (inclui \u00a0, \u2007, \u202f, \n, \t). */
+const SPACE_RE = /\s/
+/** Ordinais e grau digitados de formas diferentes ("1\u00ba", "1\u00b0", "1o") viram a mesma letra. */
+const ORDINAL_FOLD: Record<string, string> = { "\u00ba": "o", "\u00b0": "o", "\u00aa": "a" }
+
+/**
+ * Dobra UM caractere bruto: "" (descartar), " " (espa\u00e7o) ou o texto min\u00fasculo sem diacr\u00edticos.
+ * Usada igualmente no texto da p\u00e1gina e na pergunta digitada (normaliza\u00e7\u00e3o sim\u00e9trica).
+ */
+function foldChar(ch: string): string {
+  if (SPACE_RE.test(ch)) return " "
+  if (INVISIBLE_RE.test(ch)) return ""
+  const ord = ORDINAL_FOLD[ch]
+  if (ord) return ord
+  return ch
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
+}
+
+/**
+ * \u00cdndice normalizado de um texto bruto: espa\u00e7os consecutivos colapsados em um " " e,
+ * para cada caractere normalizado, o offset do caractere bruto de origem (para o <mark>).
+ */
+export function buildNormIndex(rawText: string): { normText: string; normToRaw: number[] } {
+  const normChars: string[] = []
+  const normToRaw: number[] = []
+  let lastWasSpace = false
+  for (let i = 0; i < rawText.length; i++) {
+    const folded = foldChar(rawText[i])
+    if (folded === " ") {
+      if (lastWasSpace) continue
+      lastWasSpace = true
+    } else if (folded.length > 0) {
+      lastWasSpace = false
+    }
+    for (let j = 0; j < folded.length; j++) {
+      normChars.push(folded[j])
+      normToRaw.push(i)
+    }
+  }
+  return { normText: normChars.join(""), normToRaw }
+}
+
+/** Normaliza\u00e7\u00e3o de texto (sem trim): NFD sem diacr\u00edticos, min\u00fasculas e espa\u00e7os colapsados. */
+export function normalizeStr(raw: string): string {
+  return buildNormIndex(raw).normText
+}
+
+/** Normaliza\u00e7\u00e3o da pergunta digitada: a mesma do texto da p\u00e1gina + trim. */
+export function normalizeQuery(raw: string): string {
+  return normalizeStr(raw).trim()
 }
 
 function isHiddenByStyle(el: HTMLElement | null, boundary: HTMLElement): boolean {
@@ -138,28 +187,16 @@ export function collectArticleBlocks(article: HTMLElement): TextBlockModel[] {
     }
     if (!rawText.trim()) continue
 
-    const normChars: string[] = []
-    const normToRaw: number[] = []
-    for (let i = 0; i < rawText.length; i++) {
-      const folded = rawText[i]
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-      for (let j = 0; j < folded.length; j++) {
-        normChars.push(folded[j])
-        normToRaw.push(i)
-      }
-    }
-
-    models.push({
-      segments,
-      rawText,
-      normText: normChars.join(""),
-      normToRaw,
-    })
+    models.push(buildBlockModel(segments, rawText))
   }
 
   return models
+}
+
+/** Monta o modelo de um bloco a partir dos n\u00f3s de texto j\u00e1 concatenados (puro, test\u00e1vel). */
+export function buildBlockModel(segments: TextSegment[], rawText: string): TextBlockModel {
+  const { normText, normToRaw } = buildNormIndex(rawText)
+  return { segments, rawText, normText, normToRaw }
 }
 
 function extractWords(normText: string): WordSpan[] {
@@ -267,6 +304,61 @@ export function findMatchesInBlocks(blocks: TextBlockModel[], tokens: string[]):
   const prefixMatches = runSearch("prefix")
   if (prefixMatches.length > 0) return prefixMatches
   return runSearch("substring")
+}
+
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u
+
+/**
+ * Procura a frase normalizada inteira (como o Ctrl+F), sem sobreposição.
+ * `wordStart`: só aceita ocorrências que comecem no início de uma palavra.
+ */
+function findPhraseInBlocks(
+  blocks: TextBlockModel[],
+  phrase: string,
+  wordStart: boolean,
+): RawMatchSpan[] {
+  const matches: RawMatchSpan[] = []
+  const phraseStartsWithWordChar = WORD_CHAR_RE.test(phrase[0])
+  for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+    const block = blocks[bIdx]
+    let pos = 0
+    while (pos <= block.normText.length - phrase.length) {
+      const idx = block.normText.indexOf(phrase, pos)
+      if (idx === -1) break
+      const prev = idx > 0 ? block.normText[idx - 1] : ""
+      if (wordStart && phraseStartsWithWordChar && prev && WORD_CHAR_RE.test(prev)) {
+        pos = idx + 1
+        continue
+      }
+      const rawSpan = normSpanToRaw(block, idx, idx + phrase.length)
+      if (rawSpan) matches.push({ blockIdx: bIdx, ...rawSpan })
+      pos = idx + phrase.length
+    }
+  }
+  return matches
+}
+
+/**
+ * Busca da página (Modo B), em camadas — a primeira que achar algo vence:
+ * 1. frase exata no início de palavra ("art. 28", "§ 1º" — igual ao Ctrl+F, sem pegar "parte");
+ * 2. palavras na ordem, ignorando pontuação e até 2 conectivos ("art 28" acha "Art. 28");
+ * 3. frase exata em qualquer posição (como o Ctrl+F).
+ */
+export function findPageMatches(blocks: TextBlockModel[], rawQuery: string): RawMatchSpan[] {
+  const phrase = normalizeQuery(rawQuery)
+  if (!phrase) return []
+
+  const byPhraseAtWord = findPhraseInBlocks(blocks, phrase, true)
+  if (byPhraseAtWord.length > 0) return byPhraseAtWord
+
+  // Pontuação solta ("art.", "§") não vira palavra: tokens = só letras/números da pergunta
+  const wordTokens = extractWords(phrase).map((w) => w.text)
+  if (wordTokens.length > 0) {
+    const byWords = findMatchesInBlocks(blocks, wordTokens)
+    if (byWords.length > 0) return byWords
+  }
+
+  return findPhraseInBlocks(blocks, phrase, false)
 }
 
 export function clearMarks(article: HTMLElement): void {

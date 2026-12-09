@@ -2,7 +2,7 @@ import {
   applyMarks,
   clearMarks,
   collectArticleBlocks,
-  findMatchesInBlocks,
+  findPageMatches,
   normalizeStr,
   openAncestorCollapsibles,
 } from "./page-find-matcher"
@@ -420,14 +420,8 @@ function initNormFind(root: HTMLElement): void {
       return
     }
 
-    const tokens = normalizeStr(rawQuery).split(/\s+/).filter(Boolean)
-    if (tokens.length === 0) {
-      updateNavUi(false)
-      return
-    }
-
     const blocks = collectArticleBlocks(article!)
-    const rawMatches = findMatchesInBlocks(blocks, tokens)
+    const rawMatches = findPageMatches(blocks, rawQuery)
     matchGroups = applyMarks(article!, blocks, rawMatches)
 
     if (matchGroups.length > 0) setActiveMatch(0)
