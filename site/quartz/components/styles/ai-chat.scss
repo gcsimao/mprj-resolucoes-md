@@ -140,6 +140,12 @@
       background-color: var(--ds-control-disabled-bg);
       border-color: var(--ds-line-warm);
     }
+
+    /* Travada e marcada (ex.: "Incluir revogadas" controlado pelo filtro): o ✓ continua visível, esmaecido */
+    &:checked:disabled {
+      background-color: var(--ds-control-check-bg);
+      border-color: var(--ds-control-check-bg);
+    }
   }
 }
 
