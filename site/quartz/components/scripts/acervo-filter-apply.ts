@@ -243,7 +243,9 @@ function applyIndexPage(f: AcervoFilterApi, slug: string) {
       el("p", { text: "Nenhuma norma desta página está incluída no filtro ativo." }),
       clearButton("Limpar filtro", "mgp-btn-secondary"),
     )
-    const firstTable = article.querySelector(".table-container")
+    // Fora do resumo por ano recolhível (páginas-raiz), senão o aviso some dentro do <details> fechado
+    const firstTable =
+      [...article.querySelectorAll(".table-container")].find((t) => !t.closest("details.mgp-year-summary")) ?? null
     if (firstTable) firstTable.before(note)
     else article.prepend(note)
   }

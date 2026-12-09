@@ -1563,6 +1563,46 @@ article .table-container {
   margin: 1rem 0 1.4rem;
 }
 
+/* Resumo por ano recolhível das páginas-raiz (resolucoes/, conjuntas/, cnmp/): nasce fechado,
+   a listagem corrida de atos vem logo abaixo. */
+article details.mgp-year-summary {
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  background-color: var(--ds-surface);
+  margin: 1rem 0 1.25rem;
+
+  > summary {
+    cursor: pointer;
+    padding: 0.55rem 0.85rem;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: var(--ds-text-label);
+    border-radius: var(--ds-radius-box);
+    user-select: none;
+
+    &:hover {
+      background-color: var(--ds-surface-2);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--ds-brand);
+      box-shadow: var(--ds-focus-halo);
+    }
+  }
+
+  &[open] > summary {
+    border-bottom: 1px solid var(--ds-line-warm);
+    border-radius: var(--ds-radius-box) var(--ds-radius-box) 0 0;
+  }
+
+  /* A tabela dentro do bloco não repete a moldura */
+  > .table-container {
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+  }
+}
+
 article table {
   border-collapse: collapse;
   width: 100%;

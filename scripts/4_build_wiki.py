@@ -1521,8 +1521,17 @@ def generate_collection_year_indexes(
         idx_desc = "Índice cronológico anual das Resoluções e Resoluções Conjuntas do CNMP."
         intro = "Navegue pelas Resoluções e Resoluções Conjuntas do Conselho Nacional do Ministério Público (CNMP) agrupadas por ano."
 
+    # Página-raiz: resumo por ano recolhível (fechado) + listagem corrida única de todos os atos.
+    # Linhas em branco em volta da tabela: o Markdown dentro do <details> só vira tabela assim.
+    num_years = [int(y) for y in sorted_years if y.isdigit()]
+    span = f"{min(num_years)}–{max(num_years)} · " if num_years else ""
+    n_anos = len(sorted_years)
+    summary_label = f"Resumo por ano ({span}{n_anos} {'ano' if n_anos == 1 else 'anos'})"
     overview_lines = [
         intro,
+        "",
+        '<details class="mgp-year-summary">',
+        f"<summary>{summary_label}</summary>",
         "",
         "| Ano | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
         "|---|---:|---:|---:|---:|---:|",
@@ -1580,6 +1589,39 @@ def generate_collection_year_indexes(
             render_md_with_frontmatter({"title": year_title, "description": year_desc}, "\n".join(year_lines)),
             encoding="utf-8",
             newline="\n",
+        )
+
+    def _int_or_zero(val: Any) -> int:
+        digits = re.sub(r"\D", "", str(val or ""))
+        return int(digits) if digits else 0
+
+    # Listagem corrida: ano ↓, data de publicação ↓ (ISO compara como texto), número ↓
+    listing = sorted(
+        col_docs,
+        key=lambda d: (
+            _int_or_zero(d["ano"]),
+            str(d["fm"].get("data_publicacao") or ""),
+            _int_or_zero(d["numero"]),
+        ),
+        reverse=True,
+    )
+    total_lbl = format_numero_br(str(len(listing)))
+    overview_lines += [
+        "",
+        "</details>",
+        "",
+        f"**{total_lbl}** {'ato' if len(listing) == 1 else 'atos'}, do mais recente para o mais antigo.",
+        "",
+        "| Ato | Data | Status | Ementa |",
+        "|---|---|---|---|",
+    ]
+    for d in listing:
+        fm = d["fm"]
+        overview_lines.append(
+            f"| [{format_short_table_label(d, include_collection=False)}]({rel_wiki_link(col_dir, d['wiki_rel'])}) | "
+            f"{escape_cell(format_date_br(str(fm.get('data_publicacao') or '')))} | "
+            f"{status_pill_html(str(fm.get('status') or 'vigente'), short=True)} | "
+            f"{escape_cell(str(fm.get('ementa') or ''))} |"
         )
 
     col_idx_path = WIKI_CONTENT_DIR / col_dir / "index.md"
@@ -2005,6 +2047,7 @@ def build_wiki_content() -> int:
         status_pill=lambda s: status_pill_html(s, short=True),
         escape_cell=escape_cell,
         split_multi=split_multi_taxonomy,
+        format_date=format_date_br,
     )
     tema_pages = build_area_tema_pages(area_tree, area_helpers, WIKI_CONTENT_DIR)
     official_temas = area_tree.official_temas()
@@ -2047,7 +2090,6 @@ def build_wiki_content() -> int:
     def _year_range(col_docs: list[dict[str, Any]]) -> str:
         yrs = [int(d["ano"]) for d in col_docs if d["ano"].isdigit()]
         return f"{min(yrs)}–{max(yrs)}" if yrs else "-"
-        format_date=format_date_br,
 
     recent_gpgj_rows = [
         f"| [{format_short_table_label(d)}](./{d['wiki_rel']}) | "

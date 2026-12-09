@@ -80,7 +80,8 @@ function initIndexFilter(root: HTMLElement, slug: string): void {
   } else if (article) {
     const seen = new Set<HTMLElement>()
     article.querySelectorAll<HTMLElement>("tbody tr").forEach((tr) => {
-      if (tr.closest(".mgp-page-find, blockquote.callout")) return
+      // Resumo por ano recolhível das páginas-raiz: não é item filtrável nem entra no contador
+      if (tr.closest(".mgp-page-find, blockquote.callout, details.mgp-year-summary")) return
       seen.add(tr)
       rawEls.push(tr)
     })
