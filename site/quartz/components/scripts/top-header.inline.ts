@@ -3,57 +3,176 @@
 // <body>, fora da barra, e são recriados sob demanda (o micromorph remove nós extras do <body>).
 import { closeFilter, isFilterOpen, syncFilterBadge, toggleFilter } from "./acervo-filter-ui"
 import { setupGlobalFilter } from "./acervo-filter-apply"
+import { installGoogleAuth } from "./google-sync"
+import { formatSyncTime, syncStateLabel } from "./account-types"
+import { fillAvatar, makeEl as el, signInErrorText } from "./account-ui"
+import { USER_DATA_EVENT, browserUserDataStore, type UserDataSource, type UserTheme } from "./user-data-store"
 
-// ---------- Hook de login (OAuth Google entra depois, sem refatorar o cabeçalho) ----------
+// ---------- Login com Google + sincronização (motor em google-sync.ts) ----------
+// Instalado uma vez por carregamento; o estado vive em window.__mprjAuth e sobrevive ao SPA.
 
-type AuthStatus = "signed-out" | "signed-in"
+const auth = installGoogleAuth()
+const userStore = browserUserDataStore()
 
-interface MprjAuthUser {
-  name: string
-  email?: string
-  picture?: string
-}
+// Tema <-> dados pessoais. A chave `theme` continua sendo a fonte lida antes da pintura
+// (top-header-theme.inline.ts); aqui ela é espelhada no store para ir junto na sincronização.
+const currentTheme = (): UserTheme =>
+  document.documentElement.getAttribute("saved-theme") === "dark" ? "dark" : "light"
 
-interface MprjAuth {
-  status: AuthStatus
-  user: MprjAuthUser | null
-  /** Ainda sem provedor configurado: rejeita com "not-configured". */
-  signIn(): Promise<void>
-  signOut(): Promise<void>
-  /** Avisa mudanças de sessão; devolve a função para cancelar. */
-  onChange(cb: (auth: MprjAuth) => void): () => void
-}
+document.addEventListener("themechange", (e) => {
+  const theme = e.detail.theme === "dark" ? "dark" : "light"
+  if (userStore.get().preferences.theme === theme) return // veio da nuvem/backup: já está gravado
+  userStore.update((draft) => {
+    draft.preferences.theme = theme
+  })
+})
 
-declare global {
-  interface Window {
-    __mprjAuth?: MprjAuth
+document.addEventListener(USER_DATA_EVENT, (e) => {
+  const source = (e as CustomEvent<{ source?: UserDataSource }>).detail?.source
+  if (source === "local") return
+  // Nuvem ou backup importado: aplica o tema na hora, se mudou
+  const theme = userStore.get().preferences.theme
+  if (!theme || theme === currentTheme()) return
+  document.documentElement.setAttribute("saved-theme", theme)
+  try {
+    localStorage.setItem("theme", theme)
+  } catch {
+    // Sem storage: o tema vale só nesta página
   }
-}
+  const event: CustomEventMap["themechange"] = new CustomEvent("themechange", { detail: { theme } })
+  document.dispatchEvent(event)
+})
 
-if (!window.__mprjAuth) {
-  const listeners = new Set<(auth: MprjAuth) => void>()
-  const auth: MprjAuth = {
-    status: "signed-out",
-    user: null,
-    signIn: () => Promise.reject(new Error("not-configured")),
-    signOut: async () => {
-      auth.status = "signed-out"
-      auth.user = null
-      listeners.forEach((cb) => cb(auth))
-      document.dispatchEvent(new CustomEvent("mprj:auth-change", { detail: { status: auth.status } }))
-    },
-    onChange: (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-  }
-  window.__mprjAuth = auth
-}
-
-// ---------- Popover "Entrar" ----------
+// ---------- Popover "Entrar" / conta ----------
 
 const POPOVER_ID = "mgp-auth-popover"
 let popoverTrigger: HTMLElement | null = null
+/** Mensagem do último clique em Entrar (cancelado, sem internet...). Some ao reabrir. */
+let signInMessage = ""
+let signingIn = false
+
+function button(cls: string, text: string, onClick: () => void): HTMLButtonElement {
+  const btn = el("button", cls, text)
+  btn.type = "button"
+  btn.addEventListener("click", onClick)
+  return btn
+}
+
+function startSignIn() {
+  if (signingIn) return
+  signingIn = true
+  signInMessage = ""
+  renderPopover()
+  auth
+    .signIn()
+    .catch((err: unknown) => {
+      signInMessage = signInErrorText(err instanceof Error ? err.message : "")
+    })
+    .finally(() => {
+      signingIn = false
+      renderPopover()
+    })
+}
+
+function renderSignedOut(pop: HTMLElement) {
+  const title = el("h2", "mgp-auth-title", "Entrar com sua conta Google")
+  title.id = "mgp-auth-title"
+  const text = el(
+    "p",
+    "mgp-auth-text",
+    "Suas preferências e, em breve, favoritos e anotações ficam sincronizados entre seus dispositivos.",
+  )
+  const note = el(
+    "p",
+    "mgp-auth-note",
+    "Os dados ficam em uma pasta oculta do seu próprio Google Drive. Sem entrar, tudo continua salvo só neste navegador.",
+  )
+  const btn = button("mgp-btn-primary mgp-auth-google", signingIn ? "Abrindo o Google…" : "Entrar com Google", () => {
+    if (!auth.configured || signingIn) return
+    startSignIn()
+  })
+  if (!auth.configured) {
+    btn.setAttribute("aria-disabled", "true")
+    btn.title = "Falta configurar o login com Google neste site"
+  } else if (signingIn) {
+    btn.setAttribute("aria-disabled", "true")
+    btn.title = "Conclua o login na janela do Google"
+  }
+  const status = el("p", "mgp-auth-status-msg", auth.configured ? signInMessage : signInErrorText("not-configured"))
+  status.setAttribute("role", "status")
+  status.hidden = !status.textContent
+  pop.replaceChildren(title, text, note, btn, status)
+}
+
+function renderSignedIn(pop: HTMLElement) {
+  const user = auth.user
+  const head = el("div", "mgp-auth-account")
+  const avatar = el("span", "mgp-auth-avatar mgp-auth-avatar--lg")
+  avatar.setAttribute("aria-hidden", "true")
+  fillAvatar(avatar, user)
+  const who = el("div", "mgp-auth-who")
+  const name = el("h2", "mgp-auth-title", user?.name ?? "Conta Google")
+  name.id = "mgp-auth-title"
+  who.append(name)
+  if (user?.email) who.append(el("p", "mgp-auth-email", user.email))
+  head.append(avatar, who)
+
+  const state = el("p", "mgp-auth-sync")
+  state.setAttribute("role", "status")
+  const dot = el("span", "mgp-auth-dot")
+  dot.dataset.state = auth.syncState
+  dot.setAttribute("aria-hidden", "true")
+  const when = formatSyncTime(auth.lastSyncAt)
+  const label = el("span", "mgp-auth-sync-label", syncStateLabel(auth.syncState))
+  state.append(dot, label)
+  if (when) state.append(el("span", "mgp-auth-sync-when", `Última sincronização: ${when}`))
+
+  const nodes: HTMLElement[] = [head, state]
+  const detail =
+    auth.lastError ??
+    (auth.syncState === "pending"
+      ? "O acesso ao Google expirou. Clique em Reconectar para salvar suas alterações na nuvem."
+      : auth.syncState === "offline"
+        ? "Suas alterações ficam salvas neste navegador e sobem quando a internet voltar."
+        : "")
+  if (detail) nodes.push(el("p", "mgp-auth-note", detail))
+
+  const busy = auth.syncState === "syncing"
+  const syncBtn = button(
+    "mgp-btn-secondary",
+    auth.syncState === "pending" ? "Reconectar" : "Sincronizar agora",
+    () => {
+      if (auth.syncState !== "syncing") void auth.syncNow()
+    },
+  )
+  if (busy) {
+    syncBtn.setAttribute("aria-disabled", "true")
+    syncBtn.title = "Sincronização em andamento"
+  }
+  const dataBtn = button("mgp-btn-tertiary", "Conta e dados", () => {
+    const trigger = popoverTrigger
+    closePopover(false)
+    document.dispatchEvent(new CustomEvent("mprj:open-settings", { detail: { trigger, tab: "conta" } }))
+  })
+  const outBtn = button("mgp-btn-tertiary mgp-auth-signout", "Sair", () => {
+    void auth.signOut()
+  })
+  outBtn.title = "Desconecta a conta. Os dados deste navegador não são apagados."
+  const actions = el("div", "mgp-auth-actions")
+  actions.append(syncBtn, dataBtn, outBtn)
+  nodes.push(actions)
+  pop.replaceChildren(...nodes)
+}
+
+function renderPopover() {
+  const pop = document.getElementById(POPOVER_ID)
+  if (!pop) return
+  const hadFocus = pop.contains(document.activeElement)
+  if (auth.status === "signed-in" && auth.user) renderSignedIn(pop)
+  else renderSignedOut(pop)
+  if (hadFocus && !pop.hidden) pop.focus({ preventScroll: true })
+  if (!pop.hidden && popoverTrigger?.isConnected) positionPopover(pop, popoverTrigger)
+}
 
 function buildPopover(): HTMLElement {
   const pop = document.createElement("div")
@@ -63,29 +182,6 @@ function buildPopover(): HTMLElement {
   pop.setAttribute("aria-labelledby", "mgp-auth-title")
   pop.hidden = true
 
-  const title = document.createElement("h2")
-  title.id = "mgp-auth-title"
-  title.className = "mgp-auth-title"
-  title.textContent = "Você não está conectado"
-
-  const text = document.createElement("p")
-  text.className = "mgp-auth-text"
-  text.textContent =
-    "Ao entrar com sua conta Google, suas configurações, favoritos e anotações serão sincronizados entre dispositivos."
-
-  const note = document.createElement("p")
-  note.className = "mgp-auth-note"
-  note.textContent = "Por enquanto, tudo fica salvo só neste navegador."
-
-  const btn = document.createElement("button")
-  btn.type = "button"
-  btn.className = "mgp-btn-secondary mgp-auth-google"
-  btn.setAttribute("aria-disabled", "true")
-  btn.title = "O login com Google ainda não está disponível"
-  btn.textContent = "Conectar com Google (em breve)"
-  btn.addEventListener("click", (e) => e.preventDefault())
-
-  pop.append(title, text, note, btn)
   pop.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.preventDefault()
@@ -131,6 +227,10 @@ function onViewportChange() {
 function openPopover(trigger: HTMLElement) {
   const pop = getPopover()
   popoverTrigger = trigger
+  if (!signingIn) signInMessage = ""
+  renderPopover()
+  // Clicou em Entrar: já vai buscando o script do Google, para o login abrir sem demora
+  if (auth.status === "signed-out") auth.prepare()
   pop.hidden = false
   positionPopover(pop, trigger)
   trigger.setAttribute("aria-expanded", "true")
@@ -150,13 +250,40 @@ function closePopover(restoreFocus: boolean) {
   popoverTrigger = null
 }
 
-function syncAuthLabel() {
-  const auth = window.__mprjAuth
-  const signedIn = auth?.status === "signed-in" && !!auth.user
-  for (const label of document.querySelectorAll<HTMLElement>(".mgp-auth-label")) {
-    label.textContent = signedIn ? auth!.user!.name : "Entrar"
+/** Botão do cabeçalho: "Entrar" ou avatar + pontinho de estado da nuvem. */
+function syncAuthTrigger() {
+  const signedIn = auth.status === "signed-in" && !!auth.user
+  const stateText = syncStateLabel(auth.syncState)
+  for (const btn of document.querySelectorAll<HTMLElement>(".mgp-auth-trigger")) {
+    btn.classList.toggle("is-signed-in", signedIn)
+    const avatar = btn.querySelector<HTMLElement>(".mgp-auth-avatar")
+    const dot = btn.querySelector<HTMLElement>(".mgp-auth-dot")
+    const label = btn.querySelector<HTMLElement>(".mgp-auth-label")
+    if (label) label.textContent = "Entrar"
+    if (avatar) {
+      avatar.hidden = !signedIn
+      if (signedIn) fillAvatar(avatar, auth.user)
+      else {
+        avatar.replaceChildren()
+        delete avatar.dataset.avatarKey
+      }
+    }
+    if (dot) {
+      dot.hidden = !signedIn
+      dot.dataset.state = auth.syncState
+    }
+    const title = signedIn ? `${auth.user!.name} · ${stateText}` : "Entrar com sua conta"
+    btn.title = title
+    if (signedIn) btn.setAttribute("aria-label", `Conta: ${title}`)
+    else btn.removeAttribute("aria-label")
   }
 }
+
+// Uma vez por carregamento (o motor avisa por callback; não depende de nós do <body>)
+auth.onChange(() => {
+  syncAuthTrigger()
+  renderPopover()
+})
 
 // ---------- Ligação por página (SPA) ----------
 
@@ -165,7 +292,7 @@ document.addEventListener("nav", () => {
   if (isFilterOpen()) closeFilter(false)
   closePopover(false)
   syncFilterBadge()
-  syncAuthLabel()
+  syncAuthTrigger()
 
   const header = document.querySelector<HTMLElement>(".mgp-top-header")
   if (!header) return
@@ -192,17 +319,14 @@ document.addEventListener("nav", () => {
     if (pop && !pop.hidden) closePopover(true)
     else if (authBtn) openPopover(authBtn)
   }
-  const onAuthChange = () => syncAuthLabel()
 
   filterBtn?.addEventListener("click", onFilter)
   settingsBtn?.addEventListener("click", onSettings)
   authBtn?.addEventListener("click", onAuth)
-  document.addEventListener("mprj:auth-change", onAuthChange)
   window.addCleanup(() => {
     filterBtn?.removeEventListener("click", onFilter)
     settingsBtn?.removeEventListener("click", onSettings)
     authBtn?.removeEventListener("click", onAuth)
-    document.removeEventListener("mprj:auth-change", onAuthChange)
   })
 
   // Filtro Global do Acervo (FEAT-014): faixa, menu, página e índices

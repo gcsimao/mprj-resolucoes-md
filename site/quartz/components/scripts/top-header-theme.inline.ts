@@ -42,6 +42,10 @@ const switchTheme = () => {
   document.dispatchEvent(event)
 }
 
+// O tema também pode mudar por fora do botão (backup importado ou cópia da nuvem). Registrado
+// uma única vez no carregamento, fora do `nav`: não se duplica entre navegações do SPA.
+document.addEventListener("themechange", syncThemeButtons)
+
 document.addEventListener("nav", () => {
   // O micromorph recria o <body> (e o cabeçalho) a cada navegação: sincroniza já no nav.
   syncThemeButtons()

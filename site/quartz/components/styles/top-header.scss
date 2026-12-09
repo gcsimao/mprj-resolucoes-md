@@ -146,6 +146,108 @@
 
 .mgp-auth-trigger {
   border-color: var(--ds-line-warm-strong);
+
+  /* Conectado: o avatar toma o lugar do ícone e do rótulo "Entrar" */
+  &.is-signed-in {
+    width: 2.1rem;
+    padding: 0;
+    border-radius: 999px;
+
+    > svg,
+    > .mgp-auth-label {
+      display: none;
+    }
+  }
+}
+
+/* Avatar redondo (foto do Google ou iniciais). Também usado no popover e nas Configurações. */
+.mgp-auth-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background-color: var(--ds-brand-soft);
+  border: 1px solid var(--ds-brand-soft-bd);
+  color: var(--ds-brand);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    border-radius: 0;
+    object-fit: cover;
+  }
+
+  &--lg {
+    width: 2.4rem;
+    height: 2.4rem;
+    font-size: 0.88rem;
+  }
+}
+
+/* Pontinho de estado da nuvem. A cor nunca é o único sinal: o texto do estado vai junto
+   (title/aria-label no botão; rótulo ao lado no popover e nas Configurações). */
+.mgp-auth-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background-color: var(--ds-text-muted);
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  &[data-state="synced"] {
+    background-color: var(--ds-status-vigente-accent);
+  }
+
+  &[data-state="syncing"] {
+    background-color: var(--ds-petroleo);
+    animation: mgp-auth-dot-pulse 1.1s ease-in-out infinite;
+  }
+
+  &[data-state="pending"] {
+    background-color: var(--ds-status-alterada-accent);
+  }
+
+  &[data-state="error"] {
+    background-color: var(--ds-status-revogada-accent);
+  }
+}
+
+.mgp-auth-trigger > .mgp-auth-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  box-sizing: content-box;
+  border: 2px solid var(--ds-surface);
+}
+
+@keyframes mgp-auth-dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mgp-auth-dot[data-state="syncing"] {
+    animation: none;
+  }
 }
 
 .mgp-header-badge {
@@ -260,6 +362,82 @@
 
   .mgp-auth-google {
     width: 100%;
+  }
+
+  .mgp-auth-status-msg {
+    margin: 0.6rem 0 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--ds-error-tx);
+
+    &[hidden] {
+      display: none !important;
+    }
+  }
+
+  /* --- Conectado --- */
+  .mgp-auth-account {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.7rem;
+  }
+
+  .mgp-auth-who {
+    min-width: 0;
+
+    .mgp-auth-title {
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .mgp-auth-email {
+    margin: 0.1rem 0 0;
+    font-size: 0.78rem;
+    color: var(--ds-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mgp-auth-sync {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.45rem;
+    margin: 0 0 0.6rem;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--ds-line-warm);
+    border-radius: var(--ds-radius-control);
+    background-color: var(--ds-surface-2);
+    font-size: 0.8rem;
+    line-height: 1.4;
+  }
+
+  .mgp-auth-sync-label {
+    font-weight: 600;
+    color: var(--ds-text);
+  }
+
+  .mgp-auth-sync-when {
+    flex-basis: 100%;
+    font-size: 0.74rem;
+    color: var(--ds-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mgp-auth-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .mgp-auth-signout {
+    margin-left: auto;
   }
 }
 

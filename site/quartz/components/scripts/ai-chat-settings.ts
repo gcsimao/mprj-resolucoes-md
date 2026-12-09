@@ -1,10 +1,15 @@
-// Modal de Configurações do Assistente IA (aba "API / Conexão"; preparada para novas abas).
-// Abre/fecha, prende o foco (Tab), fecha por Esc / clique na película e devolve o foco a quem abriu.
+// Modal de Configurações (abas "API / Conexão" e "Conta e Dados").
+// Abre/fecha, troca de aba (clique, setas, Home/End), prende o foco (Tab), fecha por Esc / clique
+// na película e devolve o foco a quem abriu.
+// Aba nova = <button role="tab" id="ai-settings-tab-NOME"> + <div role="tabpanel" id="ai-settings-panel-NOME">.
+// Botões do rodapé que só valem numa aba levam data-settings-tab="NOME".
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
 export interface SettingsModal {
-  open(trigger?: HTMLElement | null): void
+  /** `tab` = nome da aba a mostrar ("api", "conta"); sem ele abre na primeira. */
+  open(trigger?: HTMLElement | null, tab?: string | null): void
+  selectTab(name: string, focus?: boolean): void
   close(): void
   isOpen(): boolean
 }
@@ -26,8 +31,47 @@ export function createSettingsModal(backdropEl: HTMLElement, on: OnFn): Settings
     )
   }
 
-  function open(trigger?: HTMLElement | null) {
+  // ---------- Abas ----------
+  const TAB_PREFIX = "ai-settings-tab-"
+  const tabs = Array.from(backdropEl.querySelectorAll<HTMLElement>('[role="tab"]'))
+  const tabName = (tab: HTMLElement) => tab.id.replace(TAB_PREFIX, "")
+
+  function selectTab(name: string, focus = false) {
+    const target = tabs.find((t) => tabName(t) === name) ?? tabs[0]
+    if (!target) return
+    const active = tabName(target)
+    for (const tab of tabs) {
+      const selected = tab === target
+      tab.setAttribute("aria-selected", selected ? "true" : "false")
+      tab.tabIndex = selected ? 0 : -1
+      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "")
+      if (panel) panel.hidden = !selected
+    }
+    backdropEl.querySelectorAll<HTMLElement>("[data-settings-tab]").forEach((node) => {
+      node.hidden = node.dataset.settingsTab !== active
+    })
+    backdropEl.dataset.activeTab = active
+    if (focus) target.focus({ preventScroll: true })
+  }
+
+  tabs.forEach((tab, index) => {
+    on(tab, "click", () => selectTab(tabName(tab)))
+    on(tab, "keydown", (e: Event) => {
+      const key = (e as KeyboardEvent).key
+      let next = -1
+      if (key === "ArrowRight") next = (index + 1) % tabs.length
+      else if (key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length
+      else if (key === "Home") next = 0
+      else if (key === "End") next = tabs.length - 1
+      if (next < 0) return
+      e.preventDefault()
+      selectTab(tabName(tabs[next]), true)
+    })
+  })
+
+  function open(trigger?: HTMLElement | null, tab?: string | null) {
     returnFocusTo = trigger ?? (document.activeElement as HTMLElement | null)
+    selectTab(tab ?? (tabs[0] ? tabName(tabs[0]) : ""))
     backdropEl.hidden = false
     document.body.classList.add("ai-settings-open")
     const target = initialFocus ?? visibleFocusables()[0]
@@ -90,5 +134,5 @@ export function createSettingsModal(backdropEl: HTMLElement, on: OnFn): Settings
     document.body.classList.remove("ai-settings-open")
   })
 
-  return { open, close, isOpen }
+  return { open, close, isOpen, selectTab }
 }

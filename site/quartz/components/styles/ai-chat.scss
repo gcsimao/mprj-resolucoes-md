@@ -1239,6 +1239,143 @@
   }
 }
 
+/* A modal troca de aba com o atributo hidden: vale também para botões (inline-flex) e painéis */
+.ai-settings-modal [hidden] {
+  display: none !important;
+}
+
+/* --- Aba "Conta e Dados" --- */
+.ai-account {
+  .ai-account-heading {
+    margin: 0;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--ds-text);
+
+    &:not(:first-child) {
+      margin-top: 0.5rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--ds-line-warm);
+    }
+  }
+
+  .ai-account-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .ai-account-text {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--ds-text-2);
+  }
+
+  .ai-account-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .ai-account-who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ai-account-name {
+    font-size: 0.9rem;
+    color: var(--ds-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ai-account-email {
+    font-size: 0.78rem;
+    color: var(--ds-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ai-account-sync {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.45rem;
+    margin: 0;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--ds-line-warm);
+    border-radius: var(--ds-radius-control);
+    background-color: var(--ds-surface);
+    font-size: 0.8rem;
+    line-height: 1.4;
+  }
+
+  .ai-account-sync-label {
+    font-weight: 600;
+    color: var(--ds-text);
+  }
+
+  .ai-account-sync-when {
+    font-size: 0.74rem;
+    color: var(--ds-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ai-account-msg {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--ds-text-muted);
+  }
+
+  .ai-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  /* Botão que depende de algo (login não configurado, sincronização em curso): esmaecido de verdade */
+  button[aria-disabled="true"] {
+    opacity: 0.52;
+    cursor: not-allowed;
+  }
+
+  .ai-account-cloud {
+    margin-top: 0.5rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--ds-line-warm);
+  }
+
+  .ai-account-confirm {
+    padding: 0.6rem 0.7rem;
+    border: 1px solid var(--ds-line-warm-strong);
+    border-radius: var(--ds-radius-control);
+    background-color: var(--ds-surface);
+  }
+
+  .ai-account-confirm-text {
+    margin: 0 0 0.55rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--ds-text);
+  }
+
+  .ai-account-confirm-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+
+    .ai-account-destructive {
+      margin-right: auto;
+    }
+  }
+}
+
 /* =========================================================
    Painel lateral que empurra a página (desktop ≥ 1024px), redimensionável
    As classes ficam no <html>: a navegação SPA (micromorph) reescreve o <body> e as apagaria a cada clique.

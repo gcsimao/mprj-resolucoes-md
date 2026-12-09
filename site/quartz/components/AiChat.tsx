@@ -253,7 +253,7 @@ export default (() => {
             aria-labelledby="ai-settings-title"
           >
             <header class="ai-settings-header">
-              <h2 id="ai-settings-title">Configurações do Assistente</h2>
+              <h2 id="ai-settings-title">Configurações</h2>
               <button
                 type="button"
                 class="ai-chat-icon-btn ai-icon-ghost"
@@ -275,6 +275,17 @@ export default (() => {
                 tabIndex={0}
               >
                 API / Conexão
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="ai-settings-tab-conta"
+                class="ai-settings-tab"
+                aria-selected="false"
+                aria-controls="ai-settings-panel-conta"
+                tabIndex={-1}
+              >
+                Conta e Dados
               </button>
             </div>
 
@@ -376,14 +387,61 @@ export default (() => {
               </section>
             </div>
 
+            <div
+              id="ai-settings-panel-conta"
+              class="ai-settings-body"
+              role="tabpanel"
+              aria-labelledby="ai-settings-tab-conta"
+              hidden
+            >
+              <section class="ai-settings-fields ai-account">
+                <h3 class="ai-account-heading">Conta Google</h3>
+                {/* Preenchido por account-settings.ts conforme a sessão (Entrar ou dados da conta) */}
+                <div id="ai-account-box" class="ai-account-box"></div>
+                <p class="ai-privacy-note">
+                  Seus dados ficam salvos em uma pasta oculta do seu próprio Google Drive. Este site não mantém banco de dados nem tem acesso às suas anotações, e sua chave de API do Assistente IA nunca é sincronizada.
+                </p>
+
+                <h3 class="ai-account-heading">Backup</h3>
+                <p class="ai-account-text">
+                  Guarde uma cópia das suas preferências em um arquivo, ou traga de volta um backup anterior. Funciona com ou sem login.
+                </p>
+                <div class="ai-account-actions">
+                  <button type="button" id="ai-data-export" class="ai-btn-secondary">
+                    Exportar backup (.json)
+                  </button>
+                  <button type="button" id="ai-data-import" class="ai-btn-secondary">
+                    Importar backup (.json)
+                  </button>
+                  <input
+                    id="ai-data-file"
+                    type="file"
+                    accept=".json,application/json"
+                    class="ai-account-file"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    hidden
+                  />
+                </div>
+                <div id="ai-data-result" class="ai-test-result" role="status" aria-live="polite" hidden></div>
+
+                <div id="ai-account-cloud" class="ai-account-cloud" hidden></div>
+              </section>
+            </div>
+
             <footer class="ai-settings-footer">
-              <button type="button" id="ai-forget-btn" class="ai-btn-danger ai-footer-destructive">
+              <button
+                type="button"
+                id="ai-forget-btn"
+                class="ai-btn-danger ai-footer-destructive"
+                data-settings-tab="api"
+              >
                 Esquecer chave
               </button>
               <button type="button" class="ai-btn-secondary" data-modal-close data-modal-initial-focus>
                 Fechar
               </button>
-              <button type="button" id="ai-test-btn" class="ai-btn-primary">
+              <button type="button" id="ai-test-btn" class="ai-btn-primary" data-settings-tab="api">
                 Testar conexão
               </button>
             </footer>

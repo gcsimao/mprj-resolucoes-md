@@ -123,6 +123,9 @@ export default (() => {
             >
               <UserIcon />
               <span class="mgp-header-btn-label mgp-auth-label">Entrar</span>
+              {/* Conectado: o script troca o ícone/rótulo pelo avatar + pontinho de estado da nuvem */}
+              <span class="mgp-auth-avatar" aria-hidden="true" hidden></span>
+              <span class="mgp-auth-dot" aria-hidden="true" hidden></span>
             </button>
           </div>
         </div>

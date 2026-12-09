@@ -1,4 +1,5 @@
 import { createSettingsModal } from "./ai-chat-settings"
+import { setupAccountSettings } from "./account-settings"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 import { normalizeSlug } from "./acervo-filter"
 import { loadSharedAiIndex } from "./ai-index-cache"
@@ -983,9 +984,10 @@ function initAiChat() {
   })
 
   const settings = settingsBackdrop ? createSettingsModal(settingsBackdrop, on) : null
-  function openSettings(trigger?: HTMLElement | null) {
-    settings?.open(trigger ?? null)
+  function openSettings(trigger?: HTMLElement | null, tab?: string | null) {
+    settings?.open(trigger ?? null, tab ?? null)
   }
+  if (settingsBackdrop) setupAccountSettings(settingsBackdrop, on)
 
   // ---------- Conversas ----------
   const activeChat = () => getActiveChat(store)
@@ -1650,8 +1652,8 @@ function initAiChat() {
   on(statusPill, "click", () => openSettings(statusPill))
   // Botão de Configurações do cabeçalho global (FEAT-013): mesma modal, foco volta a quem abriu
   on(document as unknown as EventTarget, "mprj:open-settings", (e: Event) => {
-    const trigger = (e as CustomEvent<{ trigger?: HTMLElement | null }>).detail?.trigger ?? null
-    openSettings(trigger)
+    const detail = (e as CustomEvent<{ trigger?: HTMLElement | null; tab?: string | null }>).detail
+    openSettings(detail?.trigger ?? null, detail?.tab ?? null)
   })
   on(stopBtn, "click", () => {
     currentAbort?.abort()
