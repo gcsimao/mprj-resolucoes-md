@@ -1566,40 +1566,127 @@ article .table-container {
 /* Resumo por ano recolhível das páginas-raiz (resolucoes/, conjuntas/, cnmp/): nasce fechado,
    a listagem corrida de atos vem logo abaixo. */
 article details.mgp-year-summary {
-  border: 1px solid var(--ds-line-warm);
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-line-warm-strong);
+  border-left: 3.5px solid var(--ds-brand);
   border-radius: var(--ds-radius-box);
-  background-color: var(--ds-surface);
+  overflow: hidden;
   margin: 1rem 0 1.25rem;
 
   > summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.7rem 0.95rem;
     cursor: pointer;
-    padding: 0.55rem 0.85rem;
-    font-weight: 600;
-    font-size: 0.9rem;
-    color: var(--ds-text-label);
-    border-radius: var(--ds-radius-box);
     user-select: none;
+    font-size: 0.92rem;
+    line-height: 1.4;
+    transition: background-color 0.15s ease;
 
-    &:hover {
-      background-color: var(--ds-surface-2);
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:hover,
+    &:focus-visible {
+      background-color: var(--ds-brand-soft);
+
+      .mgp-year-summary-action {
+        border-color: var(--ds-brand);
+      }
     }
 
     &:focus-visible {
       outline: 1px solid var(--ds-brand);
+      outline-offset: -1px;
       box-shadow: var(--ds-focus-halo);
     }
   }
 
-  &[open] > summary {
-    border-bottom: 1px solid var(--ds-line-warm);
-    border-radius: var(--ds-radius-box) var(--ds-radius-box) 0 0;
+  .mgp-year-summary-label {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    min-width: 0;
   }
 
-  /* A tabela dentro do bloco não repete a moldura */
+  .mgp-year-summary-icon {
+    flex-shrink: 0;
+    color: var(--ds-brand);
+  }
+
+  .mgp-year-summary-title {
+    color: var(--ds-text);
+    font-weight: 600;
+  }
+
+  .mgp-year-summary-meta {
+    color: var(--ds-text-muted);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mgp-year-summary-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    background-color: var(--ds-surface);
+    border: 1px solid var(--ds-line-warm);
+    color: var(--ds-brand);
+    font-size: 0.82rem;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: border-color 0.15s ease;
+  }
+
+  .mgp-year-summary-cta--open {
+    display: none;
+  }
+
+  .mgp-year-summary-chevron {
+    flex-shrink: 0;
+    transition: transform 0.2s ease;
+  }
+
+  &[open] {
+    > summary {
+      border-bottom: 1px solid var(--ds-line-warm);
+    }
+
+    .mgp-year-summary-cta--closed {
+      display: none;
+    }
+
+    .mgp-year-summary-cta--open {
+      display: inline;
+    }
+
+    .mgp-year-summary-chevron {
+      transform: rotate(180deg);
+    }
+  }
+
+  /* A tabela de anos fica num fundo limpo dentro do card, sem repetir a moldura */
   > .table-container {
     border: 0;
     border-radius: 0;
     margin: 0;
+    background-color: var(--ds-surface);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    > summary,
+    .mgp-year-summary-action,
+    .mgp-year-summary-chevron {
+      transition: none;
+    }
   }
 }
 

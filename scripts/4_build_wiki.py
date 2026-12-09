@@ -1526,12 +1526,36 @@ def generate_collection_year_indexes(
     num_years = [int(y) for y in sorted_years if y.isdigit()]
     span = f"{min(num_years)}–{max(num_years)} · " if num_years else ""
     n_anos = len(sorted_years)
-    summary_label = f"Resumo por ano ({span}{n_anos} {'ano' if n_anos == 1 else 'anos'})"
+    summary_meta = f"({span}{n_anos} {'ano' if n_anos == 1 else 'anos'})"
+    # <summary> numa linha só: dentro do bloco HTML do <details>, quebra de linha viraria parágrafo.
+    # Ícones SVG outline com stroke="currentColor" (a cor vem dos tokens no custom.scss).
+    icon_table = (
+        '<svg class="mgp-year-summary-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" '
+        'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>'
+        '<line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>'
+    )
+    icon_chevron = (
+        '<svg class="mgp-year-summary-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" '
+        'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<polyline points="6 9 12 15 18 9"/></svg>'
+    )
+    summary_html = (
+        "<summary>"
+        f'<span class="mgp-year-summary-label">{icon_table}'
+        '<span class="mgp-year-summary-title">Resumo por ano</span> '
+        f'<span class="mgp-year-summary-meta">{summary_meta}</span></span>'
+        '<span class="mgp-year-summary-action">'
+        '<span class="mgp-year-summary-cta mgp-year-summary-cta--closed">Expandir tabela</span>'
+        '<span class="mgp-year-summary-cta mgp-year-summary-cta--open">Recolher</span>'
+        f"{icon_chevron}</span>"
+        "</summary>"
+    )
     overview_lines = [
         intro,
         "",
         '<details class="mgp-year-summary">',
-        f"<summary>{summary_label}</summary>",
+        summary_html,
         "",
         "| Ano | Total | Vigentes | Alteradas | Exauridas | Revogadas |",
         "|---|---:|---:|---:|---:|---:|",
