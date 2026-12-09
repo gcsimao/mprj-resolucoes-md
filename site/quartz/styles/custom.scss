@@ -499,6 +499,37 @@ body {
   }
 }
 
+/* Aviso discreto no pé da barra lateral esquerda (SidebarDisclaimer). margin-top: auto o assenta no
+   pé da coluna sem tirar espaço do Explorer (que encolhe e rola por dentro). */
+.page > #quartz-body > .sidebar.left > .mgp-sidebar-disclaimer {
+  flex-shrink: 0;
+  margin: auto 0 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--ds-line-warm);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Some no modo compacto do Assistente (a busca Ctrl+K segue no .flex-component), no mobile
+   (a barra vira faixa horizontal) e na impressão */
+html.ai-compact-left .page > #quartz-body > .sidebar.left > .mgp-sidebar-disclaimer {
+  display: none !important;
+}
+
+@media all and (max-width: 800px) {
+  .page > #quartz-body > .sidebar.left > .mgp-sidebar-disclaimer {
+    display: none;
+  }
+}
+
+@media print {
+  .mgp-sidebar-disclaimer {
+    display: none !important;
+  }
+}
+
 .page > #quartz-body > .sidebar {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;

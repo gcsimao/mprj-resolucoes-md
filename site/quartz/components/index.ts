@@ -27,6 +27,7 @@ import AiChat from "./AiChat"
 import CleanViewToggle from "./CleanViewToggle"
 import PageFind from "./PageFind"
 import TopHeader from "./TopHeader"
+import SidebarDisclaimer from "./SidebarDisclaimer"
 
 export {
   ArticleTitle,
@@ -58,4 +59,5 @@ export {
   CleanViewToggle,
   PageFind,
   TopHeader,
+  SidebarDisclaimer,
 }

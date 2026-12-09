@@ -137,6 +137,7 @@ export const defaultContentPageLayout: PageLayout = {
       sortFn: explorerSortFn,
       mapFn: explorerMapFn,
     }),
+    Component.SidebarDisclaimer(),
   ],
   right: [
     Component.ConditionalRender({
@@ -209,6 +210,7 @@ export const defaultListPageLayout: PageLayout = {
       sortFn: explorerSortFn,
       mapFn: explorerMapFn,
     }),
+    Component.SidebarDisclaimer(),
   ],
   // "Nesta página" nas páginas de pasta (ex.: areas/<area>/index): o TOC só aparece quando a
   // página tem seções (##); índices de ano/tag sem seções seguem com a coluna direita vazia.
