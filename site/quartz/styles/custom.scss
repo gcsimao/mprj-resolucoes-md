@@ -1364,9 +1364,14 @@ a.internal.tag-link[href*="/tags/assunto/"] {
 
 /* Botão "Voltar ao topo" do menu do acervo (explorer.inline.ts): ancorado no canto inferior direito
    da área visível do Explorer, que não rola (quem rola é a lista interna). Só aparece com a lista
-   rolada além de 200 px (.is-visible). */
-.sidebar.left .explorer {
-  position: relative;
+   rolada além de 200 px (.is-visible).
+   Só acima de 800px: no celular o .explorer é uma caixinha de 34×32px com overflow: hidden, e
+   torná-lo "position: relative" prende nele o menu de tela cheia (.explorer-content é absolute),
+   que abre recortado e invisível. No celular o botão usa position: fixed (bloco abaixo). */
+@media all and (min-width: 801px) {
+  .sidebar.left .explorer {
+    position: relative;
+  }
 }
 
 .mgp-explorer-top-fab {
