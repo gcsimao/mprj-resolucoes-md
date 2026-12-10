@@ -10,6 +10,7 @@ import {
   parseUserData,
   serializeUserData,
 } from "./user-data-store"
+import { isSearchTelemetryEnabled, setSearchTelemetryEnabled } from "./telemetry"
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
@@ -267,6 +268,14 @@ export function setupAccountSettings(root: HTMLElement, on: OnFn) {
         )
       })
       .catch(() => finish("Não foi possível ler o arquivo.", false))
+  })
+
+  // ---------- Privacidade e Telemetria (opt-out da contagem anônima da busca) ----------
+
+  const telemetryToggle = root.querySelector<HTMLInputElement>("#ai-search-telemetry")
+  if (telemetryToggle) telemetryToggle.checked = isSearchTelemetryEnabled()
+  on(telemetryToggle, "change", () => {
+    if (telemetryToggle) setSearchTelemetryEnabled(telemetryToggle.checked)
   })
 
   on(document as unknown as EventTarget, AUTH_EVENT, () => renderAccount())

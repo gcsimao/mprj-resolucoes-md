@@ -27,6 +27,7 @@ import {
   stripThousandsDots,
 } from "./search-normalize"
 import { applySearchJump, saveSearchJump } from "./search-jump-apply"
+import { createSearchTelemetry, isSearchTelemetryEnabled, sendTelemetry } from "./telemetry"
 
 interface Item {
   id: number
@@ -389,6 +390,15 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   let searchTrackTimer: number | undefined = undefined
   let lastTrackedQuery = ""
 
+  // FEAT-007: contagem anônima dos termos (só termo sanitizado + zeroResults; opt-out em Conta e Dados)
+  const searchTelemetry = createSearchTelemetry({
+    send: sendTelemetry,
+    isEnabled: isSearchTelemetryEnabled,
+    setTimer: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimer: (id) => window.clearTimeout(id),
+  })
+  window.addCleanup(() => searchTelemetry.reset())
+
   function scheduleSearchTrack(rawTerm: string, resultCount: number) {
     if (searchTrackTimer !== undefined) {
       window.clearTimeout(searchTrackTimer)
@@ -421,6 +431,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       window.clearTimeout(searchTrackTimer)
       searchTrackTimer = undefined
     }
+    searchTelemetry.reset()
     container.classList.remove("active")
     fromPortal()
     searchBar.value = "" // clear the input when we dismiss the search
@@ -437,6 +448,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   function showSearch(searchTypeNew: SearchType) {
     searchType = searchTypeNew
+    searchTelemetry.reset()
     if (sidebar) sidebar.style.zIndex = "1"
     syncFilterUi()
     toPortal()
@@ -477,6 +489,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     // If search is active, then we will render the first result and display accordingly
     if (!container.classList.contains("active")) return
     if (e.key === "Enter" && !e.isComposing) {
+      searchTelemetry.flush() // registra já o termo (também quando não há resultado)
       // Navigate to focused or currently highlighted result, otherwise first result
       const candidate = results.contains(document.activeElement)
         ? (document.activeElement as HTMLInputElement)
@@ -581,6 +594,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       if (searchType === "basic") {
         saveSearchJump({ slug, query: currentSearchTerm, preview: previewSlug === slug ? preview : null })
       }
+      searchTelemetry.flush()
       hideSearch()
     }
 
@@ -647,6 +661,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     }
 
     scheduleSearchTrack(currentSearchTerm, total)
+    searchTelemetry.schedule(currentSearchTerm, total === 0)
 
     if (finalResults.length === 0 && preview) {
       // no results, clear previous preview
@@ -716,6 +731,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         saveSearchJump({ slug, query: currentSearchTerm, preview: previewEl, clicked: target, clickY: ev.clientY })
       }
       const url = resolveUrl(slug)
+      searchTelemetry.flush()
       hideSearch()
       window.spaNavigate(url)
     }

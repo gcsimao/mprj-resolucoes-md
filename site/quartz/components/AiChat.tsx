@@ -465,6 +465,16 @@ export default (() => {
                 <div id="ai-data-result" class="ai-test-result" role="status" aria-live="polite" hidden></div>
 
                 <div id="ai-account-cloud" class="ai-account-cloud" hidden></div>
+
+                <h3 class="ai-account-heading">Privacidade e Telemetria</h3>
+                {/* Sincronizado por account-settings.ts com isSearchTelemetryEnabled() */}
+                <label class="ai-checkbox-row">
+                  <input type="checkbox" id="ai-search-telemetry" checked />
+                  <span>Enviar estatísticas anônimas de busca</span>
+                </label>
+                <p class="ai-privacy-note">
+                  Para melhorar a busca e o acervo, registramos os termos pesquisados no Ctrl+K de forma anônima e agregada (apenas contagem mensal), sem IP, login ou qualquer dado pessoal.
+                </p>
               </section>
             </div>
 

@@ -2758,8 +2758,12 @@ ${outline}`)
     void runTurn()
   })
 
-  /** Aplica a nova avaliação; só grava/envia quando o estado muda de fato (1 entrada por messageId). */
-  function applyFeedback(msg: ChatMessage, next: ChatMessage["feedback"] | null) {
+  /**
+   * Aplica a nova avaliação. A marca 👍/👎 fica na própria mensagem (persist), não no envio.
+   * Envia só quando o estado muda, salvo `force` (formulário do 👎: sempre reenvia; o Code.gs faz
+   * upsert pelo mesmo messageId, então não duplica linha).
+   */
+  function applyFeedback(msg: ChatMessage, next: ChatMessage["feedback"] | null, force = false) {
     const prev = msg.feedback ?? null
     const same =
       (prev?.rating ?? null) === (next?.rating ?? null) &&
@@ -2770,8 +2774,8 @@ ${outline}`)
     msg.messageId ??= newMessageId() // respostas antigas (sem id) ganham um na primeira avaliação
     persist()
     renderMessages()
-    if (same) return
-    void submitFeedback(
+    if (same && !force) return
+    submitFeedback(
       buildFeedbackPayload(msg.messageId, msg.meta, next?.rating ?? null, next?.reason, next?.comment),
     )
   }
@@ -2837,7 +2841,7 @@ ${outline}`)
       const msg = history[index]
       if (!msg || msg.role !== "assistant") return
       feedbackFormIndex = null
-      applyFeedback(msg, { rating: "down", reason, comment: comment.trim().slice(0, 1000) })
+      applyFeedback(msg, { rating: "down", reason, comment: comment.trim().slice(0, 1000) }, true)
     },
     onFeedbackCancel() {
       feedbackFormIndex = null
