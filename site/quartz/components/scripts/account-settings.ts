@@ -3,7 +3,13 @@
 // e o store local. A chave de API do Assistente IA nunca entra no backup (ver user-data-store.ts).
 import { AUTH_EVENT, formatSyncTime, syncStateLabel } from "./account-types"
 import { fillAvatar, makeEl as el, signInErrorText } from "./account-ui"
-import { browserUserDataStore, exportFileName, parseUserData, serializeUserData } from "./user-data-store"
+import {
+  browserUserDataStore,
+  exportFileName,
+  mergeUserData,
+  parseUserData,
+  serializeUserData,
+} from "./user-data-store"
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
@@ -249,10 +255,16 @@ export function setupAccountSettings(root: HTMLElement, on: OnFn) {
           finish("Este arquivo não é um backup válido desta wiki (esperado: versão 1).", false)
           return
         }
-        // touch: carimba agora, para o backup prevalecer sobre a nuvem; o evento agenda o envio
-        store.replace(data, { source: "import", touch: true })
+        // Junta com o que já existe (item mais recente vence; o que foi apagado depois do backup
+        // continua apagado). touch: carimba agora; o evento agenda o envio à nuvem.
+        store.replace(mergeUserData(store.get(), data), { source: "import", touch: true })
         const synced = window.__mprjAuth?.status === "signed-in"
-        finish(synced ? "Backup importado. A cópia na nuvem será atualizada." : "Backup importado.", true)
+        finish(
+          synced
+            ? "Backup importado e juntado aos seus dados. A cópia na nuvem será atualizada."
+            : "Backup importado e juntado aos seus dados.",
+          true,
+        )
       })
       .catch(() => finish("Não foi possível ler o arquivo.", false))
   })

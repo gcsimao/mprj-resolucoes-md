@@ -24,6 +24,7 @@ import Comments from "./Comments"
 import Flex from "./Flex"
 import ConditionalRender from "./ConditionalRender"
 import AiChat from "./AiChat"
+import ReadingToolbar from "./ReadingToolbar"
 import CleanViewToggle from "./CleanViewToggle"
 import PageFind from "./PageFind"
 import TopHeader from "./TopHeader"
@@ -56,6 +57,7 @@ export {
   Flex,
   ConditionalRender,
   AiChat,
+  ReadingToolbar,
   CleanViewToggle,
   PageFind,
   TopHeader,

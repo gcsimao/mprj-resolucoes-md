@@ -1,5 +1,7 @@
-// Dados pessoais da wiki (schema v1, local-first): preferências e, no futuro, favoritos,
-// marca-texto e notas. Lógica pura (sem DOM), testada em user-data-store.test.ts.
+// Dados pessoais da wiki (schema v1, local-first): preferências, marca-texto (highlights), notas
+// e, no futuro, favoritos. Lógica pura (sem DOM), testada em user-data-store.test.ts.
+// Exclusão de item de lista = "tombstone" (o item fica só com id/slug/datas + deletedAt), para
+// que um grifo apagado num computador não ressuscite ao sincronizar com outro.
 // A chave de API do Assistente IA NUNCA passa por aqui: o saneamento só copia campos conhecidos.
 
 export const USER_DATA_KEY = "mprj_user_data_v1"
@@ -16,6 +18,36 @@ export interface UserItem {
   id: string
   updatedAt?: string
   [field: string]: UserItemValue | undefined
+}
+
+export type HighlightColor = "yellow" | "green" | "blue"
+export const HIGHLIGHT_COLORS: readonly HighlightColor[] = ["yellow", "green", "blue"]
+
+/** Grifo: ancorado pelo próprio texto (quote) + vizinhança (prefix/suffix), nunca por posição. */
+export interface HighlightItem extends UserItem {
+  slug: string
+  normTitle: string
+  quote: string
+  prefix: string
+  suffix: string
+  articleId?: string
+  color: HighlightColor
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string
+}
+
+/** Nota pessoal; nesta entrega sempre ligada a um grifo por highlightId. */
+export interface NoteItem extends UserItem {
+  slug: string
+  normTitle: string
+  highlightId?: string
+  articleId?: string
+  quote?: string
+  text: string
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string
 }
 
 export interface UserPreferences {
@@ -36,6 +68,10 @@ const LIST_FIELDS = ["bookmarks", "highlights", "notes"] as const
 const MAX_ITEMS = 5000
 const MAX_TEXT = 20000
 const MAX_FIELDS = 40
+const MAX_QUOTE = 4000
+const MAX_CONTEXT = 64
+/** Tombstones mais velhos que isto são expurgados ao juntar (ver ADR-013). */
+export const TOMBSTONE_TTL_MS = 180 * 24 * 60 * 60 * 1000
 // Defesa extra: nada com cara de credencial entra num item, venha de onde vier.
 const FORBIDDEN_FIELD = /api.?key|token|secret|password|senha|credential/i
 
@@ -68,7 +104,7 @@ function cleanItem(raw: unknown): UserItem | null {
   for (const [field, value] of Object.entries(raw)) {
     if (field === "id" || field === "__proto__" || field === "constructor") continue
     if (FORBIDDEN_FIELD.test(field) || count >= MAX_FIELDS) continue
-    if (field === "updatedAt" || field === "createdAt") {
+    if (field === "updatedAt" || field === "createdAt" || field === "deletedAt") {
       const iso = cleanIso(value)
       if (iso) item[field] = iso
     } else if (typeof value === "string") {
@@ -87,14 +123,117 @@ function cleanItem(raw: unknown): UserItem | null {
   return item
 }
 
-function cleanList(raw: unknown): UserItem[] {
+const str = (v: UserItemValue | undefined, max: number): string =>
+  typeof v === "string" ? v.slice(0, max) : ""
+
+export function isDeleted(item: UserItem): boolean {
+  return typeof item.deletedAt === "string" && item.deletedAt !== ""
+}
+
+/** Carimbo que decide quem vence no merge: a última alteração (ou a exclusão, se for mais nova). */
+function stampOf(item: UserItem): number {
+  return Math.max(timeOf(item.updatedAt), timeOf(item.deletedAt))
+}
+
+/** Tombstone normalizado: só identificação e datas (o conteúdo apagado não fica guardado). */
+function cleanTombstone(item: UserItem): UserItem {
+  const deletedAt = str(item.deletedAt, 40)
+  const out: UserItem = { id: item.id, updatedAt: str(item.updatedAt, 40) || deletedAt, deletedAt }
+  const slug = str(item.slug, 300)
+  if (slug) out.slug = slug
+  const createdAt = str(item.createdAt, 40)
+  if (createdAt) out.createdAt = createdAt
+  return out
+}
+
+function copyDates(from: UserItem, to: UserItem) {
+  const createdAt = str(from.createdAt, 40)
+  const updatedAt = str(from.updatedAt, 40)
+  if (createdAt) to.createdAt = createdAt
+  if (updatedAt) to.updatedAt = updatedAt
+}
+
+/** Grifo: lista de campos permitidos por nome. Tombstone sobrevive mesmo sem quote/cor. */
+function cleanHighlight(item: UserItem): UserItem | null {
+  if (isDeleted(item)) return cleanTombstone(item)
+  const slug = str(item.slug, 300).trim()
+  const quote = str(item.quote, MAX_QUOTE)
+  if (!slug || !quote.trim()) return null
+  const color = HIGHLIGHT_COLORS.includes(item.color as HighlightColor) ? (item.color as HighlightColor) : "yellow"
+  const out: UserItem = {
+    id: item.id,
+    slug,
+    normTitle: str(item.normTitle, 300),
+    quote,
+    prefix: str(item.prefix, MAX_CONTEXT),
+    suffix: str(item.suffix, MAX_CONTEXT),
+    color,
+  }
+  const articleId = str(item.articleId, 80)
+  if (articleId) out.articleId = articleId
+  copyDates(item, out)
+  return out
+}
+
+/** Nota: lista de campos permitidos por nome. Sem texto e sem deletedAt, não é nota. */
+function cleanNote(item: UserItem): UserItem | null {
+  if (isDeleted(item)) return cleanTombstone(item)
+  const text = str(item.text, MAX_TEXT)
+  if (!text.trim()) return null
+  const out: UserItem = { id: item.id }
+  const optional: [string, number][] = [
+    ["slug", 300],
+    ["normTitle", 300],
+    ["highlightId", 200],
+    ["articleId", 80],
+    ["quote", MAX_QUOTE],
+  ]
+  for (const [field, max] of optional) {
+    const value = str(item[field], max)
+    if (value) out[field] = value
+  }
+  out.text = text
+  copyDates(item, out)
+  return out
+}
+
+type ListField = (typeof LIST_FIELDS)[number]
+
+const ITEM_CLEANERS: Record<ListField, (item: UserItem) => UserItem | null> = {
+  bookmarks: (item) => item,
+  highlights: cleanHighlight,
+  notes: cleanNote,
+}
+
+/** Mesmo id: vence o carimbo maior; no empate vence a exclusão e, depois, o que veio por último. */
+function newerOf(current: UserItem, incoming: UserItem, incomingWinsTie: boolean): UserItem {
+  const a = stampOf(current)
+  const b = stampOf(incoming)
+  if (b !== a) return b > a ? incoming : current
+  if (isDeleted(current) !== isDeleted(incoming)) return isDeleted(incoming) ? incoming : current
+  return incomingWinsTie ? incoming : current
+}
+
+/** Teto de itens: saem primeiro os tombstones mais antigos; itens vivos só em último caso. */
+function capItems(items: UserItem[]): UserItem[] {
+  if (items.length <= MAX_ITEMS) return items
+  const dead = items.filter(isDeleted).sort((x, y) => stampOf(y) - stampOf(x))
+  const live = items.filter((i) => !isDeleted(i))
+  const keepDead = new Set(dead.slice(0, Math.max(0, MAX_ITEMS - live.length)))
+  return items.filter((i) => !isDeleted(i) || keepDead.has(i)).slice(0, MAX_ITEMS)
+}
+
+function cleanList(raw: unknown, field: ListField): UserItem[] {
   if (!Array.isArray(raw)) return []
   const byId = new Map<string, UserItem>()
-  for (const entry of raw.slice(0, MAX_ITEMS)) {
-    const item = cleanItem(entry)
-    if (item) byId.set(item.id, item)
+  for (const entry of raw.slice(0, MAX_ITEMS * 2)) {
+    const base = cleanItem(entry)
+    const item = base ? ITEM_CLEANERS[field](base) : null
+    if (!item) continue
+    const seen = byId.get(item.id)
+    byId.set(item.id, seen ? newerOf(seen, item, true) : item)
   }
-  return [...byId.values()]
+  return capItems([...byId.values()])
 }
 
 /**
@@ -109,7 +248,7 @@ export function sanitizeUserData(raw: unknown): UserData | null {
     const theme = raw.preferences.theme
     if (theme === "light" || theme === "dark") data.preferences.theme = theme
   }
-  for (const field of LIST_FIELDS) data[field] = cleanList(raw[field])
+  for (const field of LIST_FIELDS) data[field] = cleanList(raw[field], field)
   return data
 }
 
@@ -121,37 +260,33 @@ export function parseUserData(text: string): UserData | null {
   }
 }
 
+/** Vazio = sem preferências e sem itens vivos (tombstones não contam como dado do usuário). */
 export function isEmptyUserData(data: UserData): boolean {
   return (
     Object.keys(data.preferences).length === 0 &&
-    data.bookmarks.length === 0 &&
-    data.highlights.length === 0 &&
-    data.notes.length === 0
+    LIST_FIELDS.every((field) => data[field].every(isDeleted))
   )
 }
 
-function mergeLists(local: UserItem[], remote: UserItem[], remoteDocNewer: boolean): UserItem[] {
+function mergeLists(local: UserItem[], remote: UserItem[], remoteDocNewer: boolean, now: number): UserItem[] {
   const out = new Map<string, UserItem>()
   for (const item of local) out.set(item.id, item)
   for (const item of remote) {
     const mine = out.get(item.id)
-    if (!mine) {
-      out.set(item.id, item)
-      continue
-    }
-    const a = timeOf(mine.updatedAt)
-    const b = timeOf(item.updatedAt)
-    if (b > a || (b === a && remoteDocNewer)) out.set(item.id, item)
+    out.set(item.id, mine ? newerOf(mine, item, remoteDocNewer) : item)
   }
-  return [...out.values()]
+  // Expurgo: exclusão antiga o bastante para todos os aparelhos já a terem recebido
+  const alive = [...out.values()].filter((i) => !isDeleted(i) || now - stampOf(i) < TOMBSTONE_TTL_MS)
+  return capItems(alive)
 }
 
 /**
- * Junta os dados deste navegador com os da nuvem sem perder nada: preferências do lado mais
- * novo vencem (as do outro lado preenchem o que faltar); listas são unidas por id e, no mesmo
- * id, vence o item mais novo. Um lado vazio nunca apaga o outro.
+ * Junta os dados deste navegador com os da nuvem (ou de um backup) sem perder nada: preferências
+ * do lado mais novo vencem (as do outro lado preenchem o que faltar); listas são unidas por id e,
+ * no mesmo id, vence o item de maior updatedAt, inclusive quando ele é uma exclusão (deletedAt):
+ * o apagado não ressuscita. Um lado vazio nunca apaga o outro.
  */
-export function mergeUserData(local: UserData, remote: UserData): UserData {
+export function mergeUserData(local: UserData, remote: UserData, now: number = Date.now()): UserData {
   const lt = timeOf(local.updatedAt)
   const rt = timeOf(remote.updatedAt)
   const remoteNewer = rt > lt
@@ -161,9 +296,64 @@ export function mergeUserData(local: UserData, remote: UserData): UserData {
     ? { ...local.preferences, ...remote.preferences }
     : { ...remote.preferences, ...local.preferences }
   for (const field of LIST_FIELDS) {
-    merged[field] = mergeLists(local[field], remote[field], remoteNewer)
+    merged[field] = mergeLists(local[field], remote[field], remoteNewer, now)
   }
+  dropOrphanNotes(merged)
   return merged
+}
+
+/**
+ * Nota ligada a um grifo apagado é apagada junto (ex.: um aparelho removeu o grifo e outro,
+ * sem saber, editou a nota depois). Sem isso ela ficaria guardada para sempre, sem aparecer.
+ */
+function dropOrphanNotes(data: UserData) {
+  const deletedAtById = new Map<string, string>()
+  for (const h of data.highlights) if (isDeleted(h)) deletedAtById.set(h.id, String(h.deletedAt))
+  if (deletedAtById.size === 0) return
+  data.notes = data.notes.map((note) => {
+    const gone = typeof note.highlightId === "string" ? deletedAtById.get(note.highlightId) : undefined
+    if (!gone || isDeleted(note)) return note
+    const when = timeOf(note.updatedAt) > timeOf(gone) ? String(note.updatedAt) : gone
+    const tomb: UserItem = { id: note.id, updatedAt: when, deletedAt: when }
+    if (typeof note.slug === "string") tomb.slug = note.slug
+    if (typeof note.createdAt === "string") tomb.createdAt = note.createdAt
+    return tomb
+  })
+}
+
+// ---------- Itens de lista: criar/alterar/apagar sempre carimbando o próprio item ----------
+
+export function activeItems<T extends UserItem>(list: T[]): T[] {
+  return list.filter((i) => !isDeleted(i))
+}
+
+export function newItemId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+  if (c?.randomUUID) return c.randomUUID()
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+/** Insere ou troca o item pelo id, carimbando updatedAt (e createdAt, se for novo). */
+export function upsertItem(list: UserItem[], item: UserItem, now: string): UserItem {
+  const index = list.findIndex((i) => i.id === item.id)
+  const previous = index >= 0 ? list[index] : undefined
+  const next: UserItem = { ...item, createdAt: item.createdAt ?? previous?.createdAt ?? now, updatedAt: now }
+  delete next.deletedAt
+  if (index >= 0) list[index] = next
+  else list.push(next)
+  return next
+}
+
+/** Apaga deixando o tombstone. Devolve false se o id não existe ou já estava apagado. */
+export function tombstoneItem(list: UserItem[], id: string, now: string): boolean {
+  const index = list.findIndex((i) => i.id === id)
+  if (index < 0 || isDeleted(list[index])) return false
+  const old = list[index]
+  const tomb: UserItem = { id, updatedAt: now, deletedAt: now }
+  if (typeof old.slug === "string") tomb.slug = old.slug
+  if (typeof old.createdAt === "string") tomb.createdAt = old.createdAt
+  list[index] = tomb
+  return true
 }
 
 function canonical(data: UserData): string {

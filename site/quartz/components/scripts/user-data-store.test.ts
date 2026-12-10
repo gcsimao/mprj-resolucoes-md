@@ -1,7 +1,9 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
 import {
+  TOMBSTONE_TTL_MS,
   USER_DATA_KEY,
+  activeItems,
   createUserDataStore,
   emptyUserData,
   exportFileName,
@@ -11,6 +13,8 @@ import {
   sameUserData,
   sanitizeUserData,
   serializeUserData,
+  tombstoneItem,
+  upsertItem,
   type StorageLike,
   type UserData,
   type UserDataSource,
@@ -236,5 +240,259 @@ describe("exportação", () => {
     })
     const back = parseUserData(serializeUserData(original))
     assert.ok(back && sameUserData(back, original))
+  })
+})
+
+// ---------- FEAT-021: grifos, notas e exclusões (tombstones) ----------
+
+const SLUG = "resolucoes/2026/res-exemplo"
+const T1 = "2026-12-01T10:00:00.000Z"
+const T2 = "2026-12-02T10:00:00.000Z"
+const T3 = "2026-12-03T10:00:00.000Z"
+const NOW = Date.parse("2026-12-10T12:00:00.000Z")
+
+const grifo = (id: string, updatedAt: string, over: Record<string, unknown> = {}) => ({
+  id,
+  slug: SLUG,
+  normTitle: "Norma Exemplo",
+  quote: "trecho grifado",
+  prefix: "antes ",
+  suffix: " depois",
+  color: "green",
+  createdAt: T1,
+  updatedAt,
+  ...over,
+})
+
+describe("sanitizeUserData: grifos e notas", () => {
+  test("grifo válido mantém só os campos permitidos", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [grifo("h1", T1, { articleId: "art-5", intruso: "x", apiKey: FAKE_KEY, offset: 12 })],
+    })
+    assert.deepStrictEqual(d?.highlights, [
+      {
+        id: "h1",
+        slug: SLUG,
+        normTitle: "Norma Exemplo",
+        quote: "trecho grifado",
+        prefix: "antes ",
+        suffix: " depois",
+        color: "green",
+        articleId: "art-5",
+        createdAt: T1,
+        updatedAt: T1,
+      },
+    ])
+  })
+
+  test("cor fora das 3 permitidas vira amarelo; grifo sem slug ou sem trecho é descartado", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [
+        grifo("roxo", T1, { color: "purple" }),
+        grifo("sem-slug", T1, { slug: "" }),
+        grifo("sem-trecho", T1, { quote: "   " }),
+      ],
+    })
+    assert.deepStrictEqual(d?.highlights.map((h) => [h.id, h.color]), [["roxo", "yellow"]])
+  })
+
+  test("textos longos são cortados (trecho 4000, vizinhança 64)", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [grifo("h", T1, { quote: "q".repeat(9000), prefix: "p".repeat(500), suffix: "s".repeat(500) })],
+    })
+    const h = d?.highlights[0]
+    assert.strictEqual(String(h?.quote).length, 4000)
+    assert.strictEqual(String(h?.prefix).length, 64)
+    assert.strictEqual(String(h?.suffix).length, 64)
+  })
+
+  test("grifo apagado (tombstone) sobrevive mesmo sem trecho e sem cor", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [{ id: "h1", slug: SLUG, createdAt: T1, updatedAt: T2, deletedAt: T2 }],
+    })
+    assert.deepStrictEqual(d?.highlights, [{ id: "h1", updatedAt: T2, deletedAt: T2, slug: SLUG, createdAt: T1 }])
+  })
+
+  test("tombstone é reduzido a identificação e datas (o conteúdo apagado não fica guardado)", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [grifo("h1", T2, { deletedAt: T2 })],
+      notes: [{ id: "n1", slug: SLUG, text: "segredo apagado", highlightId: "h1", updatedAt: T2, deletedAt: T2 }],
+    })
+    assert.strictEqual(d?.highlights[0].quote, undefined)
+    assert.strictEqual(d?.notes[0].text, undefined)
+    assert.ok(!JSON.stringify(d).includes("segredo apagado"))
+    assert.strictEqual(d?.notes[0].deletedAt, T2)
+  })
+
+  test("deletedAt inválido não vira exclusão: o grifo continua vivo", () => {
+    const d = sanitizeUserData({ version: 1, highlights: [grifo("h1", T1, { deletedAt: "ontem" })] })
+    assert.strictEqual(d?.highlights.length, 1)
+    assert.strictEqual(d?.highlights[0].deletedAt, undefined)
+    assert.strictEqual(d?.highlights[0].quote, "trecho grifado")
+  })
+
+  test("tombstone sem updatedAt usa a data da exclusão", () => {
+    const d = sanitizeUserData({ version: 1, highlights: [{ id: "h1", deletedAt: T2 }] })
+    assert.deepStrictEqual(d?.highlights, [{ id: "h1", updatedAt: T2, deletedAt: T2 }])
+  })
+
+  test("nota: campos permitidos, HTML fica como texto puro, nota vazia é descartada", () => {
+    const html = '<img src=x onerror="alert(1)"> <b>negrito</b>'
+    const d = sanitizeUserData({
+      version: 1,
+      notes: [
+        { id: "n1", slug: SLUG, normTitle: "Norma", highlightId: "h1", text: html, token: FAKE_KEY, extra: 1, updatedAt: T1 },
+        { id: "vazia", slug: SLUG, text: "   " },
+      ],
+    })
+    assert.deepStrictEqual(d?.notes, [
+      { id: "n1", slug: SLUG, normTitle: "Norma", highlightId: "h1", text: html, updatedAt: T1 },
+    ])
+    assert.ok(!JSON.stringify(d).includes(FAKE_KEY))
+  })
+
+  test("id repetido na mesma lista: fica o de updatedAt mais novo, não o último da fila", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      highlights: [grifo("h", T3, { color: "blue" }), grifo("h", T1, { color: "green" })],
+    })
+    assert.deepStrictEqual(d?.highlights.map((h) => h.color), ["blue"])
+  })
+
+  test("tombstones não contam como dado: documento só com exclusões é 'vazio'", () => {
+    const d = doc({ highlights: [{ id: "h", updatedAt: T1, deletedAt: T1 }] })
+    assert.ok(isEmptyUserData(d))
+    assert.strictEqual(activeItems(d.highlights).length, 0)
+  })
+})
+
+describe("mergeUserData: exclusões (deletedAt)", () => {
+  const vivo = (t: string, over: Record<string, unknown> = {}) => grifo("h", t, over)
+  const morto = (t: string) => ({ id: "h", slug: SLUG, updatedAt: t, deletedAt: t })
+
+  test("apagado num aparelho não ressuscita ao sincronizar com o outro (nos dois sentidos)", () => {
+    const a = doc({ updatedAt: T2, highlights: [morto(T2)] })
+    const b = doc({ updatedAt: T1, highlights: [vivo(T1)] })
+    assert.strictEqual(mergeUserData(a, b, NOW).highlights[0].deletedAt, T2)
+    assert.strictEqual(mergeUserData(b, a, NOW).highlights[0].deletedAt, T2)
+    assert.strictEqual(activeItems(mergeUserData(b, a, NOW).highlights).length, 0)
+  })
+
+  test("exclusão vence mesmo quando o documento do outro lado é o mais novo", () => {
+    const a = doc({ updatedAt: T2, highlights: [morto(T2)] })
+    const b = doc({ updatedAt: T3, preferences: { theme: "dark" }, highlights: [vivo(T1)] })
+    assert.strictEqual(mergeUserData(a, b, NOW).highlights[0].deletedAt, T2)
+  })
+
+  test("edição mais nova que a exclusão vence (o item volta, de propósito)", () => {
+    const a = doc({ updatedAt: T2, highlights: [morto(T2)] })
+    const b = doc({ updatedAt: T3, highlights: [vivo(T3, { color: "blue" })] })
+    const m = mergeUserData(a, b, NOW)
+    assert.strictEqual(m.highlights[0].deletedAt, undefined)
+    assert.strictEqual(m.highlights[0].color, "blue")
+  })
+
+  test("empate de data entre edição e exclusão: a exclusão vence, nos dois sentidos", () => {
+    const a = doc({ updatedAt: T2, highlights: [morto(T2)] })
+    const b = doc({ updatedAt: T2, highlights: [vivo(T2)] })
+    assert.strictEqual(mergeUserData(a, b, NOW).highlights[0].deletedAt, T2)
+    assert.strictEqual(mergeUserData(b, a, NOW).highlights[0].deletedAt, T2)
+  })
+
+  test("mesmo id vivo dos dois lados: vence o de maior updatedAt", () => {
+    const a = doc({ updatedAt: T1, highlights: [vivo(T3, { color: "blue" })] })
+    const b = doc({ updatedAt: T3, highlights: [vivo(T2, { color: "green" })] })
+    assert.strictEqual(mergeUserData(a, b, NOW).highlights[0].color, "blue")
+    assert.strictEqual(mergeUserData(b, a, NOW).highlights[0].color, "blue")
+  })
+
+  test("nota apagada também não ressuscita", () => {
+    const a = doc({ updatedAt: T2, notes: [{ id: "n", updatedAt: T2, deletedAt: T2 }] })
+    const b = doc({ updatedAt: T1, notes: [{ id: "n", slug: SLUG, text: "nota", updatedAt: T1 }] })
+    assert.strictEqual(activeItems(mergeUserData(b, a, NOW).notes).length, 0)
+  })
+
+  test("nota editada depois que o grifo foi apagado em outro aparelho é apagada junto (sem órfã)", () => {
+    const a = doc({ updatedAt: T2, highlights: [morto(T2)], notes: [{ id: "n", updatedAt: T2, deletedAt: T2 }] })
+    const b = doc({
+      updatedAt: T3,
+      highlights: [vivo(T1)],
+      notes: [{ id: "n", slug: SLUG, highlightId: "h", text: "editada depois", updatedAt: T3 }],
+    })
+    for (const m of [mergeUserData(a, b, NOW), mergeUserData(b, a, NOW)]) {
+      assert.strictEqual(activeItems(m.highlights).length, 0)
+      assert.strictEqual(activeItems(m.notes).length, 0)
+      assert.strictEqual(m.notes[0].deletedAt, T3)
+      assert.ok(!JSON.stringify(m).includes("editada depois"))
+    }
+    // Estável: juntar de novo não muda nada (sem laço de envio)
+    const once = mergeUserData(a, b, NOW)
+    assert.ok(sameUserData(mergeUserData(once, once, NOW), once))
+  })
+
+  test("exclusão com mais de 180 dias é expurgada; a recente fica", () => {
+    const antiga = new Date(NOW - TOMBSTONE_TTL_MS - 1000).toISOString()
+    const recente = new Date(NOW - TOMBSTONE_TTL_MS + 60000).toISOString()
+    const a = doc({
+      updatedAt: T2,
+      highlights: [
+        { id: "antiga", updatedAt: antiga, deletedAt: antiga },
+        { id: "recente", updatedAt: recente, deletedAt: recente },
+        grifo("vivo-antigo", antiga),
+      ],
+    })
+    const m = mergeUserData(a, emptyUserData(), NOW)
+    assert.deepStrictEqual(m.highlights.map((h) => h.id).sort(), ["recente", "vivo-antigo"])
+  })
+
+  test("importar backup antigo (junção): o que foi apagado depois continua apagado e o novo fica", () => {
+    const atual = doc({ updatedAt: T3, highlights: [morto(T3), grifo("novo", T3)] })
+    const backup = doc({ updatedAt: T1, highlights: [vivo(T1), grifo("so-backup", T1)] })
+    const m = mergeUserData(atual, backup, NOW)
+    assert.deepStrictEqual(activeItems(m.highlights).map((h) => h.id).sort(), ["novo", "so-backup"])
+  })
+})
+
+describe("itens de lista: upsertItem / tombstoneItem", () => {
+  test("upsert carimba updatedAt e createdAt no item novo e preserva createdAt ao alterar", () => {
+    const list = [] as ReturnType<typeof emptyUserData>["highlights"]
+    upsertItem(list, { id: "h", slug: SLUG, quote: "q", color: "yellow" }, T1)
+    assert.deepStrictEqual([list[0].createdAt, list[0].updatedAt], [T1, T1])
+    upsertItem(list, { ...list[0], color: "blue" }, T2)
+    assert.strictEqual(list.length, 1)
+    assert.deepStrictEqual([list[0].createdAt, list[0].updatedAt, list[0].color], [T1, T2, "blue"])
+  })
+
+  test("tombstone mantém só id, slug e datas; repetir não muda nada", () => {
+    const list = [{ id: "h", slug: SLUG, quote: "q", color: "yellow", createdAt: T1, updatedAt: T1 }]
+    assert.strictEqual(tombstoneItem(list, "h", T2), true)
+    assert.deepStrictEqual(list, [{ id: "h", updatedAt: T2, deletedAt: T2, slug: SLUG, createdAt: T1 }])
+    assert.strictEqual(tombstoneItem(list, "h", T3), false)
+    assert.strictEqual(tombstoneItem(list, "nao-existe", T3), false)
+    assert.strictEqual(list[0].deletedAt, T2)
+  })
+
+  test("ciclo no store: criar, apagar e saneamento preservam o tombstone", () => {
+    let clock = T1
+    const store = createUserDataStore(fakeStorage(), () => {}, () => clock)
+    store.update((d) => upsertItem(d.highlights, grifo("h", ""), clock))
+    assert.strictEqual(activeItems(store.get().highlights).length, 1)
+    clock = T2
+    store.update((d) => tombstoneItem(d.highlights, "h", clock))
+    const saved = store.get()
+    assert.strictEqual(activeItems(saved.highlights).length, 0)
+    assert.deepStrictEqual(saved.highlights, [{ id: "h", updatedAt: T2, deletedAt: T2, slug: SLUG, createdAt: T1 }])
+  })
+
+  test("recriar um item apagado (upsert) remove o deletedAt", () => {
+    const list = [{ id: "h", slug: SLUG, updatedAt: T2, deletedAt: T2 }] as ReturnType<typeof emptyUserData>["highlights"]
+    upsertItem(list, grifo("h", ""), T3)
+    assert.strictEqual(list[0].deletedAt, undefined)
+    assert.strictEqual(list[0].updatedAt, T3)
   })
 })

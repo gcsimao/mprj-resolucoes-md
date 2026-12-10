@@ -63,9 +63,54 @@ import {
   stripReferenceNumbers,
 } from "./ai-chat-referencia"
 
+/** Trecho de norma trazido pela barra de leitura ("Perguntar à IA", FEAT-021). */
+interface ChatQuote {
+  text: string
+  normTitle: string
+  slug: string
+  articleLabel?: string
+  /** Âncora do artigo na página (só na Legislação Estruturante), ex.: "art-129". */
+  articleId?: string
+  /** Atalho usado: muda só os termos da busca no acervo. */
+  kind?: "explain" | "related"
+  /** Preenchido no envio: a norma de origem estava fora do filtro do acervo ativo. */
+  outOfFilter?: boolean
+}
+
+const AI_QUOTE_EVENT = "mprj:ai-quote-ask"
+const QUOTE_MAX_CHARS = 4000
+const QUOTE_SHORTCUTS = {
+  explain:
+    "Explique este trecho em linguagem clara: o que ele determina, a quem se aplica e quais prazos, exceções ou requisitos traz.",
+  related:
+    "Quais outras normas do acervo se relacionam com este trecho (alteram, regulamentam, complementam ou tratam do mesmo assunto)? Explique em uma linha a relação de cada uma.",
+} as const
+
+/** Valida o que veio do evento ou do armazenamento: só texto simples e campos conhecidos. */
+function cleanQuote(raw: unknown): ChatQuote | null {
+  if (!raw || typeof raw !== "object") return null
+  const r = raw as Record<string, unknown>
+  const pick = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "")
+  const text = pick(r.text ?? r.quote, QUOTE_MAX_CHARS)
+  const slug = pick(r.slug, 300).replace(/^\/+|\/+$/g, "")
+  if (!text || !slug) return null
+  const quote: ChatQuote = { text, slug, normTitle: pick(r.normTitle, 300) || slug }
+  const articleLabel = pick(r.articleLabel, 60)
+  const articleId = pick(r.articleId, 80)
+  if (articleLabel) quote.articleLabel = articleLabel
+  if (/^(?:adct-)?art-\d+(?:-[a-z])?$/.test(articleId)) quote.articleId = articleId
+  if (r.kind === "explain" || r.kind === "related") quote.kind = r.kind
+  if (r.outOfFilter === true) quote.outOfFilter = true
+  return quote
+}
+
+const quoteReference = (q: ChatQuote) => (q.articleLabel ? `${q.normTitle}, ${q.articleLabel}` : q.normTitle)
+
 interface ChatMessage {
   role: "user" | "assistant" | "system"
   content: string
+  /** Trecho citado junto com a pergunta (só em mensagens do usuário). */
+  quote?: ChatQuote
   loading?: boolean
   sources?: { titulo: string; slug: string; status: string; tipo_ato?: string; colecao?: string }[]
   expansions?: QueryExpansionInfo[]
@@ -628,6 +673,11 @@ function sanitizeMessages(raw: any[]): ChatMessage[] {
   )
   for (const m of clean) {
     if (m.role === "assistant" && !m.messageId) m.messageId = newMessageId()
+    if ("quote" in m) {
+      const quote = m.role === "user" ? cleanQuote(m.quote) : null
+      if (quote) m.quote = quote
+      else delete m.quote
+    }
   }
   if (clean.length > 0 && clean[clean.length - 1].role === "user") {
     clean.push({ role: "assistant", content: ABORTED_TEXT, status: "aborted", messageId: newMessageId() })
@@ -756,6 +806,9 @@ function looksLikePlausibleApiKey(provider: string, key: string): boolean {
 let busyChatId: string | null = null
 /** Turno em andamento (Parar = abort). */
 let currentAbort: AbortController | null = null
+
+/** Trecho à espera de uma pergunta (FEAT-021). Fica no módulo: sobrevive à navegação SPA. */
+let pendingQuote: ChatQuote | null = null
 
 /** Interface do chat montada na página atual (troca a cada `nav`). */
 interface MountedChatUi {
@@ -948,6 +1001,14 @@ function initAiChat() {
   const sendBtn = document.getElementById("ai-chat-send") as HTMLButtonElement | null
   const stopBtn = document.getElementById("ai-chat-stop") as HTMLButtonElement | null
 
+  const quoteBlock = document.getElementById("ai-quote-block") as HTMLElement | null
+  const quoteRefEl = document.getElementById("ai-quote-ref") as HTMLElement | null
+  const quoteTextEl = document.getElementById("ai-quote-text") as HTMLElement | null
+  const quoteMoreBtn = document.getElementById("ai-quote-more") as HTMLButtonElement | null
+  const quoteDismissBtn = document.getElementById("ai-quote-dismiss") as HTMLButtonElement | null
+  const quoteExplainBtn = document.getElementById("ai-quote-explain") as HTMLButtonElement | null
+  const quoteRelatedBtn = document.getElementById("ai-quote-related") as HTMLButtonElement | null
+
   if (!fab || !drawer || !providerSel || !modelSel || !modelCustomInput || !apiKeyInput || !messagesEl || !form || !input || !sendBtn) {
     return
   }
@@ -1014,6 +1075,75 @@ function initAiChat() {
     renderMessages()
     convUi?.render()
     updateComposerState()
+  }
+
+  // ---------- Trecho citado pela barra de leitura (FEAT-021) ----------
+  /** Desenha (ou esconde) o bloquinho acima da caixa de pergunta. Texto sempre por textContent. */
+  function renderQuoteBlock() {
+    if (disposed || !quoteBlock) return
+    const quote = pendingQuote
+    quoteBlock.hidden = !quote
+    if (!quote) {
+      if (quoteRefEl) quoteRefEl.textContent = ""
+      if (quoteTextEl) {
+        quoteTextEl.textContent = ""
+        quoteTextEl.removeAttribute("title")
+        quoteTextEl.classList.remove("is-open")
+      }
+      if (quoteMoreBtn) quoteMoreBtn.hidden = true
+      return
+    }
+    if (quoteRefEl) {
+      quoteRefEl.textContent = quoteReference(quote)
+      quoteRefEl.title = quoteReference(quote)
+    }
+    if (quoteTextEl) {
+      quoteTextEl.textContent = `“${quote.text}”`
+      quoteTextEl.title = quote.text.slice(0, 1200)
+      quoteTextEl.classList.remove("is-open")
+    }
+    if (quoteMoreBtn) {
+      quoteMoreBtn.hidden = quote.text.length < 180
+      quoteMoreBtn.textContent = "Ver mais"
+      quoteMoreBtn.setAttribute("aria-expanded", "false")
+    }
+    // Com resposta em andamento, os atalhos esperam (o trecho fica guardado, nada é interrompido)
+    const busy = busyChatId !== null
+    for (const btn of [quoteExplainBtn, quoteRelatedBtn]) {
+      if (!btn) continue
+      btn.disabled = busy
+      if (busy) btn.title = "Aguarde a resposta atual terminar (ou clique em Parar)"
+      else btn.removeAttribute("title")
+    }
+  }
+
+  function clearPendingQuote() {
+    pendingQuote = null
+    renderQuoteBlock()
+  }
+
+  /** Citação repetida na bolha da pergunta já enviada (texto do usuário/da página: só textContent). */
+  function buildQuoteEcho(quote: ChatQuote): HTMLElement {
+    const box = document.createElement("div")
+    box.className = "ai-msg-quote"
+    const ref = document.createElement("div")
+    ref.className = "ai-msg-quote-ref"
+    const name = document.createElement("span")
+    name.textContent = quoteReference(quote)
+    ref.appendChild(name)
+    if (quote.outOfFilter) {
+      const badge = document.createElement("span")
+      badge.className = "ai-context-badge ai-context-badge--muted"
+      badge.textContent = "Fora do filtro"
+      badge.title = "A norma de origem está fora do filtro do acervo; entrou na conversa porque você citou o trecho."
+      ref.appendChild(badge)
+    }
+    const text = document.createElement("p")
+    text.className = "ai-msg-quote-text"
+    text.textContent = `“${quote.text}”`
+    text.title = quote.text.slice(0, 1200)
+    box.append(ref, text)
+    return box
   }
 
   function activateChat(id: string) {
@@ -1385,6 +1515,7 @@ function initAiChat() {
           "</span>"
       } else {
         bubble.innerHTML = formatSafeMarkdown(msg.content, baseDir)
+        if (msg.role === "user" && msg.quote) bubble.prepend(buildQuoteEcho(msg.quote))
       }
       renderSources(msg, bubble)
       row.appendChild(bubble)
@@ -1469,6 +1600,7 @@ function initAiChat() {
       stopBtn.classList.toggle("is-loading", busyHere)
     }
     form!.setAttribute("aria-busy", String(busyHere))
+    renderQuoteBlock() // atalhos do trecho citado acompanham o estado "respondendo"
   }
 
   // ---- Indicador no botão flutuante (resposta em andamento / pronta / com erro com o painel fechado) ----
@@ -1658,6 +1790,40 @@ function initAiChat() {
   on(stopBtn, "click", () => {
     currentAbort?.abort()
   })
+
+  // Barra de leitura (FEAT-021): "Perguntar à IA" sobre um trecho. Abre o painel na conversa ativa
+  // (nunca cria nem apaga conversa) e NÃO interrompe uma resposta em andamento: só guarda o trecho.
+  on(document as unknown as EventTarget, AI_QUOTE_EVENT, (e: Event) => {
+    const quote = cleanQuote((e as CustomEvent<unknown>).detail)
+    if (!quote) return
+    pendingQuote = quote
+    renderQuoteBlock()
+    setDrawerOpen(true)
+    quoteBlock?.scrollIntoView({ block: "nearest" })
+    input.focus({ preventScroll: true })
+  })
+  on(quoteDismissBtn, "click", () => {
+    clearPendingQuote()
+    input.focus({ preventScroll: true })
+  })
+  on(quoteMoreBtn, "click", () => {
+    if (!quoteTextEl || !quoteMoreBtn) return
+    const open = !quoteTextEl.classList.contains("is-open")
+    quoteTextEl.classList.toggle("is-open", open)
+    quoteMoreBtn.textContent = open ? "Ver menos" : "Ver mais"
+    quoteMoreBtn.setAttribute("aria-expanded", String(open))
+  })
+  /** Atalho de 1 clique: envia a instrução pronta junto com o trecho citado. */
+  const sendQuoteShortcut = (kind: "explain" | "related", trigger: HTMLButtonElement | null) => {
+    if (currentAbort || !pendingQuote) return
+    if (!ensureConfigured(trigger)) return
+    const quote: ChatQuote = { ...pendingQuote, kind }
+    pendingQuote = null
+    history.push({ role: "user", content: QUOTE_SHORTCUTS[kind], quote })
+    void runTurn()
+  }
+  on(quoteExplainBtn, "click", () => sendQuoteShortcut("explain", quoteExplainBtn))
+  on(quoteRelatedBtn, "click", () => sendQuoteShortcut("related", quoteRelatedBtn))
 
   on(providerSel, "change", () => {
     localStorage.setItem(STORAGE_KEYS.provider, providerSel.value)
@@ -1854,7 +2020,11 @@ function initAiChat() {
       const u = prior[i]
       const a = prior[i + 1]
       if (u.role === "user" && a.role === "assistant" && !a.loading && (a.status ?? "done") === "done") {
-        pairs.push({ role: "user", content: u.content }, { role: "assistant", content: a.content })
+        // Pergunta anterior feita sobre um trecho citado: o trecho segue junto, para a conversa continuar nele
+        const asked = u.quote
+          ? `${u.content}\n\nTrecho citado pelo usuário (${quoteReference(u.quote)}):\n“${u.quote.text.slice(0, 1500)}”`
+          : u.content
+        pairs.push({ role: "user", content: asked }, { role: "assistant", content: a.content })
         i++
       }
     }
@@ -1882,7 +2052,11 @@ function initAiChat() {
     const turnBase = new URL(`${baseDir.replace(/\/+$/, "") || "."}/`, window.location.href).href.replace(/\/+$/, "")
     let includeRevoked = Boolean(includeRevokedChk?.checked)
     let useCurrentPage = onNormativePage && Boolean(useCurrentPageChk?.checked)
-    const pageTextAtStart = useCurrentPage ? extractCurrentPageArticleText(14000) : ""
+    // FEAT-021: trecho citado pelo usuário; a norma de origem entra no contexto por escolha expressa dele
+    const quoted = last.quote ?? null
+    const quoteSlug = quoted ? normalizeSlug(quoted.slug) : ""
+    const quoteIsThisPage = Boolean(quoted) && quoteSlug === normalizeSlug(currentSlug)
+    const pageTextAtStart = useCurrentPage || quoteIsThisPage ? extractCurrentPageArticleText(14000) : ""
 
     const abort = new AbortController()
     const signal = abort.signal
@@ -1941,11 +2115,44 @@ function initAiChat() {
         if (it.colecao === "gpgj" && it.numero && !gpgjByNum.has(it.numero)) gpgjByNum.set(it.numero, it)
       }
 
-      const currentItem = useCurrentPage ? bySlug.get(currentSlug) || null : null
+      // Norma de origem do trecho citado: resolução (idx.items) ou diploma da Legislação Estruturante
+      // (idx.referencias, lista inteira: vale mesmo se o filtro do acervo excluir a Referência Base).
+      const quotedItem = quoted ? bySlug.get(quoted.slug) || bySlug.get(quoteSlug) || null : null
+      const quotedRef =
+        quoted && !quotedItem ? (idx.referencias ?? []).find((r) => normalizeSlug(r.slug) === quoteSlug) || null : null
+      const quotedOutOfFilter = Boolean(allowedSlugs) && Boolean(quotedItem || quotedRef) && !inScope(quoteSlug)
+      if (quoted) {
+        if (quotedOutOfFilter) quoted.outOfFilter = true
+        else delete quoted.outOfFilter
+      }
+      let quotedText = ""
+      if (quotedItem) {
+        quotedText = quoteIsThisPage
+          ? pageTextAtStart
+          : (await fetchFullArticleText(turnBase, quotedItem.slug, 14000, signal)).text
+        if (signal.aborted) throw makeAbortError()
+      }
+
+      const currentItem = quotedItem ?? (useCurrentPage ? bySlug.get(currentSlug) || null : null)
       // Diploma da referencia-base/ citado (CF, LC 106/2003…): os números de artigo/lei não buscam resoluções
       const refRequests = detectReferenceDiplomas(question, referencias)
+      // Trecho citado de uma lei: o diploma entra recortado pelo artigo (nunca a lei inteira)
+      if (quotedRef && quoted?.articleId) {
+        const already = refRequests.find((r) => r.ref.id === quotedRef.id)
+        if (already) {
+          if (!already.articles.includes(quoted.articleId)) already.articles.unshift(quoted.articleId)
+        } else {
+          refRequests.unshift({ ref: quotedRef, articles: [quoted.articleId], heading: null })
+        }
+      }
       const hasExplicitRefs = refRequests.length > 0
-      const searchQuery = hasExplicitRefs ? stripReferenceNumbers(question) || question : question
+      const baseQuery = hasExplicitRefs ? stripReferenceNumbers(question) || question : question
+      // Com trecho citado, a busca usa as palavras do trecho ("normas relacionadas" = só o trecho)
+      const searchQuery = !quoted
+        ? baseQuery
+        : quoted.kind === "related"
+          ? quoted.text.slice(0, 600)
+          : `${baseQuery} ${quoted.text.slice(0, 300)}`
       // "resuma esta norma" com a norma em tela não vira lista cronológica; "normas deste filtro" sim
       const qNormTurn = normalizeTurnText(question)
       const refersToPage = Boolean(currentItem) && /\b(esta|este|desta|deste|nesta|neste|essa|esse|dessa|desse)\b/.test(qNormTurn) && !/\b(filtro|recorte)\b/.test(qNormTurn)
@@ -1953,7 +2160,7 @@ function initAiChat() {
         idx,
         searchQuery,
         includeRevoked,
-        useCurrentPage ? 5 : 8,
+        useCurrentPage || quotedItem ? 5 : 8,
         allowedSlugs,
         { allowChrono: !hasExplicitRefs && !refersToPage, allowScopeFallback: !hasExplicitRefs },
       )
@@ -1985,6 +2192,7 @@ function initAiChat() {
 
       // Legislação Estruturante citada na pergunta (CF, LC 106/2003, LGPD…): entra com prioridade no contexto
       const refById = new Map(referencias.map((r) => [r.id, r] as const))
+      if (quotedRef) refById.set(quotedRef.id, quotedRef) // pode estar fora do filtro: entra mesmo assim
 
       meta.expansions = expansions.map((ex) => ({ trigger: ex.trigger, targets: [...ex.targets] }))
       meta.retrievedSlugs = {
@@ -1996,7 +2204,7 @@ function initAiChat() {
         related: allRelated.map((it) => it.slug),
       }
 
-      if (!currentItem && filteredPrimary.length === 0 && !hasExplicitRefs) {
+      if (!currentItem && filteredPrimary.length === 0 && !hasExplicitRefs && !quoted) {
         finish({
           role: "assistant",
           content: allowedSlugs
@@ -2133,10 +2341,31 @@ ${outline}`)
             "(mais recentes primeiro): leia o texto de cada uma para dizer se alguma trata do assunto.",
         )
       }
+      if (quoted && quotedOutOfFilter) {
+        scopeLines.push(
+          `- Exceção ao filtro: a norma de origem do trecho citado (${quoted.normTitle}) está FORA do recorte e entrou no contexto por escolha expressa do usuário; as demais normas respeitam o filtro.`,
+        )
+      }
       if (scopeLines.length > 0) pushContextBlock(`## RECORTE E CRITÉRIO DA PESQUISA\n${scopeLines.join("\n")}`)
 
+      // 0b. Trecho citado pelo usuário (barra de leitura): é o foco da pergunta
+      if (quoted) {
+        const originLink = quoted.articleId ? `${quoteSlug}.html#${quoted.articleId}` : `${quoteSlug}.html`
+        pushContextBlock(
+          `## TRECHO CITADO PELO USUÁRIO (FOCO DA PERGUNTA)\n` +
+            `- Norma de origem: [${quoteReference(quoted)}](${originLink})\n` +
+            `- Trecho selecionado pelo usuário: “${quoted.text}”`,
+        )
+      }
+
       // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
-      if (useCurrentPage) {
+      if (quotedItem) {
+        pushContextBlock(
+          `## NORMA DE ORIGEM DO TRECHO CITADO (PRIORIDADE MÁXIMA)\n` +
+            `${buildNormMetadataLines(quotedItem)}\n` +
+            `- Texto integral da norma: ${quotedText.slice(0, CURRENT_PAGE_MAX_CHARS + 40) || quotedItem.excerto}`,
+        )
+      } else if (useCurrentPage) {
         const liveText = pageTextAtStart.slice(0, CURRENT_PAGE_MAX_CHARS + 40)
         if (currentItem) {
           pushContextBlock(
@@ -2238,7 +2467,10 @@ ${outline}`)
         "7. Se houver a seção 'LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA', ela traz o texto oficial do diploma (CF/88 ou lei) que o acervo contém: responda com base nesse texto, citando os artigos como link Markdown com a âncora fornecida (ex.: [art. 5º da CF/88](referencia-base/ref-cf-1988.html#art-5)). NUNCA afirme que o acervo não contém esse diploma. Use as resoluções do MPRJ/CNMP só como complemento quando forem pertinentes; se não forem, ignore-as. Se o trecho recebido for parcial (truncado), diga que resumiu a parte disponível e indique o link do diploma para a leitura completa.\n" +
         "8. A seção 'Dispositivos legais citados pelas resoluções' traz artigos de leis/CF mencionados nas resoluções recuperadas: use-os para explicar a base legal, com link na âncora fornecida, sem desviar o foco das resoluções.\n" +
         (allowedSlugs
-          ? `9. A pesquisa desta conversa está RESTRITA ao recorte do filtro do acervo escolhido pelo usuário (${scopeText}): todas as normas do contexto pertencem a esse recorte. Se nada dentro dele tratar do assunto, diga isso claramente e sugira ampliar ou limpar o filtro do acervo; não presuma o conteúdo de normas fora do recorte.\n`
+          ? `9. A pesquisa desta conversa está RESTRITA ao recorte do filtro do acervo escolhido pelo usuário (${scopeText}): todas as normas do contexto pertencem a esse recorte${quotedOutOfFilter ? ", exceto a norma de origem do trecho citado (incluída por escolha expressa do usuário; avise em uma frase que ela está fora do filtro ativo)" : ""}. Se nada dentro dele tratar do assunto, diga isso claramente e sugira ampliar ou limpar o filtro do acervo; não presuma o conteúdo de normas fora do recorte.\n`
+          : "") +
+        (quoted
+          ? "11. Há a seção 'TRECHO CITADO PELO USUÁRIO': a pergunta é sobre esse trecho. Responda com foco nele, citando a norma de origem como link Markdown com o caminho fornecido, e use o restante do texto dessa norma (quando presente) para dar contexto. Se o texto da norma de origem não estiver no contexto, trabalhe apenas com o trecho e diga isso, sem inventar dispositivos.\n"
           : "") +
         (scopeLinesForPrompt(allowedSlugs, search.mode)
           ? "10. Se houver a seção 'RECORTE E CRITÉRIO DA PESQUISA', use os totais e a ordenação dela para responder 'qual a última/primeira', 'quantas existem' e 'quais são': o total informado ali é o exato, mesmo que o contexto traga só parte das normas; nunca conte só as normas listadas quando o total for maior.\n"
@@ -2257,7 +2489,10 @@ ${outline}`)
         ...cleanTurnsForContext(msgs),
         {
           role: "user" as const,
-          content: `Pergunta do usuário:\n${question}\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
+          content:
+            `Pergunta do usuário:\n${question}` +
+            (quoted ? `\n\nTrecho citado pelo usuário (${quoteReference(quoted)}):\n“${quoted.text}”` : "") +
+            `\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
         },
       ]
 
@@ -2276,13 +2511,17 @@ ${outline}`)
         ...filteredPrimary.slice(0, currentItem ? 3 : 5),
         ...allRelated.slice(0, 3),
       ]
-      const refSourceIds = [...refRequests.map((r) => r.ref.id), ...supportCitations.map((c) => c.id)]
+      const refSourceIds = [
+        ...(quotedRef ? [quotedRef.id] : []),
+        ...refRequests.map((r) => r.ref.id),
+        ...supportCitations.map((c) => c.id),
+      ]
       const refSources = [...new Set(refSourceIds)].map((id) => {
         const ref = refById.get(id)!
         return { titulo: refDisplayName(ref), slug: ref.slug, status: "vigente", tipo_ato: ref.tipo_ato, colecao: "referencia" }
       })
       const sources = [
-        ...refSources.slice(0, hasExplicitRefs ? 3 : 2),
+        ...refSources.slice(0, hasExplicitRefs || quotedRef ? 3 : 2),
         ...sourcesRaw.map((it) => ({
           titulo: it.titulo,
           slug: it.slug,
@@ -2356,7 +2595,10 @@ ${outline}`)
 
     input.value = ""
     setComposerExpanded(false) // volta ao tamanho inicial e esconde o Expandir
-    history.push({ role: "user", content: question })
+    // Trecho citado pela barra de leitura (se houver) segue junto com a pergunta digitada
+    const quote = pendingQuote
+    pendingQuote = null
+    history.push({ role: "user", content: question, ...(quote ? { quote } : {}) })
     void runTurn()
   })
 
@@ -2396,7 +2638,8 @@ ${outline}`)
       if (!question || currentAbort || history[index]?.role !== "user") return
       if (!ensureConfigured(sendBtn)) return
       // Corta a conversa a partir desta pergunta e reenvia com o texto editado
-      setHistory([...history.slice(0, index), { role: "user", content: question }])
+      const quote = history[index].quote // a pergunta editada continua sobre o mesmo trecho citado
+      setHistory([...history.slice(0, index), { role: "user", content: question, ...(quote ? { quote } : {}) }])
       editingIndex = null
       void runTurn()
     },

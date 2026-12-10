@@ -760,6 +760,155 @@
   background: var(--ds-surface);
 }
 
+/* Bloquinho de citação (FEAT-021): trecho trazido pela barra de leitura, acima da caixa de pergunta */
+.ai-quote-block {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.6rem 0.55rem;
+  border: 1px solid var(--ds-note-border);
+  border-left: 3px solid var(--ds-note-accent);
+  border-radius: var(--ds-radius-box);
+  background: var(--ds-note-bg);
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.ai-quote-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.ai-quote-ref {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ds-text);
+}
+
+.ai-quote-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+}
+
+.ai-quote-text {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ds-text-2);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+
+  &.is-open {
+    display: block;
+    max-height: 9rem;
+    overflow-y: auto;
+  }
+}
+
+.ai-quote-more {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ds-petroleo);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+
+  &[hidden] {
+    display: none !important;
+  }
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+    border-radius: 2px;
+  }
+}
+
+.ai-quote-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.1rem;
+
+  .ai-quote-shortcut {
+    padding: 0.28rem 0.65rem;
+    font-size: 0.76rem;
+  }
+}
+
+/* Citação repetida na bolha da pergunta enviada */
+.ai-msg-quote {
+  margin: 0 0 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border-left: 3px solid var(--ds-note-accent);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface);
+  font-size: 0.78rem;
+  line-height: 1.4;
+
+  .ai-msg-quote-ref {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    font-weight: 600;
+    color: var(--ds-text);
+  }
+
+  .ai-msg-quote-text {
+    margin: 0.15rem 0 0;
+    color: var(--ds-text-2);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    overflow: hidden;
+  }
+}
+
 .ai-composer-box {
   display: flex;
   flex-direction: column;

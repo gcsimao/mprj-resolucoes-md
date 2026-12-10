@@ -14,13 +14,12 @@ import { AUTH_EVENT, type MprjAuth, type MprjAuthUser, type SyncState } from "./
 import {
   USER_DATA_EVENT,
   browserUserDataStore,
-  mergeUserData,
-  sameUserData,
   sanitizeUserData,
   serializeUserData,
   type UserData,
   type UserDataSource,
 } from "./user-data-store"
+import { decideRefresh, planSync } from "./sync-plan"
 
 const PROFILE_KEY = "mprj_google_profile_v1"
 /** { lastSyncAt, syncedUpdatedAt }: sabe, após recarregar, se há alteração local ainda não enviada. */
@@ -125,6 +124,8 @@ export function installGoogleAuth(): MprjAuth {
   let debounceTimer: number | null = null
   let queue: Promise<void> = Promise.resolve()
   let firstSyncDone = false
+  /** O usuário apagou a cópia da nuvem: nada de recriá-la sozinho ao voltar para a aba. */
+  let cloudDeleted = false
 
   const savedUser = configured ? readProfile() : null
   const meta: SyncMeta = readJson<SyncMeta>(local, META_KEY) ?? {}
@@ -361,27 +362,41 @@ export function installGoogleAuth(): MprjAuth {
 
   // ----- Sincronização -----
 
-  /** Baixa, junta com o que há neste navegador e regrava só o lado que mudou. */
-  async function fullSync(interactive: boolean): Promise<void> {
-    const ids = await listCloudFiles(interactive)
-    fileId = ids[0] ?? null
-    const remote = fileId ? await downloadCloud(fileId, interactive) : null
-    const before = store.get()
-    let merged = before
-    if (remote) {
-      merged = mergeUserData(before, remote)
-      if (!sameUserData(merged, before)) merged = store.replace(merged, { source: "cloud" })
+  /**
+   * Cópia da nuvem. `relist` procura o arquivo pelo nome; sem ele reaproveita o id já conhecido
+   * (uma chamada a menos por envio) e só procura de novo se o arquivo tiver sumido.
+   */
+  async function fetchRemote(interactive: boolean, relist: boolean): Promise<UserData | null> {
+    if (relist || !fileId) {
+      const ids = await listCloudFiles(interactive)
+      fileId = ids[0] ?? null
+      relist = true
     }
-    if (!remote || !sameUserData(merged, remote)) await uploadCloud(merged, interactive)
+    if (!fileId) return null
+    const remote = await downloadCloud(fileId, interactive)
+    if (!remote && !relist) return fetchRemote(interactive, true)
+    return remote
+  }
+
+  /**
+   * Baixa, junta com o que há neste navegador e regrava só o lado que mudou. É o ÚNICO caminho
+   * de envio (ADR-013): nenhuma gravação na nuvem acontece sem juntar antes, para não apagar
+   * grifos/notas criados ou excluídos em outro aparelho. Sem If-Match: a janela de corrida entre
+   * baixar e enviar é de ~1 s e se cura sozinha, porque o outro aparelho também junta ao enviar.
+   */
+  async function fullSync(interactive: boolean, relist = true): Promise<void> {
+    cloudDeleted = false // envio pedido (alteração local ou "Sincronizar agora"): volta ao normal
+    const remote = await fetchRemote(interactive, relist)
+    const plan = planSync(store.get(), remote)
+    let merged = plan.merged
+    if (plan.applyLocal) merged = store.replace(merged, { source: "cloud" })
+    if (plan.upload) await uploadCloud(merged, interactive)
     firstSyncDone = true
     markSynced(merged)
   }
 
-  async function pushLocal(interactive: boolean): Promise<void> {
-    const data = store.get()
-    await uploadCloud(data, interactive)
-    markSynced(data)
-  }
+  /** Envio após alteração local: mesma junção, reaproveitando o id do arquivo quando já conhecido. */
+  const pushLocal = (interactive: boolean) => fullSync(interactive, !firstSyncDone)
 
   function describe(err: unknown): { state: SyncState; message: string | null } {
     if (err instanceof NeedsUserError) return { state: "pending", message: null }
@@ -427,7 +442,7 @@ export function installGoogleAuth(): MprjAuth {
     cancelDebounce()
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null
-      void run(() => (firstSyncDone ? pushLocal(false) : fullSync(false)))
+      void run(() => pushLocal(false))
     }, DEBOUNCE_MS)
   }
 
@@ -503,7 +518,8 @@ export function installGoogleAuth(): MprjAuth {
       }
       cancelDebounce()
       fileId = null
-      firstSyncDone = true // o próximo envio cria o arquivo de novo (POST), sem baixar antes
+      firstSyncDone = true // sem arquivo na nuvem, o próximo envio cria um novo (POST)
+      cloudDeleted = true
       meta.syncedUpdatedAt = store.get().updatedAt
       meta.lastSyncAt = undefined
       writeJson(local, META_KEY, meta)
@@ -529,8 +545,26 @@ export function installGoogleAuth(): MprjAuth {
 
   window.addEventListener("online", () => {
     if (auth.status !== "signed-in" || auth.syncState !== "offline") return
-    if (isDirty() || !firstSyncDone) void run(() => (firstSyncDone ? pushLocal(false) : fullSync(false)))
+    if (isDirty() || !firstSyncDone) void run(() => pushLocal(false))
     else setState(firstSyncDone ? "synced" : "idle")
+  })
+
+  // Voltou para a aba depois de um tempo: busca o que mudou em outro aparelho, mas só se o acesso
+  // em memória ainda vale. Renovar aqui abriria a janela do Google sem clique (o navegador barra).
+  document.addEventListener("visibilitychange", () => {
+    const decision = decideRefresh({
+      signedIn: auth.status === "signed-in",
+      visible: document.visibilityState === "visible",
+      online: navigator.onLine !== false,
+      busy: auth.syncState === "syncing" || debounceTimer !== null || cloudDeleted,
+      tokenValid: token !== null && Date.now() < tokenExpiresAt,
+      lastSyncAt: auth.lastSyncAt,
+      now: Date.now(),
+    })
+    if (decision === "sync") void run(() => fullSync(false))
+    else if (decision === "pending" && isDirty() && (auth.syncState === "synced" || auth.syncState === "idle")) {
+      setState("pending") // só quando há algo daqui ainda não enviado
+    }
   })
 
   window.__mprjAuth = auth

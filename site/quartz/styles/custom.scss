@@ -105,6 +105,14 @@
   --ds-h2-bg: #F6F4F1;
   --ds-search-mark-bg: #FEF08A;
   --ds-search-mark-tx: #2B2A29;
+
+  /* Marca-texto pessoal (FEAT-021): fundo do grifo (-bg) e contorno/sublinhado (-bd) */
+  --ds-hl-yellow-bg: #FFEFA3;
+  --ds-hl-yellow-bd: #A87B00;
+  --ds-hl-green-bg: #CFEBC6;
+  --ds-hl-green-bd: #3F7D31;
+  --ds-hl-blue-bg: #CDE2F7;
+  --ds-hl-blue-bd: #2F6DA8;
   --ds-zebra: #FBFBF9;
   --mgp-surface-reading-hover: #F8F7F3;
 
@@ -278,6 +286,14 @@
   --ds-h2-bg: #2E2A26;
   --ds-search-mark-bg: rgba(254, 240, 138, 0.28);
   --ds-search-mark-tx: #FAF6E8;
+
+  /* Marca-texto pessoal (FEAT-021): tons translúcidos sobre o chumbo, texto continua claro */
+  --ds-hl-yellow-bg: rgba(234, 190, 40, 0.22);
+  --ds-hl-yellow-bd: #E3BF4A;
+  --ds-hl-green-bg: rgba(104, 178, 88, 0.26);
+  --ds-hl-green-bd: #86C773;
+  --ds-hl-blue-bg: rgba(88, 150, 226, 0.28);
+  --ds-hl-blue-bd: #7FB2EC;
   --ds-zebra: #282523;
   --mgp-surface-reading-hover: #302C29;
 

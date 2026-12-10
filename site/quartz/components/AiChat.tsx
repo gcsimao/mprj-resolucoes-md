@@ -184,6 +184,33 @@ export default (() => {
           <div id="ai-chat-messages" class="ai-chat-messages" aria-live="polite"></div>
 
           <form id="ai-chat-form" class="ai-chat-form">
+            {/* FEAT-021: trecho trazido pela barra de leitura ("Perguntar à IA"); preenchido por JS via textContent */}
+            <div id="ai-quote-block" class="ai-quote-block" hidden>
+              <div class="ai-quote-head">
+                <span class="ai-context-badge">Trecho citado</span>
+                <span id="ai-quote-ref" class="ai-quote-ref"></span>
+                <button
+                  type="button"
+                  id="ai-quote-dismiss"
+                  class="ai-quote-dismiss"
+                  title="Descartar citação"
+                  aria-label="Descartar citação"
+                  dangerouslySetInnerHTML={{ __html: aiIcon("close", 14) }}
+                />
+              </div>
+              <p id="ai-quote-text" class="ai-quote-text"></p>
+              <button type="button" id="ai-quote-more" class="ai-quote-more" aria-expanded="false" hidden>
+                Ver mais
+              </button>
+              <div id="ai-quote-shortcuts" class="ai-quote-shortcuts">
+                <button type="button" id="ai-quote-explain" class="ai-btn-secondary ai-quote-shortcut">
+                  Explicar trecho
+                </button>
+                <button type="button" id="ai-quote-related" class="ai-btn-secondary ai-quote-shortcut">
+                  Ver normas relacionadas
+                </button>
+              </div>
+            </div>
             <div class="ai-composer-box" id="ai-composer-box">
               <textarea
                 id="ai-chat-input"
@@ -404,7 +431,7 @@ export default (() => {
 
                 <h3 class="ai-account-heading">Backup</h3>
                 <p class="ai-account-text">
-                  Guarde uma cópia das suas preferências em um arquivo, ou traga de volta um backup anterior. Funciona com ou sem login.
+                  Guarde uma cópia das suas preferências, grifos e anotações em um arquivo, ou traga de volta um backup anterior: ele é juntado ao que já existe (em item repetido vale o mais recente). Funciona com ou sem login.
                 </p>
                 <div class="ai-account-actions">
                   <button type="button" id="ai-data-export" class="ai-btn-secondary">
