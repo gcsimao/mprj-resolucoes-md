@@ -721,6 +721,12 @@ article img:focus-visible {
     margin-top: 0.75rem;
     border-radius: var(--ds-radius-box);
   }
+
+  /* Celular em retrato: faixa interna de 36px à esquerda para o botão "⋮" dos artigos caber
+     inteiro dentro do card (botão de 22px centralizado nela, ver .mgp-ref-art-anchor) */
+  @media all and (max-width: 640px) {
+    padding-left: 2.25rem;
+  }
 }
 
 .page > #quartz-body .page-header {
@@ -3507,6 +3513,7 @@ article li:has(> .mgp-ref-art-anchor) {
    que repassa as duas às pseudo-camadas. Respiro de 7px até o "Art." sem mexer no texto. */
 article .mgp-ref-art-anchor[role="button"] {
   --mgp-art-btn-size: 26px;
+  --mgp-art-btn-icon: 15px;
   --mgp-art-btn-left: calc(-1 * (var(--mgp-art-btn-size) + 7px));
   --mgp-art-btn-top: 0px;
   cursor: pointer;
@@ -3541,10 +3548,10 @@ article .mgp-ref-art-anchor[role="button"] {
   }
 
   &::after {
-    top: calc(var(--mgp-art-btn-top) + (var(--mgp-art-btn-size) - 15px) / 2);
-    left: calc(var(--mgp-art-btn-left) + (var(--mgp-art-btn-size) - 15px) / 2);
-    width: 15px;
-    height: 15px;
+    top: calc(var(--mgp-art-btn-top) + (var(--mgp-art-btn-size) - var(--mgp-art-btn-icon)) / 2);
+    left: calc(var(--mgp-art-btn-left) + (var(--mgp-art-btn-size) - var(--mgp-art-btn-icon)) / 2);
+    width: var(--mgp-art-btn-icon);
+    height: var(--mgp-art-btn-icon);
     background-color: currentColor;
     pointer-events: none;
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='5' r='2.2'/%3E%3Ccircle cx='12' cy='12' r='2.2'/%3E%3Ccircle cx='12' cy='19' r='2.2'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -3560,6 +3567,16 @@ article .mgp-ref-art-anchor[role="button"] {
 @supports (top: 1lh) {
   article .mgp-ref-art-anchor[role="button"] {
     --mgp-art-btn-top: calc((1lh - var(--mgp-art-btn-size)) / 2);
+  }
+}
+
+/* Celular em retrato: botão de 22px (ícone de 14px) centralizado na faixa interna de 36px do
+   card (padding-left do .center): 7px até a borda do card e 7px até o "Art." */
+@media all and (max-width: 640px) {
+  article .mgp-ref-art-anchor[role="button"] {
+    --mgp-art-btn-size: 22px;
+    --mgp-art-btn-icon: 14px;
+    --mgp-art-btn-left: calc(-1 * (var(--mgp-art-btn-size) + 7px));
   }
 }
 
