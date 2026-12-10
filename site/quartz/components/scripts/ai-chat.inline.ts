@@ -3,6 +3,7 @@ import { setupAccountSettings } from "./account-settings"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 import { normalizeSlug } from "./acervo-filter"
 import { loadSharedAiIndex } from "./ai-index-cache"
+import { readLlmStream } from "./ai-chat-stream"
 import {
   type AiIndexItem,
   type AiIndexPayload,
@@ -729,12 +730,17 @@ async function callLlmApi(params: {
   messages: { role: "user" | "assistant"; content: string }[]
   maxTokens?: number
   signal?: AbortSignal
+  /** Com callback, a resposta chega em streaming (SSE): `onDelta(texto acumulado)` a cada trecho. */
+  onDelta?: (accumulated: string) => void
 }): Promise<string> {
-  const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400, signal } = params
+  const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400, signal, onDelta } = params
+  const streaming = typeof onDelta === "function"
 
   if (provider === "gemini") {
     const modelId = normalizeGeminiModelId(model)
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`
+    // A chave segue só no cabeçalho x-goog-api-key, nunca na URL (nem no modo streaming)
+    const action = streaming ? "streamGenerateContent?alt=sse" : "generateContent"
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:${action}`
     const contents = messages.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
@@ -757,6 +763,11 @@ async function callLlmApi(params: {
     })
     if (!resp.ok) {
       throw new Error(mapApiError(resp.status, await resp.text()))
+    }
+    if (streaming) {
+      const text = await readLlmStream(resp, "gemini", onDelta!)
+      if (!text) throw new Error("A API do Gemini retornou uma resposta vazia.")
+      return text
     }
     const data = await resp.json()
     const parts = data?.candidates?.[0]?.content?.parts
@@ -782,10 +793,17 @@ async function callLlmApi(params: {
       temperature: 0.2,
       max_tokens: maxTokens,
       messages: [{ role: "system", content: systemPrompt }, ...messages],
+      ...(streaming ? { stream: true } : {}),
     }),
   })
   if (!resp.ok) {
     throw new Error(mapApiError(resp.status, await resp.text()))
+  }
+  if (streaming) {
+    // Provedor custom sem SSE responde em JSON: readLlmStream lê a resposta inteira
+    const text = await readLlmStream(resp, "openai", onDelta!)
+    if (!text) throw new Error("A API retornou uma resposta vazia.")
+    return text
   }
   const data = await resp.json()
   const text = data?.choices?.[0]?.message?.content
@@ -807,6 +825,12 @@ function looksLikePlausibleApiKey(provider: string, key: string): boolean {
 let busyChatId: string | null = null
 /** Turno em andamento (Parar = abort). */
 let currentAbort: AbortController | null = null
+/**
+ * Texto já recebido da resposta em andamento (streaming). Fica no módulo: trocar de página no meio
+ * não interrompe nada, e a página nova mostra a bolha com o que chegou até ali. Só vai para o
+ * localStorage quando o turno termina (concluído, interrompido ou com erro), nunca a cada trecho.
+ */
+const activeTurn = { chatId: null as string | null, partialText: "" }
 
 /** Trecho à espera de uma pergunta (FEAT-021). Fica no módulo: sobrevive à navegação SPA. */
 let pendingQuote: ChatQuote | null = null
@@ -817,6 +841,8 @@ interface MountedChatUi {
   deliverTurn(chatId: string, msg: ChatMessage): void
   /** Atualiza a tela depois que o turno saiu de "em andamento" (botão Enviar, botão flutuante). */
   afterTurn(): void
+  /** Chegou trecho novo da resposta em andamento (o texto acumulado está em activeTurn). */
+  streamUpdate(): void
 }
 let mountedUi: MountedChatUi | null = null
 
@@ -1501,6 +1527,59 @@ function initAiChat() {
     bubble.appendChild(srcBox)
   }
 
+  // ---- Streaming: bolha ao vivo com o texto parcial ----
+  /** Texto parcial (markdown seguro) + cursor discreto no fim do último bloco. */
+  function fillLiveBubble(bubble: HTMLElement, text: string) {
+    bubble.innerHTML = formatSafeMarkdown(text, baseDir)
+    const cursor = document.createElement("span")
+    cursor.className = "ai-stream-cursor"
+    cursor.setAttribute("aria-hidden", "true")
+    let target: Element = bubble
+    const last = bubble.lastElementChild
+    if (last) target = last.matches("ul, ol") ? (last.lastElementChild ?? last) : last
+    if (target.matches("pre, table, hr")) target = bubble
+    target.appendChild(cursor)
+  }
+
+  const STREAM_MIN_MS = 40
+  let streamFrame = 0
+  let streamTimer = 0
+  let lastStreamPaint = 0
+  /** Junta os trechos (no máximo um desenho por quadro e a cada ~40 ms) e desenha a bolha ao vivo. */
+  function scheduleStreamPaint() {
+    if (disposed || streamFrame || streamTimer) return
+    const wait = STREAM_MIN_MS - (performance.now() - lastStreamPaint)
+    const paint = () => {
+      streamFrame = requestAnimationFrame(() => {
+        streamFrame = 0
+        paintStream()
+      })
+    }
+    if (wait > 0) {
+      streamTimer = window.setTimeout(() => {
+        streamTimer = 0
+        paint()
+      }, wait)
+    } else paint()
+  }
+
+  function paintStream() {
+    if (disposed || drawer!.hidden) return // painel fechado: ao abrir, renderMessages desenha o parcial
+    if (activeTurn.chatId === null || activeTurn.chatId !== store.activeChatId || !activeTurn.partialText) return
+    const bubble = messagesEl!.querySelector<HTMLElement>(".ai-msg.is-live")
+    if (!bubble) return
+    lastStreamPaint = performance.now()
+    // Só acompanha o fim se a pessoa já estava perto dele (rolou para cima para ler? não puxa de volta)
+    const nearBottom = messagesEl!.scrollHeight - messagesEl!.scrollTop - messagesEl!.clientHeight < 80
+    fillLiveBubble(bubble, activeTurn.partialText)
+    if (nearBottom) messagesEl!.scrollTop = messagesEl!.scrollHeight
+  }
+
+  window.addCleanup(() => {
+    if (streamFrame) cancelAnimationFrame(streamFrame)
+    if (streamTimer) window.clearTimeout(streamTimer)
+  })
+
   function renderMessages() {
     if (disposed) return
     messagesEl!.innerHTML = ""
@@ -1527,18 +1606,33 @@ function initAiChat() {
 
       const bubble = document.createElement("div")
       bubble.className = `ai-msg ai-msg-${msg.role}`
+      // Interrompida com texto já recebido: o texto fica legível e ganha um aviso no fim
+      const partialAborted = msg.status === "aborted" && msg.content !== ABORTED_TEXT
       if (msg.status === "error") bubble.classList.add("is-error")
-      if (msg.status === "aborted") bubble.classList.add("is-aborted")
+      if (msg.status === "aborted") bubble.classList.add(partialAborted ? "is-partial" : "is-aborted")
       if (msg.loading) {
-        bubble.innerHTML =
-          '<span class="ai-loading-indicator">' +
-          '<span class="ai-spinner" aria-hidden="true"></span>' +
-          "<span>Pesquisando normas e consultando a IA</span>" +
-          '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
-          "</span>"
+        // Bolha da resposta em andamento: atualizada ao vivo por streamUpdate()
+        bubble.classList.add("is-live")
+        bubble.setAttribute("aria-busy", "true")
+        const streamingHere =
+          i === history.length - 1 && activeTurn.chatId !== null && activeTurn.chatId === store.activeChatId
+        if (streamingHere && activeTurn.partialText) fillLiveBubble(bubble, activeTurn.partialText)
+        else
+          bubble.innerHTML =
+            '<span class="ai-loading-indicator">' +
+            '<span class="ai-spinner" aria-hidden="true"></span>' +
+            "<span>Pesquisando normas e consultando a IA</span>" +
+            '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
+            "</span>"
       } else {
         bubble.innerHTML = formatSafeMarkdown(msg.content, baseDir)
         if (msg.role === "user" && msg.quote) bubble.prepend(buildQuoteEcho(msg.quote))
+        if (partialAborted) {
+          const note = document.createElement("p")
+          note.className = "ai-msg-partial-note"
+          note.textContent = "Resposta interrompida: o texto acima ficou incompleto."
+          bubble.appendChild(note)
+        }
       }
       renderSources(msg, bubble)
       row.appendChild(bubble)
@@ -1654,6 +1748,7 @@ function initAiChat() {
     sessionStorage.setItem(STORAGE_KEYS.isOpen, open ? "1" : "0")
     if (open) writePendingFab(null) // abriu o painel: o aviso foi visto
     syncFabStatus()
+    if (open) paintStream() // resposta em streaming com o painel fechado: mostra o que já chegou
     if (!open) {
       voice?.cancel() // painel fechado: microfone desligado
       if (isFullscreen()) setFullscreen(false)
@@ -2098,6 +2193,8 @@ function initAiChat() {
     const signal = abort.signal
     currentAbort = abort
     busyChatId = chat.id
+    activeTurn.chatId = chat.id
+    activeTurn.partialText = ""
     writePendingFab(null)
     syncFabStatus()
     resetTransientUi()
@@ -2107,6 +2204,8 @@ function initAiChat() {
     renderAll()
     // Resposta final do turno; é entregue (no finally) à interface montada na página atual
     let finalMsg: ChatMessage | null = null
+    /** Normas consultadas e termos expandidos (prontos antes da resposta; valem também para o parcial). */
+    let turnExtras: Pick<ChatMessage, "sources" | "expansions"> = {}
     const finish = (msg: ChatMessage) => {
       finalMsg = { ...msg, messageId: newMessageId() }
     }
@@ -2532,16 +2631,7 @@ ${outline}`)
         },
       ]
 
-      const answer = await callLlmApi({
-        provider,
-        apiKey,
-        model,
-        baseUrl,
-        systemPrompt,
-        messages: augmentedMessages,
-        signal,
-      })
-
+      // Fontes calculadas antes da resposta: uma resposta interrompida no meio também as mostra
       const sourcesRaw = [
         ...(currentItem ? [currentItem] : []),
         ...filteredPrimary.slice(0, currentItem ? 3 : 5),
@@ -2566,27 +2656,53 @@ ${outline}`)
           colecao: it.colecao,
         })),
       ]
+      turnExtras = { sources, ...(expansions.length > 0 ? { expansions } : {}) }
+
+      // Streaming: cada trecho atualiza o texto do turno (módulo) e a bolha da página montada agora
+      const answer = await callLlmApi({
+        provider,
+        apiKey,
+        model,
+        baseUrl,
+        systemPrompt,
+        messages: augmentedMessages,
+        signal,
+        onDelta: (text) => {
+          if (activeTurn.chatId !== chat.id || signal.aborted) return
+          activeTurn.partialText = text
+          mountedUi?.streamUpdate()
+        },
+      })
 
       finish({
         role: "assistant",
         content: answer,
-        sources,
-        ...(expansions.length > 0 ? { expansions } : {}),
+        ...turnExtras,
         status: "done",
         meta,
       })
     } catch (err: any) {
       const aborted = signal.aborted || err?.name === "AbortError"
+      // Texto já recebido não se perde: Parar guarda o parcial; erro no meio guarda o parcial + o erro
+      const partial = activeTurn.chatId === chat.id ? activeTurn.partialText.trim() : ""
+      const errorLine = `**Erro ao consultar a API:** ${err?.message || "Erro desconhecido."}`
       finish(aborted
-        ? { role: "assistant", content: ABORTED_TEXT, status: "aborted", meta }
+        ? partial
+          ? { role: "assistant", content: partial, ...turnExtras, status: "aborted", meta }
+          : { role: "assistant", content: ABORTED_TEXT, status: "aborted", meta }
         : {
             role: "assistant",
-            content: `**Erro ao consultar a API:** ${err?.message || "Erro desconhecido."}`,
+            content: partial ? `${partial}\n\n${errorLine}` : errorLine,
+            ...(partial ? turnExtras : {}),
             status: "error",
             meta,
           },
       )
     } finally {
+      if (activeTurn.chatId === chat.id) {
+        activeTurn.chatId = null
+        activeTurn.partialText = ""
+      }
       const result: ChatMessage = finalMsg ?? { role: "assistant", content: ABORTED_TEXT, status: "aborted", messageId: newMessageId() }
       // 1º grava na conversa certa (na página que estiver montada agora, que pode não ser esta)
       const ui = mountedUi
@@ -2617,6 +2733,9 @@ ${outline}`)
       if (disposed) return
       syncFabStatus()
       renderAll()
+    },
+    streamUpdate() {
+      scheduleStreamPaint()
     },
   }
   uiRef = ui

@@ -654,6 +654,51 @@
   }
 }
 
+/* =========================================================
+   Streaming (ai-chat-stream.ts): cursor na bolha ao vivo e resposta interrompida com texto
+   ========================================================= */
+.ai-stream-cursor {
+  display: inline-block;
+  width: 0.45em;
+  height: 1.05em;
+  margin-left: 0.12em;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background-color: var(--ds-brand);
+  opacity: 0.7;
+  animation: aiStreamBlink 1s steps(2, start) infinite;
+}
+
+@keyframes aiStreamBlink {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* Parar com texto já recebido: o texto segue legível; o aviso discreto fica no fim */
+.ai-msg-partial-note {
+  margin: 0.55rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--ds-line-warm);
+  color: var(--ds-text-muted);
+  font-size: 0.78rem;
+  font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Sem piscar: o cursor fica parado e mais claro enquanto a resposta chega */
+  .ai-stream-cursor {
+    animation: none;
+    opacity: 0.45;
+  }
+}
+
+@media print {
+  .ai-stream-cursor {
+    display: none;
+  }
+}
+
 .ai-loading-indicator {
   display: inline-flex;
   align-items: center;
