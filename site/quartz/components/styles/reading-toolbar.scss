@@ -432,3 +432,90 @@ textarea.mgp-read-card-text {
     display: none !important;
   }
 }
+
+/* =========================================================
+   Menu do artigo "⋮" (article-anchor-link.ts, no <body>)
+   Camada 936: acima do cabeçalho e da barra/cartão de leitura, abaixo da busca, do chat e dos modais.
+   ========================================================= */
+.mgp-art-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 936;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 13rem;
+  max-width: calc(100vw - 1rem);
+  box-sizing: border-box;
+  padding: 0.3rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-card);
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-popover);
+  color: var(--ds-text);
+  font-family: var(--bodyFont);
+  // Só aparece depois de posicionado (evita "pulo" a partir do canto da tela)
+  visibility: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+
+  &.is-ready {
+    visibility: visible;
+  }
+}
+
+.mgp-art-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  height: 2rem;
+  padding: 0 0.6rem;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background-color: transparent;
+  color: var(--ds-text-2);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+
+  svg {
+    flex: 0 0 auto;
+    color: var(--ds-text-muted);
+    transition: color 0.14s ease;
+  }
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--ds-brand-soft);
+    color: var(--ds-brand);
+
+    svg {
+      color: var(--ds-brand);
+    }
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mgp-art-menu-item,
+  .mgp-art-menu-item svg {
+    transition: none;
+  }
+}
+
+@media print {
+  .mgp-art-menu {
+    display: none !important;
+  }
+}

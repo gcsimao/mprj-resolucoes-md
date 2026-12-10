@@ -3489,70 +3489,163 @@ body[data-slug^="referencia-base/ref-"] {
   scroll-margin-top: 2rem;
 }
 
-/* Atalho "#" do artigo (article-anchor-link.ts): a própria âncora vira o botão que copia o link
-   direto (#art-X). Fica na margem esquerda do parágrafo e só aparece no hover ou no foco. */
-article p:has(> .mgp-ref-art-anchor) {
+/* Menu do artigo "⋮" (article-anchor-link.ts): a própria âncora vira o gatilho do menu (Copiar
+   link, Citar artigo, Perguntar à IA). Fica na margem esquerda do parágrafo, sem deslocar o texto,
+   e só aparece no hover, no foco ou com o menu daquele artigo aberto. */
+article p:has(> .mgp-ref-art-anchor),
+article li:has(> .mgp-ref-art-anchor) {
   position: relative;
 }
 
+/* Mini-botão de 26×26px: ::before é a caixa (fundo/borda/halo) e ::after o ícone de 3 pontos
+   (15×15px, máscara SVG pintada com currentColor). Cor e opacidade ficam no próprio <span> (vazio),
+   que repassa as duas às pseudo-camadas. Respiro de 7px até o "Art." sem mexer no texto. */
 article .mgp-ref-art-anchor[role="button"] {
+  --mgp-art-btn-size: 26px;
+  --mgp-art-btn-left: calc(-1 * (var(--mgp-art-btn-size) + 7px));
+  --mgp-art-btn-top: 0px;
   cursor: pointer;
+  color: var(--ds-text-muted);
+  opacity: 0.28;
+  transition:
+    opacity 150ms ease,
+    color 150ms ease;
 
-  &::before {
-    content: "#";
+  &::before,
+  &::after {
+    content: "";
     position: absolute;
-    top: 0;
-    left: -1.15rem;
-    width: 1.05rem;
-    font-family: var(--codeFont);
-    font-weight: 600;
-    line-height: inherit;
-    text-align: center;
-    color: var(--ds-text-muted);
-    border-radius: var(--ds-radius-control);
-    opacity: 0;
-    transition:
-      opacity 0.14s ease,
-      color 0.14s ease,
-      background-color 0.14s ease;
+    box-sizing: border-box;
   }
 
-  &:hover::before {
-    color: var(--ds-brand);
-    background-color: var(--ds-brand-soft);
+  &::before {
+    top: var(--mgp-art-btn-top);
+    left: var(--mgp-art-btn-left);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mgp-art-btn-size);
+    height: var(--mgp-art-btn-size);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background-color: transparent;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  &::after {
+    top: calc(var(--mgp-art-btn-top) + (var(--mgp-art-btn-size) - 15px) / 2);
+    left: calc(var(--mgp-art-btn-left) + (var(--mgp-art-btn-size) - 15px) / 2);
+    width: 15px;
+    height: 15px;
+    background-color: currentColor;
+    pointer-events: none;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='5' r='2.2'/%3E%3Ccircle cx='12' cy='12' r='2.2'/%3E%3Ccircle cx='12' cy='19' r='2.2'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='5' r='2.2'/%3E%3Ccircle cx='12' cy='12' r='2.2'/%3E%3Ccircle cx='12' cy='19' r='2.2'/%3E%3C/svg%3E") center / contain no-repeat;
   }
 
   &:focus-visible {
     outline: none;
-
-    &::before {
-      opacity: 1;
-      color: var(--ds-brand);
-      box-shadow: var(--ds-focus-halo);
-    }
   }
 }
 
-article p:hover > .mgp-ref-art-anchor[role="button"]::before,
-article p:focus-within > .mgp-ref-art-anchor[role="button"]::before {
+/* Centraliza o botão na 1ª linha do parágrafo (navegadores sem a unidade lh ficam no topo) */
+@supports (top: 1lh) {
+  article .mgp-ref-art-anchor[role="button"] {
+    --mgp-art-btn-top: calc((1lh - var(--mgp-art-btn-size)) / 2);
+  }
+}
+
+/* Hover/foco no parágrafo do artigo: o botão aparece por inteiro, neutro */
+article p:hover > .mgp-ref-art-anchor[role="button"],
+article li:hover > .mgp-ref-art-anchor[role="button"],
+article p:focus-within > .mgp-ref-art-anchor[role="button"],
+article li:focus-within > .mgp-ref-art-anchor[role="button"] {
   opacity: 1;
+  color: var(--ds-text);
+
+  &::before {
+    background-color: var(--ds-surface-2);
+    border-color: var(--ds-line-warm);
+  }
 }
 
-/* Com o destaque :target o parágrafo ganha recuo: o "#" acompanha */
-article p:has(> .mgp-ref-art-anchor:target) > .mgp-ref-art-anchor[role="button"]::before {
-  top: 0.35rem;
-  left: -1.15rem;
+/* Hover no próprio botão ou menu daquele artigo aberto: destaque institucional.
+   ":is(p, li) >" iguala a especificidade da regra do parágrafo acima; vindo depois, vence. */
+article :is(p, li) > .mgp-ref-art-anchor[role="button"]:hover,
+article :is(p, li) > .mgp-ref-art-anchor[role="button"]:focus-visible,
+article :is(p, li) > .mgp-ref-art-anchor[role="button"][aria-expanded="true"] {
+  opacity: 1;
+  color: var(--ds-brand);
+
+  &::before {
+    background-color: var(--ds-brand-soft);
+    border-color: var(--ds-brand);
+  }
 }
 
-/* Telas de toque não têm hover: o "#" fica sempre à vista, bem discreto */
+article .mgp-ref-art-anchor[role="button"]:focus-visible::before {
+  box-shadow: var(--ds-focus-halo);
+}
+
+/* Telas de toque não têm hover: o botão fica um pouco mais à vista */
 @media (hover: none) {
-  article .mgp-ref-art-anchor[role="button"]::before {
+  article .mgp-ref-art-anchor[role="button"] {
     opacity: 0.55;
   }
 }
 
-@media print {
+@media (prefers-reduced-motion: reduce) {
+  article .mgp-ref-art-anchor[role="button"],
   article .mgp-ref-art-anchor[role="button"]::before {
+    transition: none;
+  }
+}
+
+/* Chegada em #art-X (article-anchor-link.ts): o parágrafo do artigo ganha um destaque que some
+   sozinho em ~2,5 s, em vez de ficar pintado enquanto o hash estiver na URL (competia com os
+   grifos). Desenhado num ::after atrás do texto: não muda padding nem margem (o texto não pula). */
+article .mgp-art-arrival-pulse {
+  position: relative;
+  isolation: isolate;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -0.2rem -0.5rem;
+    z-index: -1;
+    border-left: 2px solid var(--ds-brand);
+    border-radius: var(--ds-radius-control);
+    background-color: var(--ds-brand-soft);
+    pointer-events: none;
+    animation: mgp-art-arrival 2.5s ease-out forwards;
+  }
+}
+
+@keyframes mgp-art-arrival {
+  0%,
+  40% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Movimento reduzido: sem animação; o destaque fica parado e sai com a classe (~2 s) */
+@media (prefers-reduced-motion: reduce) {
+  article .mgp-art-arrival-pulse::after {
+    animation: none;
+  }
+}
+
+@media print {
+  article .mgp-ref-art-anchor[role="button"]::before,
+  article .mgp-ref-art-anchor[role="button"]::after,
+  article .mgp-art-arrival-pulse::after {
     display: none !important;
   }
 }
@@ -3571,16 +3664,6 @@ article mark.mgp-search-jump {
 /* Prévia do Ctrl+K: clicar abre a norma no trecho clicado */
 .search-container .preview-container .preview-inner {
   cursor: pointer;
-}
-
-article p:has(> .mgp-ref-art-anchor:target) {
-  background-color: var(--ds-brand-soft);
-  box-shadow: inset 3px 0 0 var(--ds-brand);
-  border-radius: var(--ds-radius-control);
-  padding: 0.35rem 0.6rem;
-  margin-left: -0.6rem;
-  margin-right: -0.6rem;
-  transition: background-color 0.4s ease;
 }
 
 .mgp-ref-badges {

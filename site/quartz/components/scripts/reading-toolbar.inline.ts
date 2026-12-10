@@ -915,5 +915,5 @@ document.addEventListener("nav", () => {
     return
   }
   setupReading(article, slug)
-  setupArticleAnchorLinks(article)
+  setupArticleAnchorLinks(article, slug)
 })
