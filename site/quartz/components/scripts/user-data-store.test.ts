@@ -4,6 +4,8 @@ import {
   TOMBSTONE_TTL_MS,
   USER_DATA_KEY,
   activeItems,
+  bookmarkId,
+  cleanFolderName,
   createUserDataStore,
   emptyUserData,
   exportFileName,
@@ -236,7 +238,9 @@ describe("exportação", () => {
     const original = doc({
       updatedAt: "2026-12-01T00:00:00.000Z",
       preferences: { theme: "dark" },
-      bookmarks: [{ id: "b", slug: "cnmp/2019/res-1", tags: ["a", "b"] }],
+      bookmarks: [
+        { id: "bm:cnmp/2019/res-1", slug: "cnmp/2019/res-1", normTitle: "Res. fictícia 1", colecao: "cnmp", folder: "Dossiê A" },
+      ],
     })
     const back = parseUserData(serializeUserData(original))
     assert.ok(back && sameUserData(back, original))
@@ -494,5 +498,95 @@ describe("itens de lista: upsertItem / tombstoneItem", () => {
     upsertItem(list, grifo("h", ""), T3)
     assert.strictEqual(list[0].deletedAt, undefined)
     assert.strictEqual(list[0].updatedAt, T3)
+  })
+})
+
+// ---------- FEAT-022: favoritos (bookmarks) ----------
+
+const BM_SLUG = "conjuntas/2024/conj-exemplo"
+const favorito = (over: Record<string, unknown> = {}) => ({
+  id: bookmarkId(BM_SLUG),
+  slug: BM_SLUG,
+  normTitle: "Resolução Conjunta fictícia nº 1/2024",
+  createdAt: T1,
+  updatedAt: T1,
+  ...over,
+})
+const limpar = (bookmarks: unknown[]) =>
+  sanitizeUserData({ version: 1, updatedAt: T1, preferences: {}, bookmarks, highlights: [], notes: [] })!.bookmarks
+
+describe("sanitizeUserData: favoritos", () => {
+  test("só passam os campos permitidos, com a coleção derivada do slug", () => {
+    const [b] = limpar([favorito({ folder: "  Infância   e  Juventude ", apiKey: FAKE_KEY, extra: "x", colecao: "inventada" })])
+    assert.deepStrictEqual(Object.keys(b).sort(), ["colecao", "createdAt", "folder", "id", "normTitle", "slug", "updatedAt"])
+    assert.strictEqual(b.colecao, "conjuntas")
+    assert.strictEqual(b.folder, "Infância e Juventude")
+    assert.ok(!JSON.stringify(b).includes(FAKE_KEY))
+  })
+
+  test("limites: pasta até 80 e título até 300 caracteres", () => {
+    const [b] = limpar([favorito({ folder: "p".repeat(200), normTitle: "t".repeat(500) })])
+    assert.strictEqual(String(b.folder).length, 80)
+    assert.strictEqual(String(b.normTitle).length, 300)
+    assert.strictEqual(cleanFolderName("   "), "")
+    assert.strictEqual(cleanFolderName(42), "")
+  })
+
+  test("o id é sempre refeito a partir do slug (registro antigo com outro id é normalizado)", () => {
+    const [b] = limpar([favorito({ id: "id-antigo-qualquer" })])
+    assert.strictEqual(b.id, "bm:" + BM_SLUG)
+  })
+
+  test("slug que não é de norma/lei é descartado (ativo ou apagado)", () => {
+    assert.deepStrictEqual(limpar([favorito({ slug: "resolucoes/2024" })]), [])
+    assert.deepStrictEqual(limpar([favorito({ slug: "index" })]), [])
+    assert.deepStrictEqual(limpar([favorito({ slug: "tags/acervo/cnmp", deletedAt: T2 })]), [])
+    assert.deepStrictEqual(limpar([{ id: "sem-slug", normTitle: "x" }]), [])
+    assert.strictEqual(limpar([favorito({ slug: "referencia-base/ref-cf-1988" })]).length, 1)
+  })
+
+  test("tombstone sobrevive sem título e também tem o id normalizado", () => {
+    const [t] = limpar([{ id: "id-de-outro-aparelho", slug: BM_SLUG, updatedAt: T2, deletedAt: T2 }])
+    assert.deepStrictEqual(t, { id: "bm:" + BM_SLUG, slug: BM_SLUG, updatedAt: T2, deletedAt: T2 })
+  })
+
+  test("dois registros da mesma norma com ids diferentes viram um só (vence o mais novo)", () => {
+    const out = limpar([favorito({ id: "a", folder: "Velha", updatedAt: T1 }), favorito({ id: "b", folder: "Nova", updatedAt: T2 })])
+    assert.strictEqual(out.length, 1)
+    assert.strictEqual(out[0].folder, "Nova")
+  })
+
+  test("tombstone com id antigo apaga o favorito ativo da mesma norma se for mais novo", () => {
+    const out = limpar([favorito({ updatedAt: T1 }), { id: "id-antigo", slug: BM_SLUG, updatedAt: T2, deletedAt: T2 }])
+    assert.strictEqual(out.length, 1)
+    assert.strictEqual(out[0].deletedAt, T2)
+  })
+})
+
+describe("mergeUserData: favoritos entre aparelhos", () => {
+  const NOW = Date.parse(T3) + 1000
+
+  test("a mesma norma favoritada nos dois aparelhos não duplica", () => {
+    const a = doc({ updatedAt: T1, bookmarks: limpar([favorito({ folder: "A", updatedAt: T1 })]) })
+    const b = doc({ updatedAt: T2, bookmarks: limpar([favorito({ folder: "B", updatedAt: T2 })]) })
+    const m = mergeUserData(a, b, NOW)
+    assert.strictEqual(m.bookmarks.length, 1)
+    assert.strictEqual(m.bookmarks[0].folder, "B")
+    assert.strictEqual(mergeUserData(b, a, NOW).bookmarks[0].folder, "B")
+  })
+
+  test("favorito removido num aparelho não ressuscita ao juntar com a cópia antiga do outro", () => {
+    const removido = doc({ updatedAt: T2, bookmarks: limpar([{ id: bookmarkId(BM_SLUG), slug: BM_SLUG, updatedAt: T2, deletedAt: T2 }]) })
+    const antigo = doc({ updatedAt: T1, bookmarks: limpar([favorito({ updatedAt: T1 })]) })
+    for (const m of [mergeUserData(removido, antigo, NOW), mergeUserData(antigo, removido, NOW)]) {
+      assert.strictEqual(m.bookmarks.length, 1)
+      assert.strictEqual(activeItems(m.bookmarks).length, 0)
+    }
+  })
+
+  test("favoritar de novo depois de remover vence a exclusão antiga", () => {
+    const removido = doc({ updatedAt: T2, bookmarks: limpar([{ id: bookmarkId(BM_SLUG), slug: BM_SLUG, updatedAt: T2, deletedAt: T2 }]) })
+    const refeito = doc({ updatedAt: T3, bookmarks: limpar([favorito({ updatedAt: T3 })]) })
+    assert.strictEqual(activeItems(mergeUserData(removido, refeito, NOW).bookmarks).length, 1)
   })
 })

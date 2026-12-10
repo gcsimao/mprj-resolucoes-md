@@ -1635,6 +1635,8 @@ function initAiChat() {
       if (convOverlayOpen) setConvVisible(false)
     }
     syncCompactClasses()
+    // Tela pequena (gaveta por cima da página): um painel por vez
+    if (open && window.innerWidth < 1024) document.dispatchEvent(new CustomEvent("mprj:notes-close", { detail: {} }))
     if (open) {
       // Com o painel escondido a rolagem não tem efeito: ao mostrar, vai para a última mensagem
       if (editingIndex === null && feedbackFormIndex === null) {
@@ -1789,6 +1791,10 @@ function initAiChat() {
   })
   on(stopBtn, "click", () => {
     currentAbort?.abort()
+  })
+  // Meu Acervo (FEAT-022) aberto em tela pequena: este painel fecha (sem interromper a resposta)
+  on(document as unknown as EventTarget, "mprj:ai-chat-close", () => {
+    if (!drawer.hidden) setDrawerOpen(false)
   })
 
   // Barra de leitura (FEAT-021): "Perguntar à IA" sobre um trecho. Abre o painel na conversa ativa

@@ -25,6 +25,7 @@ import Flex from "./Flex"
 import ConditionalRender from "./ConditionalRender"
 import AiChat from "./AiChat"
 import ReadingToolbar from "./ReadingToolbar"
+import NotesPanel from "./NotesPanel"
 import CleanViewToggle from "./CleanViewToggle"
 import PageFind from "./PageFind"
 import TopHeader from "./TopHeader"
@@ -58,6 +59,7 @@ export {
   ConditionalRender,
   AiChat,
   ReadingToolbar,
+  NotesPanel,
   CleanViewToggle,
   PageFind,
   TopHeader,

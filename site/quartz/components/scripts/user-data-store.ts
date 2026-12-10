@@ -1,8 +1,10 @@
 // Dados pessoais da wiki (schema v1, local-first): preferências, marca-texto (highlights), notas
-// e, no futuro, favoritos. Lógica pura (sem DOM), testada em user-data-store.test.ts.
+// e favoritos (bookmarks). Lógica pura (sem DOM), testada em user-data-store.test.ts.
 // Exclusão de item de lista = "tombstone" (o item fica só com id/slug/datas + deletedAt), para
 // que um grifo apagado num computador não ressuscite ao sincronizar com outro.
 // A chave de API do Assistente IA NUNCA passa por aqui: o saneamento só copia campos conhecidos.
+
+import { isReadingSlug, normalizeReadingSlug } from "./reading-scope"
 
 export const USER_DATA_KEY = "mprj_user_data_v1"
 export const USER_DATA_EVENT = "mprj:user-data-change"
@@ -37,7 +39,7 @@ export interface HighlightItem extends UserItem {
   deletedAt?: string
 }
 
-/** Nota pessoal; nesta entrega sempre ligada a um grifo por highlightId. */
+/** Nota pessoal: ligada a um grifo (highlightId) ou nota geral da norma (sem highlightId). */
 export interface NoteItem extends UserItem {
   slug: string
   normTitle: string
@@ -48,6 +50,33 @@ export interface NoteItem extends UserItem {
   createdAt: string
   updatedAt: string
   deletedAt?: string
+}
+
+/**
+ * Favorito: no máximo um por norma. O id é sempre "bm:<slug>" (ver bookmarkId), para que dois
+ * aparelhos que favoritam a mesma norma caiam no mesmo registro ao sincronizar.
+ */
+export interface BookmarkItem extends UserItem {
+  slug: string
+  normTitle: string
+  colecao?: string
+  /** Dossiê/pasta; ausente = "Sem pasta". A pasta só existe enquanto algum favorito a usa. */
+  folder?: string
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string
+}
+
+export const MAX_FOLDER_NAME = 80
+
+export function bookmarkId(slug: string): string {
+  return `bm:${normalizeReadingSlug(slug)}`
+}
+
+/** Nome de pasta: sem espaços nas pontas, espaços internos colapsados, até 80 caracteres. */
+export function cleanFolderName(raw: unknown): string {
+  if (typeof raw !== "string") return ""
+  return raw.replace(/\s+/g, " ").trim().slice(0, MAX_FOLDER_NAME).trim()
 }
 
 export interface UserPreferences {
@@ -197,10 +226,32 @@ function cleanNote(item: UserItem): UserItem | null {
   return out
 }
 
+/**
+ * Favorito: campos permitidos por nome. O slug precisa ser de norma/lei e o id é SEMPRE refeito
+ * a partir dele, inclusive em tombstones (registro antigo ou de outro aparelho com id diferente
+ * é normalizado, e o cleanList junta os repetidos pelo carimbo mais novo).
+ */
+function cleanBookmark(item: UserItem): UserItem | null {
+  const slug = normalizeReadingSlug(str(item.slug, 300))
+  if (!isReadingSlug(slug)) return null
+  const id = bookmarkId(slug)
+  if (isDeleted(item)) return cleanTombstone({ ...item, id, slug })
+  const out: UserItem = {
+    id,
+    slug,
+    normTitle: str(item.normTitle, 300).replace(/\s+/g, " ").trim(),
+    colecao: slug.split("/")[0],
+  }
+  const folder = cleanFolderName(item.folder)
+  if (folder) out.folder = folder
+  copyDates(item, out)
+  return out
+}
+
 type ListField = (typeof LIST_FIELDS)[number]
 
 const ITEM_CLEANERS: Record<ListField, (item: UserItem) => UserItem | null> = {
-  bookmarks: (item) => item,
+  bookmarks: cleanBookmark,
   highlights: cleanHighlight,
   notes: cleanNote,
 }

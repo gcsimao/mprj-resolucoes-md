@@ -1,5 +1,6 @@
 // Cabeçalho global (FEAT-013): barra fixa de ponta a ponta, renderizada antes de #quartz-root
-// (ver renderPage.tsx). Esquerda: Início + título; direita: Filtrar, Tema, Configurações e Entrar.
+// (ver renderPage.tsx). Esquerda: Início + título; direita: Meu Acervo, Filtrar, Tema,
+// Configurações e Entrar. O painel "Meu Acervo" (FEAT-022) é o NotesPanel.tsx; aqui fica só o botão.
 // A modal do Filtro e o popover de Entrar são montados por JS direto no <body> (fora desta barra),
 // para não herdarem o z-index dela e ficarem acima do painel do Assistente IA.
 import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
@@ -25,6 +26,13 @@ const HomeIcon = () => (
   <svg {...svgProps} width="18" height="18">
     <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
     <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </svg>
+)
+
+const AcervoIcon = () => (
+  <svg {...svgProps} width="16" height="16">
+    <path d="M10 2v8l3-3 3 3V2" />
+    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
   </svg>
 )
 
@@ -82,6 +90,19 @@ export default (() => {
           </a>
 
           <div class="mgp-header-actions">
+            <button
+              type="button"
+              class="mgp-header-btn mgp-notes-trigger"
+              aria-expanded="false"
+              aria-controls="mgp-notes-panel"
+              aria-label="Meu Acervo: notas, grifos e favoritos"
+              title="Meu Acervo: notas, grifos e favoritos"
+            >
+              <AcervoIcon />
+              <span class="mgp-header-btn-label">Meu Acervo</span>
+              <span class="mgp-header-badge" hidden aria-hidden="true"></span>
+            </button>
+
             <button
               type="button"
               class="mgp-header-btn mgp-filter-trigger"

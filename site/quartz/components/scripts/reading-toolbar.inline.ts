@@ -13,7 +13,6 @@ import {
   browserUserDataStore,
   newItemId,
   timeOf,
-  tombstoneItem,
   upsertItem,
   type HighlightColor,
   type UserItem,
@@ -38,7 +37,6 @@ import {
   articleLabelFromText,
   formatCitationHtml,
   formatCitationText,
-  shortReference,
   type CitationInput,
 } from "./reading-citation"
 import {
@@ -48,15 +46,28 @@ import {
   isReferenceSlug,
   normalizeReadingSlug,
 } from "./reading-scope"
+import {
+  MAX_NOTE,
+  MAX_QUOTE,
+  READING_APPLIED_EVENT,
+  READING_FOCUS_EVENT,
+  askAiAbout,
+  centerTop,
+  copyRich,
+  currentNormTitle,
+  hideTip,
+  removeHighlightIn,
+  saveHighlightNote,
+  showTip,
+  takePendingJump,
+} from "./reading-actions"
 
-const AI_QUOTE_EVENT = "mprj:ai-quote-ask"
-const MAX_QUOTE = 4000
-const MAX_NOTE = 20000
+/** Quanto tempo o grifo fica pulsando depois de "Ir para o trecho". */
+const PULSE_MS = 1700
 /** Âncoras de artigo da Legislação Estruturante (o formato do id é validado em reading-citation). */
 const ARTICLE_ANCHOR_SELECTOR = '[id^="art-"], [id^="adct-art-"]'
 
 const COLOR_LABEL: Record<HighlightColor, string> = { yellow: "amarelo", green: "verde", blue: "azul" }
-
 
 const store = browserUserDataStore()
 
@@ -90,8 +101,8 @@ function setupReading(article: HTMLElement, slug: string) {
   let picked: Picked | null = null
   let card: HTMLElement | null = null
   let cardState: CardState | null = null
-  let tip: HTMLElement | null = null
-  let tipTimer = 0
+  let pulseTimer = 0
+  let jumpChecked = false
   let selectionTimer = 0
   let pointerDown = false
   let lastPointerType = "mouse"
@@ -107,12 +118,7 @@ function setupReading(article: HTMLElement, slug: string) {
     window.addCleanup(() => target.removeEventListener(type, fn, opts))
   }
 
-  const normTitle = (): string => {
-    const fromChat = document.getElementById("ai-chat-root")?.dataset.currentTitle?.trim()
-    if (fromChat) return shortReference(fromChat, isRef)
-    const h1 = article.querySelector("h1.mgp-norma-title")?.textContent?.replace(/\*+\s*$/, "").trim()
-    return shortReference(h1 || document.title, isRef)
-  }
+  const normTitle = (): string => currentNormTitle(slug)
 
   const sameText = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "")
   const pageHighlights = (): UserItem[] => activeItems(store.get().highlights).filter((h) => h.slug === slug)
@@ -210,6 +216,48 @@ function setupReading(article: HTMLElement, slug: string) {
       isApplying = false
     }
     syncCardAfterApply()
+    announceApplied()
+  }
+
+  /** Avisa o painel "Meu Acervo" (ordem dos grifos no texto) e cumpre um salto vindo de outra página. */
+  function announceApplied() {
+    const ids: string[] = []
+    article.querySelectorAll<HTMLElement>("mark.mgp-hl[data-hl-id]").forEach((mark) => {
+      const id = mark.dataset.hlId
+      if (id && !ids.includes(id)) ids.push(id)
+    })
+    document.dispatchEvent(new CustomEvent(READING_APPLIED_EVENT, { detail: { slug, ids } }))
+    if (jumpChecked) return
+    jumpChecked = true
+    const target = takePendingJump(slug)
+    if (target) focusHighlight(target)
+  }
+
+  /**
+   * "Ir para o trecho": rola até o grifo e o faz pulsar. Sem erro quando o trecho não existe mais
+   * (norma alterada) ou quando a página está oculta pelo Filtro Global: só um aviso discreto.
+   */
+  function focusHighlight(id: string) {
+    if (disposed) return
+    const center = { x: window.innerWidth / 2, y: headerHeight() + 60 }
+    if (document.documentElement.classList.contains("mgp-norm-excluded")) {
+      showTip("Esta norma está fora do filtro do acervo", center)
+      return
+    }
+    const mark = firstMark(id)
+    if (!mark || mark.getClientRects().length === 0) {
+      showTip("Trecho não encontrado nesta versão da norma", center)
+      return
+    }
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    mark.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" })
+    window.clearTimeout(pulseTimer)
+    article.querySelectorAll(".mgp-hl--pulse").forEach((m) => m.classList.remove("mgp-hl--pulse"))
+    const marks = article.querySelectorAll<HTMLElement>(`mark.mgp-hl[data-hl-id="${CSS.escape(id)}"]`)
+    marks.forEach((m) => m.classList.add("mgp-hl--pulse"))
+    pulseTimer = window.setTimeout(() => {
+      marks.forEach((m) => m.classList.remove("mgp-hl--pulse"))
+    }, PULSE_MS)
   }
 
   /** Acessibilidade: o primeiro pedaço de cada grifo vira um "botão" alcançável pelo teclado. */
@@ -232,57 +280,7 @@ function setupReading(article: HTMLElement, slug: string) {
   const firstMark = (id: string): HTMLElement | null =>
     article.querySelector<HTMLElement>(`mark.mgp-hl[data-hl-id="${CSS.escape(id)}"]`)
 
-  // ----- Aviso discreto ("Citação copiada") -----
-
-  function showTip(text: string, anchor: { x: number; y: number }) {
-    if (!tip) {
-      tip = el("div", "ds-copiado-tip")
-      tip.setAttribute("role", "status")
-      document.body.appendChild(tip)
-    }
-    tip.textContent = text
-    tip.style.left = `${Math.round(anchor.x)}px`
-    tip.style.top = `${Math.round(Math.max(anchor.y, headerHeight() + 34))}px`
-    const node = tip
-    requestAnimationFrame(() => node.classList.add("visible"))
-    window.clearTimeout(tipTimer)
-    tipTimer = window.setTimeout(() => {
-      node.classList.remove("visible")
-      window.setTimeout(() => {
-        if (tip === node && !node.classList.contains("visible")) {
-          node.remove()
-          tip = null
-        }
-      }, 220)
-    }, 2000)
-  }
-
-  const centerTop = (rect: DOMRect) => ({ x: rect.left + rect.width / 2, y: rect.top })
-
   // ----- Citar e Perguntar à IA -----
-
-  async function copyCitation(input: CitationInput): Promise<boolean> {
-    const text = formatCitationText(input)
-    try {
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            "text/html": new Blob([formatCitationHtml(input)], { type: "text/html" }),
-            "text/plain": new Blob([text], { type: "text/plain" }),
-          }),
-        ])
-        return true
-      }
-    } catch {
-      // cai para o texto simples
-    }
-    try {
-      await navigator.clipboard.writeText(text)
-      return true
-    } catch {
-      return false
-    }
-  }
 
   function cite(quote: string, startNode: Node, at: { x: number; y: number }) {
     const found = detectArticle(startNode, quote)
@@ -293,24 +291,20 @@ function setupReading(article: HTMLElement, slug: string) {
       articleAnchor: found.articleId,
       url: `${window.location.origin}${window.location.pathname}`,
     }
-    void copyCitation(input).then((ok) => {
+    void copyRich(formatCitationHtml(input), formatCitationText(input)).then((ok) => {
       if (!disposed) showTip(ok ? "Citação copiada" : "Não foi possível copiar", at)
     })
   }
 
   function askAi(quote: string, startNode: Node) {
     const found = detectArticle(startNode, quote)
-    document.dispatchEvent(
-      new CustomEvent(AI_QUOTE_EVENT, {
-        detail: {
-          quote: quote.slice(0, MAX_QUOTE),
-          normTitle: normTitle(),
-          slug,
-          articleLabel: found.articleLabel,
-          articleId: found.articleId,
-        },
-      }),
-    )
+    askAiAbout({
+      quote: quote.slice(0, MAX_QUOTE),
+      normTitle: normTitle(),
+      slug,
+      articleLabel: found.articleLabel,
+      articleId: found.articleId,
+    })
   }
 
   // ----- Seleção -----
@@ -498,37 +492,13 @@ function setupReading(article: HTMLElement, slug: string) {
   }
 
   function saveNote(highlightId: string, text: string) {
-    const clean = text.slice(0, MAX_NOTE)
     const now = new Date().toISOString()
-    store.update((d) => {
-      const highlight = d.highlights.find((h) => h.id === highlightId)
-      if (!highlight || highlight.deletedAt) return // grifo já removido (ex.: em outro aparelho)
-      const existing = d.notes.find((n) => n.highlightId === highlightId && !n.deletedAt)
-      if (!clean.trim()) {
-        if (existing) tombstoneItem(d.notes, existing.id, now)
-        return
-      }
-      const note: UserItem = {
-        ...(existing ?? { id: newItemId() }),
-        slug,
-        normTitle: String(highlight?.normTitle ?? normTitle()),
-        highlightId,
-        quote: String(highlight?.quote ?? "").slice(0, 300),
-        text: clean,
-      }
-      if (typeof highlight?.articleId === "string") note.articleId = highlight.articleId
-      upsertItem(d.notes, note, now)
-    })
+    store.update((d) => saveHighlightNote(d, highlightId, text, now))
   }
 
   function removeHighlight(id: string) {
     const now = new Date().toISOString()
-    store.update((d) => {
-      tombstoneItem(d.highlights, id, now)
-      for (const note of d.notes.filter((n) => n.highlightId === id && !n.deletedAt)) {
-        tombstoneItem(d.notes, note.id, now)
-      }
-    })
+    store.update((d) => removeHighlightIn(d, id, now))
   }
 
   // ----- Cartão do grifo -----
@@ -871,17 +841,22 @@ function setupReading(article: HTMLElement, slug: string) {
   // Qualquer mudança nos dados (este navegador, backup importado ou nuvem) redesenha os grifos
   on(document, USER_DATA_EVENT, () => applyHighlights())
 
+  // Painel "Meu Acervo": pedido para ir até um grifo desta página
+  on(document, READING_FOCUS_EVENT, (e) => {
+    const id = (e as CustomEvent<{ id?: unknown }>).detail?.id
+    if (typeof id === "string" && id) focusHighlight(id)
+  })
+
   window.addCleanup(() => {
     disposed = true
     observer.disconnect()
     if (checkFrame) cancelAnimationFrame(checkFrame)
     if (layoutFrame) cancelAnimationFrame(layoutFrame)
     window.clearTimeout(selectionTimer)
-    window.clearTimeout(tipTimer)
+    window.clearTimeout(pulseTimer)
     hideBar()
     closeCard()
-    tip?.remove()
-    tip = null
+    hideTip()
     isApplying = true
     try {
       unwrapMarks(article)
@@ -896,8 +871,10 @@ function setupReading(article: HTMLElement, slug: string) {
 
 document.addEventListener("nav", () => {
   const slug = normalizeReadingSlug(document.body.dataset.slug)
-  if (!isReadingSlug(slug)) return
-  const article = document.querySelector<HTMLElement>(READING_ARTICLE_SELECTOR)
-  if (!article) return
+  const article = isReadingSlug(slug) ? document.querySelector<HTMLElement>(READING_ARTICLE_SELECTOR) : null
+  if (!article) {
+    takePendingJump(slug) // pousou fora de uma norma: o salto pendente é descartado
+    return
+  }
   setupReading(article, slug)
 })

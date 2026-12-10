@@ -308,6 +308,7 @@ document.addEventListener("nav", () => {
   const filterBtn = header.querySelector<HTMLButtonElement>(".mgp-filter-trigger")
   const settingsBtn = header.querySelector<HTMLButtonElement>(".mgp-settings-trigger")
   const authBtn = header.querySelector<HTMLButtonElement>(".mgp-auth-trigger")
+  const notesBtn = header.querySelector<HTMLButtonElement>(".mgp-notes-trigger")
 
   const onFilter = () => toggleFilter(filterBtn, baseDir)
   const onSettings = () => {
@@ -320,10 +321,18 @@ document.addEventListener("nav", () => {
     else if (authBtn) openPopover(authBtn)
   }
 
+  // Meu Acervo (FEAT-022): o painel, o estado do botão e o contador são do notes-panel.inline.ts
+  const onNotes = () => {
+    closePopover(false)
+    document.dispatchEvent(new CustomEvent("mprj:notes-toggle", { detail: { trigger: notesBtn } }))
+  }
+
+  notesBtn?.addEventListener("click", onNotes)
   filterBtn?.addEventListener("click", onFilter)
   settingsBtn?.addEventListener("click", onSettings)
   authBtn?.addEventListener("click", onAuth)
   window.addCleanup(() => {
+    notesBtn?.removeEventListener("click", onNotes)
     filterBtn?.removeEventListener("click", onFilter)
     settingsBtn?.removeEventListener("click", onSettings)
     authBtn?.removeEventListener("click", onAuth)

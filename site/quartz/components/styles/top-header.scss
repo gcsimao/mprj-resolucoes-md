@@ -309,6 +309,18 @@
   }
 }
 
+/* Faixa intermediária (FEAT-022): com 5 botões, os rótulos recolhem antes do celular para o
+   título não ser espremido; cada botão mantém aria-label/title. */
+@media all and (max-width: 920px) {
+  .mgp-header-btn-label {
+    display: none;
+  }
+
+  .mgp-header-btn {
+    padding: 0 0.55rem;
+  }
+}
+
 @media all and (max-width: 360px) {
   .mgp-top-header-title {
     display: none;

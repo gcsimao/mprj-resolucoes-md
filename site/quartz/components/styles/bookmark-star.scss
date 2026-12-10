@@ -1,0 +1,207 @@
+// Estrela de favoritar no cabeçalho da norma e seletor de pasta (FEAT-022). Só tokens --ds-*.
+// Carregado junto com o painel "Meu Acervo" (NotesPanel.tsx soma os dois estilos).
+// Camada do popover da estrela: 935 (mesma do cartão de leitura; ver notes-panel.scss).
+
+/* =========================================================
+   Seletor de pasta (aba Favoritos e popover da estrela)
+   ========================================================= */
+.mgp-folder-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.45rem;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-box);
+  background-color: var(--ds-surface);
+}
+
+.mgp-folder-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.mgp-folder-option {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background-color: transparent;
+  color: var(--ds-text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+
+  svg {
+    flex: none;
+    color: var(--ds-text-muted);
+  }
+
+  &:hover {
+    background-color: var(--ds-surface-2);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+
+  &[aria-pressed="true"] {
+    background-color: var(--ds-brand-soft);
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand);
+    font-weight: 600;
+  }
+}
+
+.mgp-folder-option-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mgp-folder-option-mark {
+  flex: none;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.mgp-folder-picker-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--ds-line-warm);
+
+  .mgp-btn-tertiary {
+    padding: 0.3rem 0.45rem;
+  }
+}
+
+.mgp-folder-input {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+/* =========================================================
+   Estrela de favoritar no cabeçalho da norma
+   ========================================================= */
+// A estrela entra como 3º item do topo do cabeçalho: a pílula de situação continua à direita
+.mgp-norma-header-top:has(> .mgp-star-wrap) > .mgp-status-pill-link {
+  margin-left: auto;
+}
+
+.mgp-star-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.mgp-star-btn {
+  color: var(--ds-text-muted);
+
+  // Favoritada: estrela preenchida (o estado não depende só da cor) + aria-pressed
+  &[aria-pressed="true"] {
+    color: var(--ds-gold-text);
+
+    svg {
+      fill: currentColor;
+    }
+  }
+}
+
+.mgp-star-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 12rem;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: 999px;
+  background-color: var(--ds-surface);
+  color: var(--ds-text-2);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+
+  svg {
+    flex: none;
+    width: 13px;
+    height: 13px;
+  }
+
+  &:hover {
+    background-color: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+
+  &[aria-expanded="true"] {
+    background-color: var(--ds-brand-soft);
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+}
+
+.mgp-star-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mgp-star-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 935;
+  width: min(280px, calc(100vw - 1rem));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-card);
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-popover);
+  color: var(--ds-text);
+  font-family: var(--bodyFont);
+  font-size: 0.84rem;
+  visibility: hidden;
+
+  &.is-ready {
+    visibility: visible;
+  }
+
+  &:focus {
+    outline: none;
+  }
+
+  .mgp-folder-picker {
+    padding: 0;
+    border: none;
+  }
+}
+
+.mgp-star-popover-title {
+  margin: 0;
+  color: var(--ds-text-2);
+  font-size: 0.76rem;
+  font-weight: 700;
+}

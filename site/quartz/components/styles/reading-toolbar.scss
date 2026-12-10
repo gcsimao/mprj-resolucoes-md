@@ -43,6 +43,30 @@ article mark.mgp-hl {
     outline: none;
     box-shadow: 0 0 0 2px var(--ds-gold-text);
   }
+
+  // "Ir para o trecho" (painel Meu Acervo): destaque breve do grifo de destino
+  &.mgp-hl--pulse {
+    outline: 2px solid var(--ds-gold-text);
+    outline-offset: 1px;
+    animation: mgp-hl-pulse 0.8s ease-in-out 2;
+  }
+}
+
+@keyframes mgp-hl-pulse {
+  0%,
+  100% {
+    outline-offset: 1px;
+  }
+
+  50% {
+    outline-offset: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  article mark.mgp-hl.mgp-hl--pulse {
+    animation: none;
+  }
 }
 
 @media print {

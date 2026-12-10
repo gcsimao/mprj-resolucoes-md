@@ -86,7 +86,8 @@ export const sharedPageComponents: SharedLayout = {
   // Cabeçalho global (FEAT-013): renderizado antes de #quartz-root em renderPage.tsx
   header: [Component.TopHeader()],
   // ReadingToolbar (FEAT-021) não renderiza HTML: só injeta o script/estilo da barra de leitura
-  afterBody: [Component.AiChat(), Component.ReadingToolbar()],
+  // NotesPanel (FEAT-022): casca do painel esquerdo "Meu Acervo" (Notas e Grifos + Favoritos)
+  afterBody: [Component.AiChat(), Component.ReadingToolbar(), Component.NotesPanel()],
   footer: Component.Footer({
     links: {
       "Portal Oficial MPRJ": "https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes",
