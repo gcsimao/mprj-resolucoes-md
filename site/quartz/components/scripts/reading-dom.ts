@@ -25,6 +25,9 @@ export const ICONS = {
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  // "Notinha": marca visual de anotação no Meu Acervo, no cartão do grifo e na prévia
+  sticky:
+    '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>',
 } as const
 
 export type IconName = keyof typeof ICONS
@@ -36,6 +39,19 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: st
   if (className) node.className = className
   if (text !== undefined) node.textContent = text
   return node
+}
+
+/**
+ * Bloco de anotação (mesmo visual no Meu Acervo, no cartão do grifo e na prévia): ícone de
+ * notinha + texto. O texto é do usuário: entra sempre por textContent.
+ */
+export function noteBox(text: string, className: string): HTMLElement {
+  const box = el("div", `mgp-note-box ${className}`)
+  const mark = el("span", "mgp-note-box-icon")
+  mark.appendChild(icon("sticky"))
+  box.appendChild(mark)
+  box.appendChild(el("span", "mgp-note-box-text", text))
+  return box
 }
 
 /** Ícone a partir de traçados FIXOS deste arquivo (nunca recebe dado do usuário). */

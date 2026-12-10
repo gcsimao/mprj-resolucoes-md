@@ -18,6 +18,7 @@ import {
   type UserItem,
 } from "./user-data-store"
 import { contextOf, flattenSpans, locateQuote, tidy, type Span } from "./reading-anchor"
+import { mountNoteTip } from "./reading-note-tip"
 import {
   buildModel,
   button,
@@ -31,6 +32,7 @@ import {
   type MarkStyle,
   type Seg,
   type TextModel,
+  noteBox,
 } from "./reading-dom"
 import {
   articleLabelFromAnchorId,
@@ -119,6 +121,13 @@ function setupReading(article: HTMLElement, slug: string) {
   }
 
   const normTitle = (): string => currentNormTitle(slug)
+
+  // Prévia somente-leitura da anotação ao passar o mouse (o cartão completo segue no clique/Enter)
+  const noteTip = mountNoteTip({
+    article,
+    noteText: (id) => String(findNote(id)?.text ?? ""),
+    blocked: () => !!cardState || !!bar,
+  })
 
   const sameText = (a: string, b: string) => a.replace(/\s+/g, "") === b.replace(/\s+/g, "")
   const pageHighlights = (): UserItem[] => activeItems(store.get().highlights).filter((h) => h.slug === slug)
@@ -263,17 +272,26 @@ function setupReading(article: HTMLElement, slug: string) {
   /** Acessibilidade: o primeiro pedaço de cada grifo vira um "botão" alcançável pelo teclado. */
   function decorateMarks(items: UserItem[]) {
     const seen = new Set<string>()
+    const lastById = new Map<string, HTMLElement>()
     article.querySelectorAll<HTMLElement>("mark.mgp-hl").forEach((mark) => {
       const id = mark.dataset.hlId ?? ""
       const hasNote = mark.classList.contains("mgp-hl--note")
-      mark.title = hasNote ? "Grifo com anotação (clique para abrir)" : "Grifo (clique para opções)"
+      // Com anotação não há title: o balão nativo cobriria a prévia da nota (reading-note-tip.ts)
+      if (hasNote) mark.removeAttribute("title")
+      else mark.title = "Grifo (clique para opções)"
+      lastById.set(id, mark)
       if (seen.has(id)) return
       seen.add(id)
+      // Pontas do grifo (um grifo pode virar vários <mark> vizinhos): o CSS só fecha as pontas
+      mark.dataset.hlStart = ""
       const item = items.find((h) => h.id === id)
       const color = COLOR_LABEL[(item?.color as HighlightColor) ?? "yellow"] ?? "amarelo"
       mark.tabIndex = 0
       mark.setAttribute("role", "button")
       mark.setAttribute("aria-label", `Grifo ${color}${hasNote ? ", com anotação" : ""}. Abrir opções.`)
+    })
+    lastById.forEach((mark) => {
+      mark.dataset.hlEnd = ""
     })
   }
 
@@ -535,6 +553,7 @@ function setupReading(article: HTMLElement, slug: string) {
   function openCard(id: string, mode: "view" | "edit" = "view") {
     if (!findHighlight(id) || !firstMark(id)) return
     hideBar()
+    noteTip.hide()
     const noteText = String(findNote(id)?.text ?? "")
     cardState = { id, mode, draft: noteText, baseline: noteText }
     if (!card) {
@@ -689,9 +708,7 @@ function setupReading(article: HTMLElement, slug: string) {
 
     // Modo leitura: nota (se houver) + ações
     if (note) {
-      const body = el("p", "mgp-read-card-note")
-      body.textContent = String(note.text ?? "") // texto do usuário: sempre textContent
-      card.appendChild(body)
+      card.appendChild(noteBox(String(note.text ?? ""), "mgp-read-card-note")) // texto do usuário: textContent
     }
     const actions = el("div", "mgp-read-card-actions mgp-read-card-actions--wrap")
     actions.appendChild(
@@ -854,6 +871,7 @@ function setupReading(article: HTMLElement, slug: string) {
     if (layoutFrame) cancelAnimationFrame(layoutFrame)
     window.clearTimeout(selectionTimer)
     window.clearTimeout(pulseTimer)
+    noteTip.dispose()
     hideBar()
     closeCard()
     hideTip()

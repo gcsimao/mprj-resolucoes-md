@@ -30,6 +30,7 @@ import CleanViewToggle from "./CleanViewToggle"
 import PageFind from "./PageFind"
 import TopHeader from "./TopHeader"
 import SidebarDisclaimer from "./SidebarDisclaimer"
+import CompactBar from "./CompactBar"
 
 export {
   ArticleTitle,
@@ -64,4 +65,5 @@ export {
   PageFind,
   TopHeader,
   SidebarDisclaimer,
+  CompactBar,
 }

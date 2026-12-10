@@ -26,7 +26,7 @@ import {
   savePendingJump,
   showTip,
 } from "./reading-actions"
-import { el, icon } from "./reading-dom"
+import { el, icon, noteBox } from "./reading-dom"
 import { slugUrl } from "./site-url"
 import { PAGE_SIZE, confirmRow, iconButton, pill, searchField, textButton, type PanelCtx } from "./notes-panel-ui"
 
@@ -59,7 +59,7 @@ function visibleGroups(ctx: PanelCtx): NoteGroup[] {
   })
   const order = new Map<string, number>()
   if (ctx.applied && ctx.applied.slug === ctx.slug) ctx.applied.ids.forEach((id, i) => order.set(id, i))
-  return groupByNorm(entries, ctx.slug, order)
+  return groupByNorm(entries, ctx.slug, order, scopeOf(ctx) !== "all")
 }
 
 export function renderNotesTab(pane: HTMLElement, ctx: PanelCtx): void {
@@ -331,7 +331,15 @@ export function renderNotesTab(pane: HTMLElement, ctx: PanelCtx): void {
     if (entry.articleLabel) parts.push(entry.articleLabel)
     const date = formatDateBr(entry.createdAt)
     if (date) parts.push(date)
-    meta.textContent = parts.join(" · ")
+    meta.appendChild(el("span", "mgp-notes-card-meta-text", parts.join(" · ")))
+    if (isHighlight && entry.note) {
+      const flag = el("span", "mgp-notes-card-flag")
+      flag.title = "Grifo com anotação"
+      flag.setAttribute("role", "img")
+      flag.setAttribute("aria-label", "Com anotação")
+      flag.appendChild(icon("sticky"))
+      meta.appendChild(flag)
+    }
     node.appendChild(meta)
 
     const missing =
@@ -346,7 +354,7 @@ export function renderNotesTab(pane: HTMLElement, ctx: PanelCtx): void {
       node.appendChild(editor(entry))
       return node
     }
-    if (entry.note) node.appendChild(el("p", "mgp-notes-card-note", entry.note))
+    if (entry.note) node.appendChild(noteBox(entry.note, "mgp-notes-card-note"))
 
     if (state.confirmDelete === entry.key) {
       node.appendChild(
@@ -475,6 +483,12 @@ export function renderNotesTab(pane: HTMLElement, ctx: PanelCtx): void {
         const link = el("a", "mgp-notes-group-link", group.normTitle || group.slug)
         link.href = slugUrl(ctx.baseDir, group.slug)
         link.addEventListener("click", () => ctx.closeIfOverlay())
+        if (group.slug === ctx.slug) {
+          // Norma aberta na tela: só destaque no título (a lista não muda de ordem nem de rolagem)
+          head.classList.add("is-current")
+          link.setAttribute("aria-current", "page")
+          link.title = "Norma aberta na tela"
+        }
         head.appendChild(link)
         head.appendChild(el("span", "mgp-notes-group-count", String(group.entries.length)))
         list.appendChild(head)

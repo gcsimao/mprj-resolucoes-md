@@ -230,18 +230,29 @@
   .mgp-find-floating {
     position: fixed;
     top: calc(var(--ds-header-height) + 1rem);
-    right: 1.25rem;
+    /* Desconta os docks (Assistente IA à direita, Meu Acervo à esquerda): a caixa fica sempre
+       na área livre da wiki. Os tokens valem 0px com o painel fechado ou abaixo de 1024px. */
+    right: calc(var(--ds-dock-right-width) + 1.25rem);
     z-index: 940;
     display: flex;
     align-items: center;
     gap: 0.45rem;
     width: min(26rem, calc(100vw - 2rem));
+    max-width: calc(100vw - var(--ds-dock-left-width) - var(--ds-dock-right-width) - 2rem);
     padding: 0.35rem 0.55rem 0.35rem 0.7rem;
     background-color: var(--ds-surface);
     border: 1px solid var(--ds-line-warm-strong);
     border-radius: var(--ds-radius-box);
     box-shadow: var(--ds-shadow-popover);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    /* "right" acompanha o deslize do dock (mesma curva do body); html.ai-resizing corta no arraste */
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease,
+      right 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
 
     &[hidden] {
       display: none;
@@ -283,18 +294,23 @@
 
 /* ---------- Destaque <mark> nas Ocorrências do Texto ---------- */
 
+// !important + "mark.classe": vence a regra global "mark { … !important }" de custom.scss.
+// Tom âmbar próprio (--ds-find-*), para não se confundir com o grifo amarelo pessoal.
 mark.mgp-find-mark {
-  background-color: var(--ds-search-mark-bg);
-  color: var(--ds-search-mark-tx);
+  background: var(--ds-find-bg) !important;
+  background-color: var(--ds-find-bg) !important;
+  color: var(--ds-search-mark-tx) !important;
   padding: 0.04em 0.12em;
   border-radius: 2px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 
+  // Ocorrência atual: mais marcada e com contorno (o estado não depende só da cor)
   &.is-active {
-    background-color: var(--ds-brand);
-    color: var(--ds-on-brand);
-    box-shadow: 0 0 0 2px var(--ds-gold);
+    background: var(--ds-find-active-bg) !important;
+    background-color: var(--ds-find-active-bg) !important;
+    color: var(--ds-find-active-tx) !important;
+    box-shadow: 0 0 0 2px var(--ds-find-active-bd);
   }
 }
 
@@ -332,6 +348,7 @@ mark.mgp-find-mark {
 
   mark.mgp-find-mark,
   mark.mgp-find-mark.is-active {
+    background: transparent !important;
     background-color: transparent !important;
     color: inherit !important;
     box-shadow: none !important;

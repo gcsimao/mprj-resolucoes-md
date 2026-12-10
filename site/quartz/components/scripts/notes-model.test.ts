@@ -129,6 +129,12 @@ describe("ordem e agrupamento", () => {
     assert.deepStrictEqual(groups.map((g) => g.slug), [B, LEI, A])
     assert.strictEqual(groups[2].entries.length, 3)
   })
+
+  test("em Todo o acervo (pin = false) a norma aberta não sobe: ordem alfabética estável", () => {
+    const fixed = groupByNorm(buildEntries(base()), "", undefined, false).map((g) => g.slug)
+    assert.deepStrictEqual(groupByNorm(buildEntries(base()), B, undefined, false).map((g) => g.slug), fixed)
+    assert.deepStrictEqual(groupByNorm(buildEntries(base()), A, undefined, false).map((g) => g.slug), fixed)
+  })
 })
 
 describe("favoritos", () => {

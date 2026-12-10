@@ -1,0 +1,348 @@
+// Barra compacta do topo do conteúdo e seus popovers (FEAT-023). Só tokens --ds-*.
+// Camadas: barra/cartão de leitura 930/935 < busca "/" 940 < ESTES POPOVERS 945 < botão do chat 950
+// < película/painéis sobrepostos 960/970 < popovers do cabeçalho 980+ < Configurações 990 < Ctrl+K 999.
+// Estágios (classes do <html>, decididas em scripts/compact-layout.ts):
+//   3 colunas → barra oculta · só ai-compact-right → só "Nesta seção" à direita
+//   ai-compact-left → as 3 zonas · celular (≤ 800px) → só "Nesta seção" (hambúrguer e lupa nativos).
+
+.mgp-compact-bar {
+  display: none;
+  container-type: inline-size;
+  margin: 0 0 0.9rem;
+}
+
+.mgp-compact-bar-inner {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 0.6rem;
+}
+
+html.ai-compact-left .mgp-compact-bar {
+  display: block;
+}
+
+// Só "Nesta seção": precisa haver sumário e a norma não pode estar oculta pelo Filtro Global
+html.ai-compact-right:not(.mgp-norm-excluded) .mgp-compact-bar.has-toc {
+  display: block;
+}
+
+@media all and (max-width: 800px) {
+  html:not(.mgp-norm-excluded) .mgp-compact-bar.has-toc {
+    display: block;
+  }
+}
+
+.mgp-compact-btn,
+.mgp-compact-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  height: 2.1rem; /* mesma altura dos botões do cabeçalho (.mgp-header-btn) */
+  box-sizing: border-box;
+  padding: 0 0.7rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-control);
+  background-color: var(--ds-surface);
+  font-family: var(--bodyFont);
+  font-size: 0.84rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+
+  svg {
+    flex: none;
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--ds-brand);
+    box-shadow: var(--ds-focus-halo);
+  }
+}
+
+.mgp-compact-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mgp-compact-btn {
+  color: var(--ds-text-2);
+  font-weight: 600;
+
+  &:hover {
+    background-color: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+
+  &[aria-expanded="true"] {
+    background-color: var(--ds-brand-soft);
+    border-color: var(--ds-brand-soft-bd);
+    color: var(--ds-brand);
+
+    .mgp-compact-chevron {
+      transform: rotate(180deg);
+    }
+  }
+}
+
+.mgp-compact-chevron {
+  transition: transform 0.18s ease;
+}
+
+// Zonas: esquerda e meio só existem com o menu recolhido; a direita, com "Nesta página" recolhida
+.mgp-compact-acervo,
+.mgp-compact-search {
+  display: none;
+}
+
+.mgp-compact-acervo {
+  grid-column: 1;
+  justify-self: start;
+}
+
+.mgp-compact-search {
+  grid-column: 2;
+  justify-self: center;
+  width: min(100%, 24rem);
+  color: var(--ds-placeholder);
+  font-weight: 450;
+  text-align: left;
+
+  .mgp-compact-label {
+    flex: 1 1 auto;
+  }
+
+  &:hover {
+    border-color: var(--ds-brand);
+    box-shadow: var(--ds-focus-halo);
+  }
+}
+
+.mgp-compact-toc {
+  grid-column: 3;
+  justify-self: end;
+}
+
+html.ai-compact-left .mgp-compact-acervo,
+html.ai-compact-left .mgp-compact-search {
+  display: inline-flex;
+}
+
+html.mgp-norm-excluded .mgp-compact-toc {
+  display: none;
+}
+
+.mgp-compact-kbd {
+  flex: none;
+  padding: 0.15rem 0.35rem;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: 4px;
+  background-color: var(--ds-surface-2);
+  color: var(--ds-text-muted);
+  font-family: var(--codeFont);
+  font-size: 0.6875rem; /* 11px: micro-rótulo */
+  line-height: 1;
+}
+
+// Coluna estreita (painéis abertos): encolhe com elegância, sem rolagem horizontal
+@container (max-width: 520px) {
+  .mgp-compact-kbd {
+    display: none;
+  }
+
+  .mgp-compact-bar-inner {
+    gap: 0.4rem;
+  }
+
+  .mgp-compact-btn,
+  .mgp-compact-search {
+    padding: 0 0.55rem;
+  }
+}
+
+@container (max-width: 400px) {
+  // Os botões mantêm ícone + seta (o nome completo segue no title e no rótulo acessível)
+  .mgp-compact-acervo .mgp-compact-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mgp-compact-btn,
+  .mgp-compact-search,
+  .mgp-compact-chevron {
+    transition: none;
+  }
+}
+
+// A pré-visualização de links copia o .popover-hint da página de destino: sem barra lá dentro
+.popover .mgp-compact-bar {
+  display: none !important;
+}
+
+@media print {
+  .mgp-compact-bar,
+  .mgp-compact-popover {
+    display: none !important;
+  }
+}
+
+/* =========================================================
+   Popovers (criados no <body> pelo script; posição via @floating-ui/dom)
+   ========================================================= */
+.mgp-compact-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 945;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 1rem));
+  padding: 0.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-line-warm-strong) transparent;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-card);
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-popover);
+  color: var(--ds-text);
+  font-family: var(--bodyFont);
+  font-size: 0.84rem;
+  visibility: hidden;
+
+  &.is-ready {
+    visibility: visible;
+  }
+
+  &:focus {
+    outline: none;
+  }
+}
+
+.mgp-compact-popover--toc {
+  width: min(320px, calc(100vw - 1rem));
+}
+
+.mgp-compact-empty {
+  margin: 0;
+  padding: 0.6rem 0.5rem;
+  color: var(--ds-text-muted);
+  line-height: 1.4;
+}
+
+// Árvore do acervo: herda o visual do Explorer (custom.scss §7); aqui só o que o contêiner muda
+.mgp-compact-tree.explorer {
+  display: block;
+  overflow: visible;
+  min-height: 0;
+
+  .explorer-content {
+    position: static;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    max-height: none;
+    height: auto;
+    transform: none;
+    visibility: visible;
+    background: transparent;
+  }
+
+  a:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+}
+
+// Aviso do pé do menu (SidebarDisclaimer), que some junto com a barra lateral recolhida
+.mgp-compact-note {
+  margin: 0.5rem 0 0;
+  padding: 0.55rem 0.5rem 0.2rem;
+  border-top: 1px solid var(--ds-line-warm);
+  color: var(--ds-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+// Sumário da página
+.mgp-compact-toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-left: 2px solid var(--ds-line-warm);
+}
+
+.mgp-compact-toc-item {
+  margin: 0.1rem 0;
+}
+
+.mgp-compact-depth-1 {
+  padding-left: 0.65rem;
+}
+
+.mgp-compact-depth-2 {
+  padding-left: 1.2rem;
+}
+
+.mgp-compact-depth-3 {
+  padding-left: 1.7rem;
+}
+
+.mgp-compact-depth-4,
+.mgp-compact-depth-5 {
+  padding-left: 2.1rem;
+}
+
+a.mgp-compact-toc-link {
+  display: block;
+  box-sizing: border-box;
+  margin-left: -2px;
+  padding: 0.3rem 0.5rem 0.3rem 0.68rem;
+  border-left: 2px solid transparent;
+  border-radius: 0 var(--ds-radius-control) var(--ds-radius-control) 0;
+  background: transparent;
+  color: var(--ds-text-2);
+  font-size: 0.82rem;
+  font-weight: 450;
+  line-height: 1.38;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+
+  &:hover {
+    background-color: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+
+  &[aria-current="location"] {
+    border-left-color: var(--ds-brand);
+    background-color: var(--ds-brand-soft-subtle);
+    color: var(--ds-brand);
+    font-weight: 600;
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--ds-gold-text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mgp-compact-popover {
+    scroll-behavior: auto;
+  }
+}

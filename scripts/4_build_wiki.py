@@ -27,7 +27,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 import yaml
 
@@ -99,6 +99,12 @@ _CIT_DATE_OPT = (
     r"|\s*,?\s*de\s+\d{1,2}[./]\d{1,2}[./]\d{2,4}"
     r")"
 )
+# Órgão/qualificador opcional entre o tipo do ato e o "nº". As siglas são sensíveis a maiúsculas
+# ((?-i:…)) para não engolir palavras comuns ("Ato que dispõe…").
+_CIT_ORG_OPT = (
+    r"(?:\s+(?:Conjunt[ao]s?|Normativ[ao]|Executiv[ao]|Regulamentar|Administrativ[ao]|Vinculante"
+    r"|(?-i:[A-Z][A-Z0-9]{1,9}(?:\s?[/-]\s?[A-Z][A-Z0-9]{1,9}){0,3}))){0,3}"
+)
 RES_CIT_TRIM_RE = re.compile(
     r"(?:Resolu[çc](?:[ãa]o|[õo]es)|Res\.?)"
     r"(?:\s+(?:Conjuntas?|GPGJ|PGJ|CGMP|CNMP|CNJ|CSMP|OECPJ|PRESI|CN|GPGJ\s*/\s*CGMP|CNJ[-/]CNMP|CNMP[-/]CNJ|PRESI[-/]CN|GPGJ[-/]PRE|d[oa]\s+(?:CNMP|CNJ|GPGJ|PGJ|MPRJ))){0,5}"
@@ -114,19 +120,56 @@ EXT_CIT_TRIM_RE = re.compile(
     r"|Decreto(?:-Lei)?(?:\s+(?:Federal|Estadual|Legislativo))?"
     r"|Medida\s+Provis[óo]ria"
     r"|Emenda\s+Constitucional"
-    r"|Portaria(?:\s+(?:Conjunta|GPGJ|PGJ|CGMP|CNMP|SGMP))?"
-    r"|Delibera[çc][ãa]o(?:\s+(?:OECPJ|CSMP))?"
-    r"|Ato(?:\s+(?:Normativo|Regulamentar|GPGJ))?"
-    r"|Recomenda[çc][ãa]o(?:\s+(?:Conjunta|GPGJ|CGMP|CNMP))?"
-    r"|Instru[çc][ãa]o\s+Normativa"
-    r"|Provimento(?:\s+(?:CGJ|CNJ))?"
-    r"|Enunciado"
-    r"|S[úu]mula(?:\s+Vinculante)?"
+    # Atos infralegais e judiciais, com órgão/qualificador opcional (CNJ, OE, TJ/OE, TJRJ, STF, TCE-RJ, CSMP…)
+    r"|(?:(?<![\wÀ-ÿ])(?:Resolu[çc][ãa]o|Res\.|Recomenda[çc][ãa]o|Rec\.|Provimento|Prov\.|Portaria"
+    r"|Delibera[çc][ãa]o|Ato|Instru[çc][ãa]o\s+Normativa|Ordem\s+de\s+Servi[çc]o|Enunciado|S[úu]mula)"
+    rf"{_CIT_ORG_OPT})"
     r")"
-    r"\s+n[º°o\.]*\s*(?P<num>[\d\.]+(?:-[A-Za-z])?)"
+    r"\s+n[º°o\.]*\s*(?P<num>\d+(?:\.\d+)*(?:-[A-Za-z]\b)?)"
     rf"{_CIT_DATE_OPT}?",
     flags=re.IGNORECASE,
 )
+# Diplomas legais propriamente ditos: têm preferência em links de portais de legislação (Planalto, ALERJ…)
+EXT_LAW_KIND_RE = re.compile(r"^(?:Lei|Decreto|Medida|Emenda)", flags=re.IGNORECASE)
+# Portais de legislação: o nome do arquivo costuma trazer o número do diploma (l8625.htm, lcp75.htm…)
+EXT_LAW_URL_TOKENS = (
+    "planalto.gov.br",
+    "alerj.rj.gov.br",
+    "pesquisaatosdoexecutivo",
+    "camara.leg.br",
+    "senado.leg.br",
+    "lei_",
+    "decreto_",
+    "del",
+    "/lcp",
+)
+# Demais portais jurídicos/institucionais (CNJ, TJRJ, STF, STJ, TCE, Imprensa Nacional, IOERJ, CNMP, MPs…)
+EXT_INST_HOST_SUFFIXES = (".jus.br", ".gov.br", ".leg.br", ".mp.br", ".tc.br", ".def.br")
+EXT_INST_HOSTS = ("ioerj.com.br", "atosoficiais.com.br")
+STRAY_NUM_RE = re.compile(r"\bn[º°]\s*\d")
+# Outro ato citado sem "nº" (ex.: "Resolução TJ/OE 16/2009"): pode ser o verdadeiro alvo do link
+STRAY_ACT_RE = re.compile(
+    r"(?:Resolu[çc]|\bRes\.|Recomenda[çc]|\bRec\.|Provimento|Portaria|Delibera[çc]|\bAto\b|\bLei\b|Decreto|Enunciado|S[úu]mula|Instru[çc])"
+    r"[^,;.()]{0,30}?\d",
+    flags=re.IGNORECASE,
+)
+# Data que a citação não absorveu por fugir do padrão (", DE 28 DE AGOSTO 2012", ", de 20 de junho de 2022" após "/2022")
+DATE_TAIL_RE = re.compile(
+    r"^\s*,?\s*de\s+\d{1,2}[º°]?\s+(?:de\s+)?[a-zçãõáéíóú]+\s+(?:de\s+)?\d{4}",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_inst_host(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host.endswith(EXT_INST_HOST_SUFFIXES):
+        return True
+    return any(host == h or host.endswith("." + h) for h in EXT_INST_HOSTS)
 YEAR_DOT_WORD_RE = re.compile(r"(\b(?:19|20)\d{2})\.([A-ZÀ-Ý][a-zà-ÿ]{2,})")
 
 # Padrões de nomes de arquivos PDF no portal MPRJ e CNMP
@@ -1101,39 +1144,55 @@ def trim_bleeding_link(
                     return f"{prefix}[{cit}]({target_url}){suffix}"
                 return f"[{label}]({target_url})"
 
-        is_ext_law_url = any(
-            tok in url_low
-            for tok in (
-                "planalto.gov.br",
-                "alerj.rj.gov.br",
-                "pesquisaatosdoexecutivo",
-                "camara.leg.br",
-                "senado.leg.br",
-                "lei_",
-                "decreto_",
-                "del",
-                "/lcp",
-            )
-        )
-        if not is_ext_law_url:
+        is_ext_law_url = any(tok in url_low for tok in EXT_LAW_URL_TOKENS)
+        if not is_ext_law_url and not _is_inst_host(target_url):
             return f"[{label}]({target_url})"
 
         matches = list(EXT_CIT_TRIM_RE.finditer(label))
         if not matches:
             return f"[{label}]({target_url})"
 
-        url_fname = url_low.rsplit("/", 1)[-1]
-        url_num_m = re.search(r"(?:del|lcp|lc|lei[_-]?|decreto[_-]?|l|d)0*(\d+)", url_fname)
-        url_num = url_num_m.group(1) if url_num_m else None
+        def _digits(cm: re.Match[str]) -> str:
+            return re.sub(r"\D", "", cm.group("num")).lstrip("0")
+
         chosen = None
-        if url_num:
-            for cm in matches:
-                cnum = re.sub(r"\D", "", cm.group("num")).lstrip("0")
-                if cnum == url_num:
-                    chosen = cm
-                    break
-        if chosen is None:
-            chosen = matches[0]
+        if is_ext_law_url:
+            url_fname = url_low.rsplit("/", 1)[-1]
+            url_num_m = re.search(r"(?:del|lcp|lc|lei[_-]?|decreto[_-]?|l|d)0*(\d+)", url_fname)
+            url_num = url_num_m.group(1) if url_num_m else None
+            if url_num:
+                chosen = next((cm for cm in matches if _digits(cm) == url_num), None)
+            if chosen is None:
+                # Portal de legislação: a lei/decreto citado vence um ato infralegal que apareça antes
+                chosen = next((cm for cm in matches if EXT_LAW_KIND_RE.match(cm.group(0))), matches[0])
+        else:
+            # Portais institucionais: só recorta com segurança. (1) o número da citação aparece na
+            # URL; ou (2) há uma única citação no rótulo e nenhum outro "nº N" solto (que poderia ser
+            # o verdadeiro alvo do link). Na dúvida, o link fica como veio do PDF.
+            url_groups = {g.lstrip("0") for g in re.findall(r"\d+", url_low.split("://", 1)[-1].split("/", 1)[-1])}
+            # Número de 1 dígito não vale como prova (coincide com "?integra=1", "jornal=1"…)
+            in_url = [cm for cm in matches if len(_digits(cm)) >= 2 and _digits(cm) in url_groups]
+            if len({_digits(cm) for cm in in_url}) == 1:
+                chosen = in_url[0]
+            elif not in_url and len(matches) == 1:
+                only = matches[0]
+                rest = label[: only.start()] + " " + label[only.end() :]
+                if not STRAY_NUM_RE.search(rest) and not STRAY_ACT_RE.search(rest):
+                    chosen = only
+            # Número partido pelo PDF ("Nº 1 1, DE 7 DE AGOSTO"): não dá para saber onde a citação acaba
+            if chosen is not None and re.match(r"\s?\d", label[chosen.end() :]):
+                chosen = None
+            if chosen is None:
+                stats["bleeding_links_ambiguous"] += 1
+                return f"[{label}]({target_url})"
+            tail = DATE_TAIL_RE.match(label[chosen.end() :])
+            if tail:
+                cit_end = chosen.end() + tail.end()
+                prefix, cit, suffix = label[: chosen.start()], label[chosen.start() : cit_end], label[cit_end:]
+                if not prefix.strip() and len(suffix.strip()) <= 1:
+                    return f"[{label}]({target_url})"
+                stats["bleeding_links_trimmed"] += 1
+                return f"{prefix}[{cit}]({target_url}){suffix}"
 
     prefix = label[: chosen.start()]
     cit = label[chosen.start() : chosen.end()]

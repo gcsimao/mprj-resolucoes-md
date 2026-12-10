@@ -171,8 +171,17 @@ export interface NoteGroup {
   entries: NoteEntry[]
 }
 
-/** Agrupa por norma (título em ordem alfabética); `first` põe a norma atual no topo. */
-export function groupByNorm(entries: NoteEntry[], first = "", order?: Map<string, number>): NoteGroup[] {
+/**
+ * Agrupa por norma (título em ordem alfabética). `first` é a norma atual: seus itens seguem a
+ * ordem do texto (`order`) e, com `pin`, o grupo vai para o topo. Em "Todo o acervo" o painel usa
+ * `pin = false`: a lista não se reordena a cada norma aberta (só o título dela ganha destaque).
+ */
+export function groupByNorm(
+  entries: NoteEntry[],
+  first = "",
+  order?: Map<string, number>,
+  pin = true,
+): NoteGroup[] {
   const bySlug = new Map<string, NoteGroup>()
   for (const e of entries) {
     let group = bySlug.get(e.slug)
@@ -186,8 +195,8 @@ export function groupByNorm(entries: NoteEntry[], first = "", order?: Map<string
   const groups = [...bySlug.values()]
   for (const g of groups) g.entries = sortEntries(g.entries, g.slug === first ? order : undefined)
   return groups.sort((a, b) => {
-    if (a.slug === first) return -1
-    if (b.slug === first) return 1
+    if (pin && a.slug === first) return -1
+    if (pin && b.slug === first) return 1
     return (a.normTitle || a.slug).localeCompare(b.normTitle || b.slug, "pt-BR", { numeric: true })
   })
 }

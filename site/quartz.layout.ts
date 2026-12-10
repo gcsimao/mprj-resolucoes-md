@@ -99,6 +99,8 @@ export const sharedPageComponents: SharedLayout = {
 
 export const defaultContentPageLayout: PageLayout = {
   beforeBody: [
+    // CompactBar (FEAT-023): 1º item, logo abaixo da faixa de filtro; só aparece com coluna recolhida
+    Component.CompactBar(),
     Component.ConditionalRender({
       component: Component.Breadcrumbs({ rootName: "Início" }),
       condition: (page) => page.fileData.slug !== "index",
@@ -189,6 +191,8 @@ export const defaultContentPageLayout: PageLayout = {
 
 export const defaultListPageLayout: PageLayout = {
   beforeBody: [
+    // CompactBar (FEAT-023): 1º item, logo abaixo da faixa de filtro; só aparece com coluna recolhida
+    Component.CompactBar(),
     Component.Breadcrumbs({ rootName: "Início" }),
     Component.ArticleTitle(),
     Component.ContentMeta(),

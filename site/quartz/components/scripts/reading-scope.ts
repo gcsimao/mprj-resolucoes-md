@@ -42,7 +42,9 @@ export const READING_EXCLUDED_SELECTOR = [
   ".clean-para-eye-btn",
   ".mgp-title-fn-popover",
   ".mgp-title-fn-box",
-  ".mgp-norma-header",
+  // Cabeçalho da norma: só a ementa é texto da norma (aceita grifo, citar e IA); selo, estrela,
+  // título e metadados continuam de fora
+  ".mgp-norma-header > :not(.mgp-norma-ementa)",
   ".callout",
   ".mgp-filter-empty-note",
   ".mgp-year-summary",

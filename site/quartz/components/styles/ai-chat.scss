@@ -55,7 +55,7 @@
   flex-direction: column;
   background: var(--ds-surface);
   color: var(--ds-text);
-  border-left: 1px solid var(--ds-line-warm);
+  border-left: 1px solid var(--ds-line-warm-strong);
   box-shadow: var(--ds-shadow-drawer);
   font-family: inherit;
 
@@ -155,8 +155,9 @@
   justify-content: space-between;
   gap: 0.5rem;
   padding: 0.78rem 1rem;
-  background: var(--ds-canvas);
-  border-bottom: 1px solid var(--ds-line-warm);
+  /* Superfície limpa, como o TopHeader e o Meu Acervo: o painel não se funde com o fundo da wiki */
+  background: var(--ds-surface);
+  border-bottom: 1px solid var(--ds-line-warm-strong);
 }
 
 .ai-chat-title-wrap {
@@ -1630,7 +1631,7 @@ html.ai-chat-open .ai-chat-fab {
   .ai-chat-drawer {
     top: var(--ds-header-height);
     width: var(--ai-panel-width, 400px);
-    box-shadow: none;
+    box-shadow: var(--ds-shadow-dock); /* acoplado: sombra lateral discreta de separação */
   }
 
   /* Dock direito: o token fica no <html> (sobrevive ao micromorph) e o body o lê (custom.scss).
@@ -1693,17 +1694,48 @@ html.ai-resizing * {
   transition: none !important;
 }
 
-/* Sem espaço para "Nesta página" ao lado do painel */
+/* Sem espaço para a coluna direita (com ou sem painel aberto: decide compact-layout.ts).
+   O sumário "Nesta página" vai para a barra compacta ("Nesta seção"); Grafo e Backlinks descem
+   para baixo do texto, lado a lado, para não ficarem inacessíveis (FEAT-023). */
 html.ai-compact-right .page > #quartz-body > .sidebar.right {
-  display: none !important;
+  position: static !important;
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  width: 100%;
+  height: auto !important;
+  max-height: none !important;
+  padding: 0 0 2rem !important;
+  overflow: visible !important;
+
+  > * {
+    flex: 1 1 16rem;
+    min-width: 0;
+    max-height: 24rem;
+  }
+
+  > .toc {
+    display: none !important;
+  }
+
+  /* Só havia o sumário (páginas de lista): a faixa inteira some */
+  &:not(:has(> :not(.toc))) {
+    display: none !important;
+  }
 }
 
-@media (min-width: 1200px) {
+
+/* A partir de 801px (FEAT-023): cobre também a faixa do layout "tablet" do Quartz (801–1199),
+   que deixa de existir como sistema paralelo (320px de menu + lateral direita embaixo do texto). */
+@media (min-width: 801px) {
   html.ai-compact-right:not(.ai-compact-left) .page > #quartz-body {
     grid-template-columns: var(--ds-shell-col-left) minmax(0, 1fr) !important;
+    grid-template-rows: auto auto auto auto !important;
     grid-template-areas:
       "grid-sidebar-left grid-header"
       "grid-sidebar-left grid-center"
+      "grid-sidebar-left grid-sidebar-right"
       "grid-sidebar-left grid-footer" !important;
   }
 }
@@ -1713,10 +1745,11 @@ html.ai-compact-right .page > #quartz-body > .sidebar.right {
    position: fixed e segue abrindo por cima de tudo. */
 html.ai-compact-left .page > #quartz-body {
   grid-template-columns: minmax(0, 1fr) !important;
-  grid-template-rows: auto auto auto !important;
+  grid-template-rows: auto auto auto auto !important;
   grid-template-areas:
     "grid-header"
     "grid-center"
+    "grid-sidebar-right"
     "grid-footer" !important;
 }
 
@@ -1831,8 +1864,8 @@ html.ai-compact-left .page > #quartz-body > .sidebar.left {
   z-index: 3;
   width: min(300px, 86%);
   box-sizing: border-box;
-  background: var(--ds-canvas);
-  border-right: 1px solid var(--ds-line-warm);
+  background: var(--ds-ai-sidebar-bg);
+  border-right: 1px solid var(--ds-line-warm-strong);
   box-shadow: var(--ds-shadow-md);
   transform: translateX(-100%);
   opacity: 0;
@@ -1939,6 +1972,13 @@ html.ai-compact-left .page > #quartz-body > .sidebar.left {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
+  /* Sobre a coluna mais escura: fundo de superfície e borda nítida */
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-line-warm-strong);
+
+  &:hover:not(:disabled) {
+    background-color: var(--ds-surface-2);
+  }
 
   svg {
     display: block;

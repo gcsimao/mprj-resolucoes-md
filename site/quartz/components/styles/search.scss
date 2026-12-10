@@ -42,6 +42,17 @@
     }
   }
 
+  // Invólucro do portal no <body> (search.inline.ts): não ocupa espaço nem herda largura de botão
+  &.mgp-search-portal {
+    position: static;
+    min-width: 0;
+    max-width: none;
+    width: 0;
+    height: 0;
+    margin: 0;
+    padding: 0;
+  }
+
   & > .search-container {
     position: fixed;
     contain: layout;
@@ -102,6 +113,23 @@
 
           &:focus {
             outline: none;
+          }
+
+          // "×" de limpar: o nativo do navegador é azul; aqui vira o × neutro do design system
+          &::-webkit-search-cancel-button {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 1.05rem;
+            height: 1.05rem;
+            margin-left: 0.5rem;
+            cursor: pointer;
+            background-color: var(--ds-text-muted);
+            -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+
+            &:hover {
+              background-color: var(--ds-text);
+            }
           }
         }
 

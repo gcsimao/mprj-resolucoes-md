@@ -5,6 +5,11 @@
 // e à direita este painel. syncCompactClasses() decide, só pelo que está no <html> e na janela:
 // (a) se o Meu Acervo cabe acoplado ou abre sobreposto (html.mgp-notes-overlay) e (b) quais colunas
 // da wiki somem. Não guarda estado de módulo: o pacote do Meu Acervo importa a mesma função.
+// A conta e os limiares ficam em compact-layout.ts (função pura, testada); desde o FEAT-023 ela vale
+// também sem painel nenhum aberto (só a largura da janela), acima de 800px.
+import { DESKTOP_MIN, computeCompactState } from "./compact-layout"
+
+export { NOTES_MIN_CENTER, NOTES_PANEL_WIDTH } from "./compact-layout"
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
@@ -12,17 +17,7 @@ export const PANEL_WIDTH_KEY = "mprj_ai_panel_width"
 export const PANEL_DEFAULT = 400
 const PANEL_MIN = 340
 const PANEL_MAX = 760
-const DESKTOP_MIN = 1024
-// Colunas em custom.scss (--ds-shell-col-*): 250 (esq.) + 245 (dir.) + 2 gaps de 20 + padding 2×16.
-// 3 colunas = 567 + centro confortável ~690 → abaixo de 1260 de sobra some "Nesta página".
-// 2 colunas = 250 + 20 + 32 = 302 + centro ~620 → abaixo de 920 some o menu da esquerda.
-const COMPACT_RIGHT_BELOW = 1260
-const COMPACT_LEFT_BELOW = 920
 const KEY_STEP = 16
-/** Largura do Meu Acervo acoplado (igual a --mgp-notes-width em notes-panel.scss). */
-export const NOTES_PANEL_WIDTH = 350
-/** Abaixo disto de texto central, o Meu Acervo abre sobreposto em vez de empurrar a página. */
-export const NOTES_MIN_CENTER = 560
 
 const html = () => document.documentElement
 /** Largura visível sem a barra de rolagem (o painel encosta nela, não na borda da janela). */
@@ -71,19 +66,18 @@ export function syncCompactClasses(): void {
 
 function syncCompactFor(panelWidth: number): void {
   const root = html()
-  const desktop = window.innerWidth >= DESKTOP_MIN
-  const fullscreen = root.classList.contains("ai-chat-fullscreen")
-  const chatDocked = root.classList.contains("ai-chat-open") && !fullscreen && desktop
-  const notesOpen = root.classList.contains("mgp-notes-open")
   // O dock direito usa a largura recebida (igual ao token, mas atual a cada quadro do arraste)
-  const afterChat = viewportW() - (chatDocked ? panelWidth : 0)
-  // Tela cheia do chat: o Meu Acervo fica oculto pelo CSS e volta sozinho ao sair dela
-  const notesDocked = notesOpen && desktop && !fullscreen && afterChat - NOTES_PANEL_WIDTH >= NOTES_MIN_CENTER
-  root.classList.toggle("mgp-notes-overlay", notesOpen && !notesDocked)
-  const remaining = afterChat - (notesDocked ? NOTES_PANEL_WIDTH : 0)
-  const docked = chatDocked || notesDocked
-  root.classList.toggle("ai-compact-right", docked && remaining < COMPACT_RIGHT_BELOW)
-  root.classList.toggle("ai-compact-left", docked && remaining < COMPACT_LEFT_BELOW)
+  const next = computeCompactState({
+    viewport: viewportW(),
+    innerWidth: window.innerWidth,
+    chatOpen: root.classList.contains("ai-chat-open"),
+    fullscreen: root.classList.contains("ai-chat-fullscreen"),
+    notesOpen: root.classList.contains("mgp-notes-open"),
+    panelWidth,
+  })
+  root.classList.toggle("mgp-notes-overlay", next.notesOverlay)
+  root.classList.toggle("ai-compact-right", next.compactRight)
+  root.classList.toggle("ai-compact-left", next.compactLeft)
 }
 
 /** Aplica a largura salva (limitada à janela) e recalcula as colunas. */

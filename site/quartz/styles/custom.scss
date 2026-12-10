@@ -105,10 +105,22 @@
   --ds-h2-bg: #F6F4F1;
   --ds-search-mark-bg: #FEF08A;
   --ds-search-mark-tx: #2B2A29;
+  /* Busca na página ("/"): âmbar/pêssego, distinto dos grifos amarelo/verde/azul (FEAT-023) */
+  --ds-find-bg: #FFDDB8;
+  --ds-find-active-bg: #FFB05C;
+  --ds-find-active-bd: #B45309;
+  --ds-find-active-tx: #2B2A29;
+  /* Assistente IA: coluna de conversas um tom abaixo do canvas, e sombra de separação do dock */
+  --ds-ai-sidebar-bg: #EFEBE5;
+  --ds-shadow-dock: -6px 0 16px rgba(38, 35, 34, 0.07);
 
   /* Marca-texto pessoal (FEAT-021): fundo do grifo (-bg) e contorno/sublinhado (-bd) */
   --ds-hl-yellow-bg: #FFEFA3;
   --ds-hl-yellow-bd: #A87B00;
+  /* Filete do cartão de grifo no Meu Acervo: a cor "de marca-texto" (o -bd amarelo é mostarda escura) */
+  --ds-hl-yellow-stripe: #EBC400;
+  --ds-hl-green-stripe: #5FAE4C;
+  --ds-hl-blue-stripe: #4F8FD0;
   --ds-hl-green-bg: #CFEBC6;
   --ds-hl-green-bd: #3F7D31;
   --ds-hl-blue-bg: #CDE2F7;
@@ -286,10 +298,19 @@
   --ds-h2-bg: #2E2A26;
   --ds-search-mark-bg: rgba(254, 240, 138, 0.28);
   --ds-search-mark-tx: #FAF6E8;
+  --ds-find-bg: rgba(240, 150, 60, 0.3);
+  --ds-find-active-bg: #F0A04B;
+  --ds-find-active-bd: #FFD08A;
+  --ds-find-active-tx: #1F1B18;
+  --ds-ai-sidebar-bg: #201D1B;
+  --ds-shadow-dock: -6px 0 18px rgba(0, 0, 0, 0.32);
 
   /* Marca-texto pessoal (FEAT-021): tons translúcidos sobre o chumbo, texto continua claro */
   --ds-hl-yellow-bg: rgba(234, 190, 40, 0.22);
   --ds-hl-yellow-bd: #E3BF4A;
+  --ds-hl-yellow-stripe: #F0CF4A;
+  --ds-hl-green-stripe: #86C773;
+  --ds-hl-blue-stripe: #7FB2EC;
   --ds-hl-green-bg: rgba(104, 178, 88, 0.26);
   --ds-hl-green-bd: #86C773;
   --ds-hl-blue-bg: rgba(88, 150, 226, 0.28);
@@ -463,8 +484,8 @@ body {
   padding-left: var(--ds-dock-left-width);
   padding-right: var(--ds-dock-right-width);
   transition:
-    padding-left 0.22s ease,
-    padding-right 0.22s ease;
+    padding-left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    padding-right 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -666,9 +687,10 @@ article img:focus-visible {
   max-width: var(--ds-shell-max-width);
 }
 
-@media all and (min-width: 1200px) {
+/* Moldura (gap, padding e respiro do menu) vale de 801px para cima: abaixo de 1200 as colunas são
+   decididas por html.ai-compact-* (compact-layout.ts), não pelo layout "tablet" do Quartz. */
+@media all and (min-width: 801px) {
   .page > #quartz-body {
-    grid-template-columns: var(--ds-shell-col-left) minmax(0, 1fr) var(--ds-shell-col-right) !important;
     column-gap: 1.25rem !important;
     padding: 0 1rem;
     box-sizing: border-box;
@@ -676,6 +698,12 @@ article img:focus-visible {
 
   .page > #quartz-body > .sidebar.left {
     padding: 2.25rem 0.5rem 2rem 0.5rem !important;
+  }
+}
+
+@media all and (min-width: 1200px) {
+  .page > #quartz-body {
+    grid-template-columns: var(--ds-shell-col-left) minmax(0, 1fr) var(--ds-shell-col-right) !important;
   }
 
   .page > #quartz-body > .sidebar.right {
@@ -2661,18 +2689,20 @@ article.clean-view-unstrike del a.external,
     background-color: var(--ds-control-check-bg);
 
     &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      left: 0;
-      top: 0;
-      width: 100%;
-      height: 100%;
-      display: block;
-      border: none;
-      border-width: 0;
-      transform: none;
-      background-color: var(--ds-control-check-fg);
+      /* !important: a regra global de task-list do Quartz (base.scss,
+         input[type="checkbox"]:checked::after) é mais específica e desenhava um "L" girado */
+      content: "" !important;
+      position: absolute !important;
+      inset: 0 !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      display: block !important;
+      border: none !important;
+      border-width: 0 !important;
+      transform: none !important;
+      background-color: var(--ds-control-check-fg) !important;
       -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3.2 8.4 6.5 11.7 12.8 4.6'/%3E%3C/svg%3E");
       mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3.2 8.4 6.5 11.7 12.8 4.6'/%3E%3C/svg%3E");
       -webkit-mask-repeat: no-repeat;

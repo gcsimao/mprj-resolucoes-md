@@ -5,13 +5,25 @@
 /* =========================================================
    Grifo no texto da norma
    ========================================================= */
+// Contorno do "Ir para o trecho" em sombras por lado (cima/baixo, esquerda com cantos, direita com
+// cantos), para o primeiro e o último pedaço de um grifo fecharem as pontas e os do meio não.
+$mgp-pulse-c: var(--ds-gold-text);
+$mgp-pulse-mid: 0 -2px 0 $mgp-pulse-c, 0 2px 0 $mgp-pulse-c;
+$mgp-pulse-start: -2px 0 0 $mgp-pulse-c, -2px -2px 0 $mgp-pulse-c, -2px 2px 0 $mgp-pulse-c;
+$mgp-pulse-end: 2px 0 0 $mgp-pulse-c, 2px -2px 0 $mgp-pulse-c, 2px 2px 0 $mgp-pulse-c;
+$mgp-pulse-mid-off: 0 -2px 0 transparent, 0 2px 0 transparent;
+$mgp-pulse-start-off: -2px 0 0 transparent, -2px -2px 0 transparent, -2px 2px 0 transparent;
+$mgp-pulse-end-off: 2px 0 0 transparent, 2px -2px 0 transparent, 2px 2px 0 transparent;
+
 // "article mark.mgp-hl" + !important: vence a regra global "mark { … !important }" da busca
 article mark.mgp-hl {
   background: var(--ds-hl-yellow-bg) !important;
   background-color: var(--ds-hl-yellow-bg) !important;
   color: inherit !important;
   padding: 0;
-  border-radius: 2px;
+  // Um grifo que atravessa negrito/itálico/link vira vários <mark> vizinhos: só o primeiro
+  // ([data-hl-start]) arredonda a esquerda e só o último ([data-hl-end]) a direita, sem emendas.
+  border-radius: 0;
   cursor: pointer;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
@@ -39,29 +51,67 @@ article mark.mgp-hl {
     }
   }
 
+  &[data-hl-start] {
+    border-top-left-radius: 2px;
+    border-bottom-left-radius: 2px;
+  }
+
+  &[data-hl-end] {
+    border-top-right-radius: 2px;
+    border-bottom-right-radius: 2px;
+  }
+
   &:focus-visible {
     outline: none;
     box-shadow: 0 0 0 2px var(--ds-gold-text);
   }
 
-  // "Ir para o trecho" (painel Meu Acervo): destaque breve do grifo de destino
+  // "Ir para o trecho" (painel Meu Acervo): destaque breve do grifo de destino. Contorno contínuo:
+  // traço em cima e embaixo em todos os pedaços; lateral esquerda só no primeiro, direita só no
+  // último (um outline fecharia uma caixa em cada pedaço, com uma divisão no meio da frase).
   &.mgp-hl--pulse {
-    outline: 2px solid var(--ds-gold-text);
-    outline-offset: 1px;
-    animation: mgp-hl-pulse 0.8s ease-in-out 2;
+    box-shadow: $mgp-pulse-mid;
+    animation: mgp-hl-pulse-mid 0.8s ease-in-out 2;
+
+    &[data-hl-start] {
+      box-shadow: $mgp-pulse-mid, $mgp-pulse-start;
+      animation-name: mgp-hl-pulse-start;
+    }
+
+    &[data-hl-end] {
+      box-shadow: $mgp-pulse-mid, $mgp-pulse-end;
+      animation-name: mgp-hl-pulse-end;
+    }
+
+    &[data-hl-start][data-hl-end] {
+      box-shadow: $mgp-pulse-mid, $mgp-pulse-start, $mgp-pulse-end;
+      animation-name: mgp-hl-pulse-both;
+    }
   }
 }
 
-@keyframes mgp-hl-pulse {
-  0%,
-  100% {
-    outline-offset: 1px;
-  }
+// O pulso esmaece o contorno (mesmas sombras em transparente) sem mexer no texto
+@mixin mgp-hl-pulse-frames($name, $on, $off) {
+  @keyframes #{$name} {
+    0%,
+    100% {
+      box-shadow: $on;
+    }
 
-  50% {
-    outline-offset: 4px;
+    50% {
+      box-shadow: $off;
+    }
   }
 }
+
+@include mgp-hl-pulse-frames(mgp-hl-pulse-mid, $mgp-pulse-mid, $mgp-pulse-mid-off);
+@include mgp-hl-pulse-frames(mgp-hl-pulse-start, ($mgp-pulse-mid, $mgp-pulse-start), ($mgp-pulse-mid-off, $mgp-pulse-start-off));
+@include mgp-hl-pulse-frames(mgp-hl-pulse-end, ($mgp-pulse-mid, $mgp-pulse-end), ($mgp-pulse-mid-off, $mgp-pulse-end-off));
+@include mgp-hl-pulse-frames(
+  mgp-hl-pulse-both,
+  ($mgp-pulse-mid, $mgp-pulse-start, $mgp-pulse-end),
+  ($mgp-pulse-mid-off, $mgp-pulse-start-off, $mgp-pulse-end-off)
+);
 
 @media (prefers-reduced-motion: reduce) {
   article mark.mgp-hl.mgp-hl--pulse {
@@ -302,5 +352,83 @@ textarea.mgp-read-card-text {
   // Ação destrutiva separada das demais, à direita da linha
   .mgp-read-card-remove {
     margin-left: auto;
+  }
+}
+
+/* =========================================================
+   Prévia da anotação ao passar o mouse no grifo (reading-note-tip.ts)
+   Camada 934: acima da barra de leitura (930), abaixo do cartão do grifo (935).
+   ========================================================= */
+.mgp-note-hover-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 934;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 1rem));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.55rem 0.65rem 0.45rem;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: var(--ds-radius-box);
+  background-color: var(--ds-surface);
+  box-shadow: var(--ds-shadow-popover);
+  color: var(--ds-text);
+  font-family: var(--bodyFont);
+  font-size: 0.82rem;
+  visibility: hidden;
+
+  &.is-ready {
+    visibility: visible;
+  }
+}
+
+.mgp-note-hover-text {
+  max-height: 11rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--ds-note-border);
+  border-radius: var(--ds-radius-control);
+  background-color: var(--ds-note-bg);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Bloco de anotação compartilhado (reading-dom.ts → noteBox): notinha + texto, no mesmo tom de
+   nota no Meu Acervo, no cartão do grifo e na prévia. */
+.mgp-note-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  white-space: normal;
+}
+
+.mgp-note-box-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 0.15em;
+  color: var(--ds-note-accent);
+}
+
+.mgp-note-box-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mgp-note-hover-foot {
+  color: var(--ds-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+@media print {
+  .mgp-note-hover-tip {
+    display: none !important;
   }
 }

@@ -308,6 +308,23 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   const sidebar = container.closest(".sidebar") as HTMLElement | null
 
+  // Portal (FEAT-023): dentro da barra lateral a modal fica presa na camada dela e aparece POR
+  // BAIXO do Meu Acervo e do Assistente IA. Aberta, ela vai para o <body> dentro de um invólucro
+  // ".search" (os estilos são ".search > .search-container"); fechada, volta para o lugar, para o
+  // micromorph reencontrá-la na barra lateral a cada navegação.
+  const portal = document.createElement("div")
+  portal.className = "search mgp-search-portal"
+  const toPortal = () => {
+    if (container.parentElement === portal) return
+    document.body.appendChild(portal)
+    portal.appendChild(container)
+  }
+  const fromPortal = () => {
+    if (container.parentElement === portal) searchElement.appendChild(container)
+    portal.remove()
+  }
+  window.addCleanup(fromPortal)
+
   const searchButton = searchElement.querySelector(".search-button") as HTMLButtonElement
   if (!searchButton) return
 
@@ -420,6 +437,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       searchTrackTimer = undefined
     }
     container.classList.remove("active")
+    fromPortal()
     searchBar.value = "" // clear the input when we dismiss the search
     if (sidebar) sidebar.style.zIndex = ""
     removeAllChildren(results)
@@ -435,6 +453,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     searchType = searchTypeNew
     if (sidebar) sidebar.style.zIndex = "1"
     syncFilterUi()
+    toPortal()
     container.classList.add("active")
     searchBar.focus()
   }

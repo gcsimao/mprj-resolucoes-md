@@ -2,6 +2,8 @@
 // Aqui fica só a casca estática (para o micromorph não remover o painel a cada navegação);
 // o conteúdo das abas, a abertura e a estrela de favoritar são do scripts/notes-panel.inline.ts.
 // Usa <div> e não <header>/<footer>: o Quartz estiliza essas tags globalmente (GOTCHAS).
+// Aberto/fechado é visual por html.mgp-notes-open (desliza; FEAT-023), nunca por [hidden]: a casca
+// nasce fechada com inert + aria-hidden e o script os retira quando o painel está aberto.
 import { QuartzComponent, QuartzComponentConstructor } from "./types"
 import style from "./styles/notes-panel.scss"
 import starStyle from "./styles/bookmark-star.scss"
@@ -11,14 +13,15 @@ import script from "./scripts/notes-panel.inline"
 export default (() => {
   const NotesPanel: QuartzComponent = () => (
     <div id="mgp-notes-root">
-      <div class="mgp-notes-backdrop" hidden></div>
+      <div class="mgp-notes-backdrop" aria-hidden="true"></div>
       <div
         id="mgp-notes-panel"
         class="mgp-notes-panel"
         role="complementary"
         aria-label="Meu Acervo"
         tabIndex={-1}
-        hidden
+        aria-hidden="true"
+        {...({ inert: "" } as Record<string, string>)}
       >
         <div class="mgp-notes-head">
           <span class="mgp-notes-title">Meu Acervo</span>

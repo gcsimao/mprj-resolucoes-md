@@ -1,6 +1,8 @@
 // Painel lateral esquerdo "Meu Acervo" (FEAT-022): Notas e Grifos + Favoritos.
 // - A casca do painel é HTML estático (NotesPanel.tsx); este script a preenche a cada página (SPA).
 // - Aberto/fechado fica em html.mgp-notes-open + sessionStorage e sobrevive à navegação.
+//   O painel desliza por CSS a partir dessa classe (FEAT-023); fechado, fica com inert + aria-hidden.
+//   Só abrir/fechar pelo usuário anima: a reidratação (F5, troca de página) usa mgp-notes-no-anim.
 // - Acoplado (empurra a página) ou sobreposto (gaveta com película): quem decide é
 //   syncCompactClasses() em ai-chat-resize.ts, olhando os dois painéis (este e o Assistente IA).
 // - Também monta a estrela de favoritar no cabeçalho das normas (bookmark-star.ts).
@@ -22,6 +24,8 @@ import { PAGE_SIZE, type PanelCtx, type PanelState, type PanelTab } from "./note
 
 const SESSION_KEY = "mprj_notes_panel_v1"
 const DESKTOP_MIN = 1024
+/** Folga sobre os 220ms do deslize (notes-panel.scss) caso o transitionend não chegue. */
+const SLIDE_FALLBACK_MS = 320
 // Camadas que ficam por cima do painel e tratam o próprio Esc
 const UPPER_LAYERS =
   "#ai-settings-modal:not([hidden]), #mgp-filter-popover:not([hidden]), #mgp-auth-popover:not([hidden]), .search-container.active, .mgp-star-popover"
@@ -60,6 +64,9 @@ function loadState(): PanelState {
 
 // Estado no módulo: sobrevive à navegação SPA (o <body> é reescrito; este script, não)
 const state = loadState()
+// Rolagem de cada aba, guardada ao sair da página e devolvida na seguinte: abrir uma norma pelo
+// painel não joga a lista de volta para o topo
+const scrollMemo: Record<string, number> = {}
 
 function persist() {
   try {
@@ -99,7 +106,7 @@ document.addEventListener("nav", () => {
     bookmarks: document.getElementById("mgp-notes-tab-bookmarks"),
   }
   if (!panel || !panes.notes || !panes.bookmarks) {
-    root.classList.remove("mgp-notes-open", "mgp-notes-overlay")
+    root.classList.remove("mgp-notes-open", "mgp-notes-overlay", "mgp-notes-closing-overlay", "mgp-notes-no-anim")
     syncCompactClasses()
     return
   }
@@ -153,8 +160,10 @@ document.addEventListener("nav", () => {
   }
 
   function syncShell() {
-    panel!.hidden = !state.open
-    if (backdrop) backdrop.hidden = !state.open
+    // Fechado: fora da ordem de Tab e da árvore de acessibilidade (o CSS cuida do visual)
+    panel!.toggleAttribute("inert", !state.open)
+    if (state.open) panel!.removeAttribute("aria-hidden")
+    else panel!.setAttribute("aria-hidden", "true")
     root.classList.toggle("mgp-notes-open", state.open)
     syncCompactClasses() // decide acoplado × sobreposto e as colunas da wiki
     for (const name of ["notes", "bookmarks"] as PanelTab[]) {
@@ -219,7 +228,15 @@ document.addEventListener("nav", () => {
     render()
   }
 
+  let closingTimer = 0
+  function endClosing() {
+    if (closingTimer) window.clearTimeout(closingTimer)
+    closingTimer = 0
+    root.classList.remove("mgp-notes-closing-overlay")
+  }
+
   function open(viaKeyboard: boolean) {
+    endClosing()
     state.open = true
     persist()
     // Tela pequena: os dois painéis são gavetas por cima da página; fica um por vez
@@ -232,10 +249,18 @@ document.addEventListener("nav", () => {
   function close(returnFocus: boolean) {
     if (!state.open) return
     const inside = panel!.contains(document.activeElement)
+    const wasOverlay = root.classList.contains("mgp-notes-overlay")
+    // O foco sai antes de o painel ficar inert
+    if ((returnFocus || inside) && trigger) trigger.focus({ preventScroll: true })
     state.open = false
     persist()
+    // Gaveta: mantém largura/sombra/camada até o deslize de saída terminar
+    endClosing()
+    if (wasOverlay && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      root.classList.add("mgp-notes-closing-overlay")
+      closingTimer = window.setTimeout(endClosing, SLIDE_FALLBACK_MS)
+    }
     syncShell()
-    if ((returnFocus || inside) && trigger) trigger.focus({ preventScroll: true })
   }
 
   function setTab(name: PanelTab, focusTab: boolean) {
@@ -291,6 +316,10 @@ document.addEventListener("nav", () => {
   listen(document, NOTES_CLOSE_EVENT, () => close(false))
   listen(closeBtn, "click", () => close(true))
   listen(backdrop, "click", () => close(false))
+  listen(panel, "transitionend", (e) => {
+    const te = e as TransitionEvent
+    if (te.target === panel && te.propertyName === "transform" && !state.open) endClosing()
+  })
 
   for (const name of ["notes", "bookmarks"] as PanelTab[]) {
     listen(tabs[name], "click", () => setTab(name, false))
@@ -354,6 +383,7 @@ document.addEventListener("nav", () => {
   const star = isReading ? mountStar(store, slug) : null
   window.addCleanup(() => {
     if (resizeFrame) cancelAnimationFrame(resizeFrame)
+    endClosing()
     star?.dispose()
   })
 
@@ -362,7 +392,31 @@ document.addEventListener("nav", () => {
     if (state.open && window.innerWidth < DESKTOP_MIN && root.classList.contains("ai-chat-open")) close(false)
   }
 
+  // Reidratação: a classe que desliga a transição entra ANTES de mgp-notes-open e só sai depois
+  // de dois quadros, já com o painel pintado no lugar (zero animação no F5 e na troca de página).
+  root.classList.add("mgp-notes-no-anim")
   syncShell()
   onePanelOnSmallScreens()
   render()
+  for (const name of ["notes", "bookmarks"]) {
+    const pane = panes[name as PanelTab]
+    if (pane && scrollMemo[name]) pane.scrollTop = scrollMemo[name]
+  }
+  window.addCleanup(() => {
+    for (const name of ["notes", "bookmarks"]) {
+      const pane = panes[name as PanelTab]
+      if (pane && !pane.hidden) scrollMemo[name] = pane.scrollTop
+    }
+  })
+  void panel.offsetWidth
+  let animFrame = requestAnimationFrame(() => {
+    animFrame = requestAnimationFrame(() => {
+      animFrame = 0
+      root.classList.remove("mgp-notes-no-anim")
+    })
+  })
+  window.addCleanup(() => {
+    if (animFrame) cancelAnimationFrame(animFrame)
+    root.classList.remove("mgp-notes-no-anim")
+  })
 })
