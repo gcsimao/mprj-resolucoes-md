@@ -479,19 +479,11 @@ html {
 
 body {
   padding-top: var(--ds-header-height);
-  /* Docks laterais: o bloco de 1440px desliza e se recentraliza no espaço que sobra.
-     No arraste do painel, html.ai-resizing * { transition: none } corta a animação. */
+  /* Docks laterais: o bloco de 1440px se recentraliza no espaço que sobra, sem transição.
+     Painel acoplado (Meu Acervo ou Assistente IA) abre e fecha instantâneo: animar o padding
+     refaria o layout da wiki inteira a cada quadro. */
   padding-left: var(--ds-dock-left-width);
   padding-right: var(--ds-dock-right-width);
-  transition:
-    padding-left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-    padding-right 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body {
-    transition: none;
-  }
 }
 
 /* Barras laterais sticky começam abaixo da barra (mobile/tablet seguem as regras do base.scss,

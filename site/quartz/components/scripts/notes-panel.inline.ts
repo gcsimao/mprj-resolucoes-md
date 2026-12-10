@@ -1,8 +1,9 @@
 // Painel lateral esquerdo "Meu Acervo" (FEAT-022): Notas e Grifos + Favoritos.
 // - A casca do painel é HTML estático (NotesPanel.tsx); este script a preenche a cada página (SPA).
 // - Aberto/fechado fica em html.mgp-notes-open + sessionStorage e sobrevive à navegação.
-//   O painel desliza por CSS a partir dessa classe (FEAT-023); fechado, fica com inert + aria-hidden.
-//   Só abrir/fechar pelo usuário anima: a reidratação (F5, troca de página) usa mgp-notes-no-anim.
+//   Fechado, fica com inert + aria-hidden. Acoplado abre e fecha instantâneo; só a gaveta
+//   sobreposta desliza (html.mgp-notes-animating, posta aqui e tirada no fim do deslize).
+//   A reidratação (F5, troca de página) usa mgp-notes-no-anim.
 // - Acoplado (empurra a página) ou sobreposto (gaveta com película): quem decide é
 //   syncCompactClasses() em ai-chat-resize.ts, olhando os dois painéis (este e o Assistente IA).
 // - Também monta a estrela de favoritar no cabeçalho das normas (bookmark-star.ts).
@@ -16,7 +17,7 @@ import {
   NOTES_TOGGLE_EVENT,
   READING_APPLIED_EVENT,
 } from "./reading-actions"
-import { syncCompactClasses } from "./ai-chat-resize"
+import { notesWouldOverlay, syncCompactClasses } from "./ai-chat-resize"
 import { mountStar } from "./bookmark-star"
 import { renderNotesTab } from "./notes-panel-notes"
 import { renderBookmarksTab } from "./notes-panel-bookmarks"
@@ -24,8 +25,9 @@ import { PAGE_SIZE, type PanelCtx, type PanelState, type PanelTab } from "./note
 
 const SESSION_KEY = "mprj_notes_panel_v1"
 const DESKTOP_MIN = 1024
-/** Folga sobre os 220ms do deslize (notes-panel.scss) caso o transitionend não chegue. */
-const SLIDE_FALLBACK_MS = 320
+/** Folga sobre os 170ms do deslize sobreposto (notes-panel.scss) caso o transitionend não chegue. */
+const SLIDE_FALLBACK_MS = 270
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 // Camadas que ficam por cima do painel e tratam o próprio Esc
 const UPPER_LAYERS =
   "#ai-settings-modal:not([hidden]), #mgp-filter-popover:not([hidden]), #mgp-auth-popover:not([hidden]), .search-container.active, .mgp-star-popover"
@@ -106,7 +108,13 @@ document.addEventListener("nav", () => {
     bookmarks: document.getElementById("mgp-notes-tab-bookmarks"),
   }
   if (!panel || !panes.notes || !panes.bookmarks) {
-    root.classList.remove("mgp-notes-open", "mgp-notes-overlay", "mgp-notes-closing-overlay", "mgp-notes-no-anim")
+    root.classList.remove(
+      "mgp-notes-open",
+      "mgp-notes-overlay",
+      "mgp-notes-closing-overlay",
+      "mgp-notes-animating",
+      "mgp-notes-no-anim",
+    )
     syncCompactClasses()
     return
   }
@@ -228,37 +236,63 @@ document.addEventListener("nav", () => {
     render()
   }
 
-  let closingTimer = 0
-  function endClosing() {
-    if (closingTimer) window.clearTimeout(closingTimer)
-    closingTimer = 0
-    root.classList.remove("mgp-notes-closing-overlay")
+  // Deslize da gaveta sobreposta: mgp-notes-animating liga a transição (e o will-change) só
+  // enquanto ela anda; mgp-notes-closing-overlay mantém largura/sombra/camada na saída.
+  let slideTimer = 0
+  function endSlide() {
+    if (slideTimer) window.clearTimeout(slideTimer)
+    slideTimer = 0
+    root.classList.remove("mgp-notes-closing-overlay", "mgp-notes-animating")
+  }
+  function startSlide() {
+    endSlide()
+    if (reducedMotion()) return
+    root.classList.add("mgp-notes-animating")
+    slideTimer = window.setTimeout(endSlide, SLIDE_FALLBACK_MS)
   }
 
+  let openFrame = 0
   function open(viaKeyboard: boolean) {
-    endClosing()
+    if (openFrame) return
+    endSlide()
     state.open = true
     persist()
     // Tela pequena: os dois painéis são gavetas por cima da página; fica um por vez
     if (window.innerWidth < DESKTOP_MIN) document.dispatchEvent(new CustomEvent(AI_CHAT_CLOSE_EVENT, { detail: {} }))
-    syncShell()
+    // Conteúdo da aba ativa primeiro (painel ainda fechado); a abertura entra no quadro seguinte,
+    // sem disputar CPU com o desenho da lista
+    for (const name of ["notes", "bookmarks"] as PanelTab[]) panes[name]!.hidden = state.tab !== name
     render()
-    if (viaKeyboard) tabs[state.tab]?.focus({ preventScroll: true })
+    openFrame = requestAnimationFrame(() => {
+      openFrame = 0
+      if (!state.open) return
+      // A decisão acoplado × sobreposto vem antes de mgp-notes-open: o primeiro cálculo de estilo
+      // já precisa ver a gaveta (com transição) ou o dock (instantâneo)
+      if (notesWouldOverlay()) {
+        root.classList.add("mgp-notes-overlay")
+        startSlide()
+      }
+      syncShell()
+      if (viaKeyboard) tabs[state.tab]?.focus({ preventScroll: true })
+    })
   }
 
   function close(returnFocus: boolean) {
     if (!state.open) return
+    if (openFrame) cancelAnimationFrame(openFrame)
+    const opening = openFrame !== 0
+    openFrame = 0
+    state.open = false
+    persist()
+    if (opening) return // ainda não tinha aparecido: nada a desfazer na tela
     const inside = panel!.contains(document.activeElement)
     const wasOverlay = root.classList.contains("mgp-notes-overlay")
     // O foco sai antes de o painel ficar inert
     if ((returnFocus || inside) && trigger) trigger.focus({ preventScroll: true })
-    state.open = false
-    persist()
-    // Gaveta: mantém largura/sombra/camada até o deslize de saída terminar
-    endClosing()
-    if (wasOverlay && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      root.classList.add("mgp-notes-closing-overlay")
-      closingTimer = window.setTimeout(endClosing, SLIDE_FALLBACK_MS)
+    endSlide()
+    if (wasOverlay) {
+      startSlide()
+      if (root.classList.contains("mgp-notes-animating")) root.classList.add("mgp-notes-closing-overlay")
     }
     syncShell()
   }
@@ -318,7 +352,7 @@ document.addEventListener("nav", () => {
   listen(backdrop, "click", () => close(false))
   listen(panel, "transitionend", (e) => {
     const te = e as TransitionEvent
-    if (te.target === panel && te.propertyName === "transform" && !state.open) endClosing()
+    if (te.target === panel && te.propertyName === "transform") endSlide()
   })
 
   for (const name of ["notes", "bookmarks"] as PanelTab[]) {
@@ -383,7 +417,9 @@ document.addEventListener("nav", () => {
   const star = isReading ? mountStar(store, slug) : null
   window.addCleanup(() => {
     if (resizeFrame) cancelAnimationFrame(resizeFrame)
-    endClosing()
+    if (openFrame) cancelAnimationFrame(openFrame)
+    openFrame = 0
+    endSlide()
     star?.dispose()
   })
 

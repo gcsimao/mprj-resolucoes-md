@@ -1700,10 +1700,17 @@ html.ai-chat-open .ai-chat-fab {
 
 @media (min-width: 1024px) {
   /* Painel lateral empurrado: encaixa abaixo do cabeçalho global (FEAT-013); bottom: 0 dá a altura */
+  /* --ai-preview-width só existe durante o arraste (ai-chat-resize.ts): o drawer muda de largura
+     por cima da borda da página enquanto o dock (--ds-dock-right-width) fica congelado */
   .ai-chat-drawer {
     top: var(--ds-header-height);
-    width: var(--ai-panel-width, 400px);
+    width: var(--ai-preview-width, var(--ai-panel-width, 400px));
     box-shadow: var(--ds-shadow-dock); /* acoplado: sombra lateral discreta de separação */
+  }
+
+  /* Arrastando: sombra de gaveta para destacar o painel sobre a página (que segue legível, sem borrão) */
+  html.ai-resizing .ai-chat-drawer {
+    box-shadow: var(--ds-shadow-drawer);
   }
 
   /* Dock direito: o token fica no <html> (sobrevive ao micromorph) e o body o lê (custom.scss).

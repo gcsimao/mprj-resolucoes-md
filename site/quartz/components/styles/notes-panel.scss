@@ -28,28 +28,43 @@
   font-family: var(--bodyFont);
   font-size: 0.84rem;
   // Fechado: fora da tela à esquerda, sem foco nem clique (o script ainda põe inert + aria-hidden).
-  // A visibilidade só cai depois que o deslize de saída termina.
-  transform: translateX(-100%);
+  // Sem transição por padrão: acoplado (empurrando a wiki) abre e fecha instantâneo, como o
+  // Assistente IA. Só a gaveta sobreposta desliza (html.mgp-notes-animating, logo abaixo).
+  transform: translate3d(-100%, 0, 0);
   visibility: hidden;
   pointer-events: none;
-  transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 220ms;
+  transition: none;
 
   &:focus {
     outline: none;
   }
 }
 
-// Aberto: desliza da esquerda para a direita (FEAT-023). O estado mora no <html>, que o micromorph
-// não reescreve; por isso trocar de página com o painel aberto não repete a animação.
+// Aberto. O estado mora no <html>, que o micromorph não reescreve; por isso trocar de página com
+// o painel aberto não repete nada.
 html.mgp-notes-open .mgp-notes-panel {
-  transform: none;
+  transform: translate3d(0, 0, 0);
   visibility: visible;
   pointer-events: auto;
+}
+
+// Deslize da gaveta sobreposta (GPU: só transform). O script põe mgp-notes-animating apenas quando
+// o painel abre ou fecha SOBREPOSTO e a tira no transitionend; will-change vive só nesse intervalo.
+html.mgp-notes-animating .mgp-notes-panel {
+  will-change: transform;
+}
+
+html.mgp-notes-animating.mgp-notes-open .mgp-notes-panel {
   transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 170ms cubic-bezier(0.2, 0, 0, 1),
     visibility 0s;
+}
+
+// Saindo: a visibilidade só cai quando o deslize termina
+html.mgp-notes-animating:not(.mgp-notes-open) .mgp-notes-panel {
+  transition:
+    transform 170ms cubic-bezier(0.2, 0, 0, 1),
+    visibility 0s linear 170ms;
 }
 
 .mgp-notes-pane[hidden],
@@ -66,13 +81,16 @@ html.mgp-notes-open .mgp-notes-panel {
   right: 0;
   bottom: 0;
   z-index: 960;
+  // Película leve: só opacidade sobre o token (sem backdrop-filter, que custa um borrão por quadro)
   background-color: var(--ds-overlay-backdrop);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition:
-    opacity 220ms ease-out,
-    visibility 0s linear 220ms;
+    opacity 150ms ease-out,
+    visibility 0s linear 150ms;
 }
 
 // Dock esquerdo: o token fica no <html> (sobrevive ao micromorph) e o body o lê (custom.scss).
@@ -89,7 +107,7 @@ html.mgp-notes-open.mgp-notes-overlay .mgp-notes-backdrop {
   visibility: visible;
   pointer-events: auto;
   transition:
-    opacity 220ms ease-out,
+    opacity 150ms ease-out,
     visibility 0s;
 }
 
@@ -104,17 +122,17 @@ html.mgp-notes-closing-overlay .mgp-notes-panel {
 
 // Reidratação (F5 ou troca de página com o painel já aberto): aparece pronto, sem animar
 html.mgp-notes-no-anim .mgp-notes-panel,
-html.mgp-notes-no-anim .mgp-notes-backdrop,
-html.mgp-notes-no-anim body {
-  transition: none !important; /* body: o empurrão do dock (padding-left) também nasce pronto */
+html.mgp-notes-no-anim .mgp-notes-backdrop {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mgp-notes-panel,
   .mgp-notes-backdrop,
-  html.mgp-notes-open .mgp-notes-panel,
+  html.mgp-notes-animating .mgp-notes-panel,
   html.mgp-notes-open.mgp-notes-overlay .mgp-notes-backdrop {
     transition: none !important;
+    will-change: auto;
   }
 }
 

@@ -50,6 +50,12 @@ function applyWidth(w: number): void {
   html().style.setProperty("--ai-panel-width", `${w}px`)
 }
 
+/** Largura só visual do drawer durante o arraste: o dock (--ds-dock-right-width) não muda. */
+function applyPreview(w: number | null): void {
+  if (w === null) html().style.removeProperty("--ai-preview-width")
+  else html().style.setProperty("--ai-preview-width", `${w}px`)
+}
+
 function persistWidth(w: number): void {
   try {
     if (w === PANEL_DEFAULT) localStorage.removeItem(PANEL_WIDTH_KEY)
@@ -59,25 +65,30 @@ function persistWidth(w: number): void {
   }
 }
 
-/** Liga/desliga as colunas da wiki conforme o espaço restante ao lado do painel. */
-export function syncCompactClasses(): void {
-  syncCompactFor(preferredPanelWidth())
-}
-
-function syncCompactFor(panelWidth: number): void {
+function compactStateFor(notesOpen: boolean) {
   const root = html()
-  // O dock direito usa a largura recebida (igual ao token, mas atual a cada quadro do arraste)
-  const next = computeCompactState({
+  return computeCompactState({
     viewport: viewportW(),
     innerWidth: window.innerWidth,
     chatOpen: root.classList.contains("ai-chat-open"),
     fullscreen: root.classList.contains("ai-chat-fullscreen"),
-    notesOpen: root.classList.contains("mgp-notes-open"),
-    panelWidth,
+    notesOpen,
+    panelWidth: preferredPanelWidth(),
   })
+}
+
+/** Liga/desliga as colunas da wiki conforme o espaço restante ao lado do painel. */
+export function syncCompactClasses(): void {
+  const root = html()
+  const next = compactStateFor(root.classList.contains("mgp-notes-open"))
   root.classList.toggle("mgp-notes-overlay", next.notesOverlay)
   root.classList.toggle("ai-compact-right", next.compactRight)
   root.classList.toggle("ai-compact-left", next.compactLeft)
+}
+
+/** Se o Meu Acervo, ao abrir agora, ficaria sobreposto (gaveta) em vez de acoplado. Só lê. */
+export function notesWouldOverlay(): boolean {
+  return compactStateFor(true).notesOverlay
 }
 
 /** Aplica a largura salva (limitada à janela) e recalcula as colunas. */
@@ -118,9 +129,12 @@ export function bindResizeHandle(handle: HTMLElement | null, on: OnFn): void {
     frame = 0
     const pe = e as PointerEvent
     if (handle.hasPointerCapture?.(pe.pointerId)) handle.releasePointerCapture(pe.pointerId)
-    html().classList.remove("ai-resizing")
+    // Ao soltar, tudo na mesma tarefa (um único quadro): largura final no token do dock, prévia
+    // removida, grava e recalcula as colunas da wiki uma vez só
     if (moved) setWidth(viewportW() - pendingX, handle) // clique simples (ou duplo) não mexe na largura
-    else refreshPanelLayout()
+    applyPreview(null)
+    html().classList.remove("ai-resizing")
+    if (!moved) refreshPanelLayout()
   }
 
   on(handle, "pointerdown", (e: Event) => {
@@ -142,10 +156,10 @@ export function bindResizeHandle(handle: HTMLElement | null, on: OnFn): void {
     if (frame) return
     frame = requestAnimationFrame(() => {
       frame = 0
-      // Durante o arraste só a variável muda (sem gravar a cada pixel); as colunas acompanham ao vivo
+      // Durante o arraste só o drawer muda de largura, por cima da borda da página: o dock fica
+      // congelado e as colunas da wiki só se ajustam ao soltar (sem reflow a cada pixel)
       const w = clampPanelWidth(viewportW() - pendingX)
-      applyWidth(w)
-      syncCompactFor(w)
+      applyPreview(w)
       handle?.setAttribute("aria-valuenow", String(w))
     })
   })
@@ -177,6 +191,7 @@ export function bindResizeHandle(handle: HTMLElement | null, on: OnFn): void {
   window.addCleanup(() => {
     if (frame) cancelAnimationFrame(frame)
     if (resizeFrame) cancelAnimationFrame(resizeFrame)
+    applyPreview(null)
     html().classList.remove("ai-resizing")
   })
 }
