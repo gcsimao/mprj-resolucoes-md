@@ -16,6 +16,17 @@ import {
   stripAccents,
 } from "./search-ranking"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
+import {
+  buildNormIdentity,
+  digitRunPattern,
+  encodeSearchText,
+  matchesNormReference,
+  NormIdentity,
+  normalizeSearchQuery,
+  parseNormReference,
+  stripThousandsDots,
+} from "./search-normalize"
+import { applySearchJump, saveSearchJump } from "./search-jump-apply"
 
 interface Item {
   id: number
@@ -49,9 +60,20 @@ function buildAccentInsensitiveRegex(term: string): RegExp {
     c: "[cç]",
     n: "[nñ]",
   }
-  const clean = stripAccents(term).toLowerCase().trim()
+  // Números entram sem ponto de milhar e casam com as duas grafias: "2227" acende "2.227"
+  const clean = stripThousandsDots(stripAccents(term).toLowerCase().trim())
   let pattern = ""
+  let digits = ""
+  const flushDigits = () => {
+    if (digits) pattern += digitRunPattern(digits)
+    digits = ""
+  }
   for (const ch of clean) {
+    if (/\d/.test(ch)) {
+      digits += ch
+      continue
+    }
+    flushDigits()
     if (/\s/.test(ch)) {
       pattern += "\\s+"
     } else if (accentMap[ch]) {
@@ -60,53 +82,13 @@ function buildAccentInsensitiveRegex(term: string): RegExp {
       pattern += escapeRegex(ch)
     }
   }
+  flushDigits()
   return new RegExp(pattern, "gi")
 }
 
-const encoder = (str: string): string[] => {
-  const tokens: string[] = []
-  let bufferStart = -1
-  let bufferEnd = -1
-  const lower = stripAccents(str).toLowerCase()
-
-  let i = 0
-  for (const char of lower) {
-    const code = char.codePointAt(0)!
-
-    const isCJK =
-      (code >= 0x3040 && code <= 0x309f) ||
-      (code >= 0x30a0 && code <= 0x30ff) ||
-      (code >= 0x4e00 && code <= 0x9fff) ||
-      (code >= 0xac00 && code <= 0xd7af) ||
-      (code >= 0x20000 && code <= 0x2a6df)
-
-    const isWhitespace = code === 32 || code === 9 || code === 10 || code === 13
-
-    if (isCJK) {
-      if (bufferStart !== -1) {
-        tokens.push(lower.slice(bufferStart, bufferEnd))
-        bufferStart = -1
-      }
-      tokens.push(char)
-    } else if (isWhitespace) {
-      if (bufferStart !== -1) {
-        tokens.push(lower.slice(bufferStart, bufferEnd))
-        bufferStart = -1
-      }
-    } else {
-      if (bufferStart === -1) bufferStart = i
-      bufferEnd = i + char.length
-    }
-
-    i += char.length
-  }
-
-  if (bufferStart !== -1) {
-    tokens.push(lower.slice(bufferStart))
-  }
-
-  return tokens
-}
+// Mesmo codificador no índice e na consulta (sem acento, sem ponto de milhar, com pedaços de
+// tokens pontuados); o texto original segue intacto em `data` para exibição.
+const encoder = encodeSearchText
 
 let index = new FlexSearch.Document<Item>({
   encode: encoder,
@@ -384,6 +366,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   const idDataMap = Object.keys(data) as FullSlug[]
   const referenceIdentities = getReferenceIdentities(idDataMap, data)
+  const normIdentities = getNormIdentities(idDataMap, data)
   const appendLayout = (el: HTMLElement) => {
     searchLayout.appendChild(el)
   }
@@ -391,6 +374,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   const enablePreview = searchLayout.dataset.preview === "true"
   let preview: HTMLDivElement | undefined = undefined
   let previewInner: HTMLDivElement | undefined = undefined
+  // Norma mostrada na prévia agora (o salto até o trecho só usa a prévia se for a da norma clicada)
+  let previewSlug: FullSlug | null = null
   const results = document.createElement("div")
   results.className = "results-container"
   appendLayout(results)
@@ -444,6 +429,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     if (preview) {
       removeAllChildren(preview)
     }
+    previewSlug = null
     searchLayout.classList.remove("display-results")
     searchType = "basic" // reset search type after closing
     searchButton.focus()
@@ -496,7 +482,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         ? (document.activeElement as HTMLInputElement)
         : (currentHover ?? (results.querySelector(".result-card") as HTMLInputElement | null))
       if (!candidate || candidate.classList.contains("no-match")) return
-      await displayPreview(candidate)
+      // Prévia já desta norma: não refaz, para valer o ponto até onde o usuário rolou
+      if (previewSlug !== candidate.id) await displayPreview(candidate)
       candidate.click()
     } else if (e.key === "ArrowUp" || (e.shiftKey && e.key === "Tab")) {
       e.preventDefault()
@@ -590,6 +577,10 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         })
       }
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      // Guarda o trecho em destaque na prévia para a página abrir direto nele (search-jump)
+      if (searchType === "basic") {
+        saveSearchJump({ slug, query: currentSearchTerm, preview: previewSlug === slug ? preview : null })
+      }
       hideSearch()
     }
 
@@ -661,6 +652,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       // no results, clear previous preview
       setActiveResult(null)
       removeAllChildren(preview)
+      previewSlug = null
     } else if (finalResults.length > 0) {
       // focus on first result, then also dispatch preview immediately
       const firstCard = results.querySelector(".result-card") as HTMLInputElement | null
@@ -700,6 +692,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     previewInner.classList.add("preview-inner")
     previewInner.append(...innerDiv)
     preview.replaceChildren(previewInner)
+    previewSlug = slug
 
     // scroll to longest
     const highlights = [...preview.getElementsByClassName("highlight")].sort(
@@ -708,12 +701,46 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     highlights[0]?.scrollIntoView({ block: "start" })
   }
 
+  // Clique na prévia: abre a norma direto no trecho clicado (ou no destaque mais próximo dele).
+  // Links de dentro da prévia e seleção de texto seguem com o comportamento normal.
+  if (preview) {
+    const previewEl = preview
+    const onPreviewClick = (ev: MouseEvent) => {
+      if (ev.defaultPrevented || ev.button !== 0) return
+      if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return
+      const target = ev.target instanceof Element ? ev.target : null
+      if (!target || !target.closest(".preview-inner") || target.closest("a[href], button, summary")) return
+      if (!previewSlug || (window.getSelection()?.toString() ?? "") !== "") return
+      const slug = previewSlug
+      if (searchType === "basic") {
+        saveSearchJump({ slug, query: currentSearchTerm, preview: previewEl, clicked: target, clickY: ev.clientY })
+      }
+      const url = resolveUrl(slug)
+      hideSearch()
+      window.spaNavigate(url)
+    }
+    previewEl.addEventListener("click", onPreviewClick)
+    window.addCleanup(() => previewEl.removeEventListener("click", onPreviewClick))
+  }
+
   // Diplomas da referencia-base cujo número/espécie/apelido casa com a consulta
   function findDiplomaMatches(rawQuery: string): Map<number, 0 | 1 | 2> {
     const out = new Map<number, 0 | 1 | 2>()
     for (const [id, identity] of referenceIdentities) {
       const m = matchDiploma(identity, rawQuery)
       if (m > 0) out.set(id, m)
+    }
+    return out
+  }
+
+  // Normas cujo número (e coleção/ano, se informados) é exatamente o que a consulta pede
+  function findNormMatches(effectiveQuery: string): Set<number> {
+    const out = new Set<number>()
+    const ref = parseNormReference(effectiveQuery)
+    if (!ref) return out
+    for (const id of normIdentities.byNumber.get(ref.number) ?? []) {
+      const identity = normIdentities.byId.get(id)
+      if (identity && matchesNormReference(identity, ref)) out.add(id)
     }
     return out
   }
@@ -742,6 +769,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     searchType = currentSearchTerm.startsWith("#") ? "tags" : "basic"
 
     let searchResults: DefaultDocumentSearchResults<Item>
+    let normMatches = new Set<number>()
     if (searchType === "tags") {
       currentSearchTerm = currentSearchTerm.substring(1).trim()
       const separatorIndex = currentSearchTerm.indexOf(" ")
@@ -771,12 +799,17 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         })
       }
     } else if (searchType === "basic") {
+      // Consulta efetiva: sem ponto de milhar, abreviações expandidas ("res conj 56"), partículas
+      // de ligação fora. Vale para o índice, o ranking e o destaque; a identificação de diplomas
+      // da referencia-base segue lendo o que o usuário digitou (rawValue).
+      currentSearchTerm = normalizeSearchQuery(currentSearchTerm)
+      normMatches = findNormMatches(currentSearchTerm)
       const parsed = parseSearchQuery(currentSearchTerm)
       if (parsed.hasQuotes) {
         // Exact phrase search (accent- and case-insensitive) across all indexed normative acts
         const normPhrases = parsed.phrases.map(normalizeForMatch)
         const normFree = parsed.freeTerms.map(normalizeForMatch)
-        const diplomaMatches = findDiplomaMatches(currentSearchTerm)
+        const diplomaMatches = findDiplomaMatches(rawValue)
         const exactIds: number[] = []
         const exactTitleIds = new Set<number>()
 
@@ -800,8 +833,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         const { ranked, hiddenHistorical } = rankCandidates(
           toRankInputs(exactIds, exactTitleIds),
           currentSearchTerm,
-          includeHistorical || statusByFilter,
+          includeHistorical || statusByFilter || queryTargetsHistorical(rawValue),
           diplomaMatches,
+          normMatches,
         )
         const finalResults = ranked
           .slice(0, numSearchResults)
@@ -832,14 +866,20 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     // Diplomas da referencia-base reconhecidos pela consulta entram no conjunto mesmo fora do
     // pool do FlexSearch; a prioridade deles é aplicada ANTES do corte em numSearchResults.
     const diplomaMatches =
-      searchType === "basic" ? findDiplomaMatches(currentSearchTerm) : new Map<number, 0 | 1 | 2>()
+      searchType === "basic" ? findDiplomaMatches(rawValue) : new Map<number, 0 | 1 | 2>()
     for (const [id, m] of diplomaMatches) if (m === 2) allIds.add(id)
+    // Idem para a norma cujo número é o alvo da consulta ("2227", "res conj 56")
+    for (const id of normMatches) {
+      allIds.add(id)
+      titleIdSet.add(id)
+    }
 
     const { ranked, hiddenHistorical } = rankCandidates(
       toRankInputs(allIds, titleIdSet),
       currentSearchTerm,
       includeHistorical || statusByFilter || queryTargetsHistorical(rawValue),
       diplomaMatches,
+      normMatches,
     )
     const finalResults = ranked
       .slice(0, numSearchResults)
@@ -889,6 +929,27 @@ function getReferenceIdentities(
   return map
 }
 
+interface NormIdentityIndex {
+  byId: Map<number, NormIdentity>
+  byNumber: Map<string, number[]>
+}
+let normIdentityCache: NormIdentityIndex | null = null
+function getNormIdentities(idDataMap: FullSlug[], data: ContentIndex): NormIdentityIndex {
+  if (normIdentityCache) return normIdentityCache
+  const byId = new Map<number, NormIdentity>()
+  const byNumber = new Map<string, number[]>()
+  idDataMap.forEach((slug, id) => {
+    const identity = buildNormIdentity(slug, data[slug]?.title)
+    if (!identity) return
+    byId.set(id, identity)
+    const list = byNumber.get(identity.number)
+    if (list) list.push(id)
+    else byNumber.set(identity.number, [id])
+  })
+  normIdentityCache = { byId, byNumber }
+  return normIdentityCache
+}
+
 /**
  * Fills flexsearch document with data
  * @param index index to fill
@@ -917,6 +978,8 @@ async function fillDocument(data: ContentIndex) {
 
 document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
   const currentSlug = e.detail.url
+  // Veio do Ctrl+K: rola até o trecho escolhido na prévia e o destaca por instantes
+  applySearchJump(currentSlug)
   const data = await fetchData
   const searchElement = document.getElementsByClassName("search")
   for (const element of searchElement) {

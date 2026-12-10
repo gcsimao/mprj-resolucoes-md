@@ -1027,6 +1027,78 @@
   }
 }
 
+/* Ditado por voz: botão de microfone ao lado do Enviar + linha de status acima dos botões */
+.ai-voice-btn {
+  flex: 0 0 auto;
+  width: 1.9rem;
+  height: 1.9rem;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  &.is-recording {
+    border-color: var(--ds-status-revogada-accent);
+    background: var(--ds-error-bg);
+    color: var(--ds-status-revogada-accent);
+    animation: ai-voice-pulse 1.6s ease-out infinite;
+
+    &:hover {
+      background: var(--ds-error-bg);
+      border-color: var(--ds-status-revogada-accent);
+      color: var(--ds-status-revogada-accent);
+    }
+  }
+
+  &.is-transcribing {
+    cursor: progress;
+    color: var(--ds-brand);
+  }
+}
+
+@keyframes ai-voice-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--ds-error-bd);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Sem pulso: a borda mais grossa, o ícone e o rótulo continuam indicando "gravando" */
+  .ai-voice-btn.is-recording {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--ds-error-bd);
+  }
+}
+
+.ai-voice-status {
+  min-width: 0;
+  padding: 0 0.75rem 0.1rem;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis; /* texto inteiro fica no title */
+
+  &.is-error {
+    color: var(--ds-error-tx);
+  }
+
+  &[hidden] {
+    display: none;
+  }
+}
+
 .ai-send-btn,
 .ai-stop-btn {
   display: inline-flex;

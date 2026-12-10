@@ -35,12 +35,14 @@ import {
   noteBox,
 } from "./reading-dom"
 import {
+  anchorIdFromArticleLabel,
   articleLabelFromAnchorId,
   articleLabelFromText,
   formatCitationHtml,
   formatCitationText,
   type CitationInput,
 } from "./reading-citation"
+import { setupArticleAnchorLinks } from "./article-anchor-link"
 import {
   READING_ARTICLE_SELECTOR,
   READING_EXCLUDED_SELECTOR,
@@ -155,11 +157,29 @@ function setupReading(article: HTMLElement, slug: string) {
       const label = found ? articleLabelFromAnchorId(found.id) : null
       return found && label ? { articleId: found.id, articleLabel: label } : {}
     }
+    // Resoluções: o artigo vem do texto (trecho, parágrafo ou o "Art. X" que abre o dispositivo,
+    // voltando pelos parágrafos anteriores). A âncora #art-X só entra se existir na página: a
+    // redação antiga tachada aponta para o mesmo id da redação vigente.
+    const withAnchor = (label: string): { articleId?: string; articleLabel?: string } => {
+      const id = anchorIdFromArticleLabel(label)
+      const anchor = id ? document.getElementById(id) : null
+      const valid = !!anchor && article.contains(anchor) && anchor.classList.contains("mgp-ref-art-anchor")
+      return valid ? { articleId: id!, articleLabel: label } : { articleLabel: label }
+    }
     const fromQuote = articleLabelFromText(quote)
-    if (fromQuote) return { articleLabel: fromQuote }
+    if (fromQuote) return withAnchor(fromQuote)
     const element = startNode.nodeType === Node.ELEMENT_NODE ? (startNode as Element) : startNode.parentElement
-    const fromBlock = articleLabelFromText(element?.closest("p, li")?.textContent)
-    return fromBlock ? { articleLabel: fromBlock } : {}
+    const block = element?.closest("p, li") ?? null
+    const fromBlock = articleLabelFromText(block?.textContent)
+    if (fromBlock) return withAnchor(fromBlock)
+    // § / inciso / alínea: sobe até o parágrafo "Art. X" mais próximo, sem atravessar títulos
+    let prev: Element | null = (block?.closest("article > *") ?? block)?.previousElementSibling ?? null
+    for (let steps = 0; prev && steps < 200; steps++, prev = prev.previousElementSibling) {
+      if (/^H[1-6]$/.test(prev.tagName) || prev.closest(READING_EXCLUDED_SELECTOR)) break
+      const label = prev.tagName === "P" ? articleLabelFromText(prev.textContent) : null
+      if (label) return withAnchor(label)
+    }
+    return {}
   }
 
   // ----- Reaplicar grifos -----
@@ -895,4 +915,5 @@ document.addEventListener("nav", () => {
     return
   }
   setupReading(article, slug)
+  setupArticleAnchorLinks(article)
 })

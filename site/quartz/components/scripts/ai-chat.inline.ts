@@ -37,6 +37,7 @@ import {
 } from "./ai-chat-store"
 import { aiIcon } from "./ai-chat-icons"
 import { bindResizeHandle, refreshPanelLayout, syncCompactClasses } from "./ai-chat-resize"
+import { createVoiceInput } from "./ai-chat-voice"
 import { createConversationList } from "./ai-chat-conversations"
 import {
   bindMessageActions,
@@ -1045,6 +1046,28 @@ function initAiChat() {
   })
 
   const settings = settingsBackdrop ? createSettingsModal(settingsBackdrop, on) : null
+
+  // Ditado por voz (pt-BR): ao vivo pelo navegador ou gravação + transcrição pela API configurada
+  const voiceBtn = document.getElementById("ai-voice-btn") as HTMLButtonElement | null
+  const voice = voiceBtn
+    ? createVoiceInput({
+        input,
+        button: voiceBtn,
+        statusEl: document.getElementById("ai-voice-status"),
+        on,
+        getConfig: () => {
+          const provider = providerSel.value
+          return {
+            provider,
+            apiKey: apiKeyInput.value.trim() || getSavedApiKey(),
+            model: getActiveModel(),
+            baseUrl: getProviderBaseUrl(provider, baseUrlInput?.value.trim() || ""),
+          }
+        },
+      })
+    : null
+  // Navegação SPA: desliga o microfone e libera as faixas de áudio
+  window.addCleanup(() => voice?.dispose())
   function openSettings(trigger?: HTMLElement | null, tab?: string | null) {
     settings?.open(trigger ?? null, tab ?? null)
   }
@@ -1600,6 +1623,7 @@ function initAiChat() {
       stopBtn.classList.toggle("is-loading", busyHere)
     }
     form!.setAttribute("aria-busy", String(busyHere))
+    voice?.setBusy(busyChatId !== null) // microfone desabilitado enquanto a IA responde
     renderQuoteBlock() // atalhos do trecho citado acompanham o estado "respondendo"
   }
 
@@ -1631,6 +1655,7 @@ function initAiChat() {
     if (open) writePendingFab(null) // abriu o painel: o aviso foi visto
     syncFabStatus()
     if (!open) {
+      voice?.cancel() // painel fechado: microfone desligado
       if (isFullscreen()) setFullscreen(false)
       if (convOverlayOpen) setConvVisible(false)
     }
@@ -1712,6 +1737,11 @@ function initAiChat() {
     // Esc digitado em outro componente da página (ex.: busca Ctrl+K) é dele, não do painel
     const t = ke.target
     if (t instanceof Element && !drawer.contains(t) && t !== document.body && t !== document.documentElement) return
+    // Ditado em andamento: Esc só desliga o microfone (o painel continua aberto)
+    if (voice?.isActive()) {
+      voice.cancel()
+      return
+    }
     // Caixa de pergunta expandida com foco: Esc só recolhe a caixa
     if (t === input && isComposerExpanded()) {
       setComposerExpanded(false)
@@ -2594,6 +2624,7 @@ ${outline}`)
 
   on(form, "submit", (e: Event) => {
     e.preventDefault()
+    voice?.cancel() // desliga o microfone; o texto já ditado continua na caixa e segue no envio
     if (currentAbort) return
     const question = input.value.trim()
     if (!question) return

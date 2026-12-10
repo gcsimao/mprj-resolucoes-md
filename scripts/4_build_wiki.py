@@ -49,6 +49,7 @@ from referencia import load_catalog
 from link_reanchor import LinkReanchor
 from referencia_linker import ReferenciaLinker
 from wiki_referencia import build_referencia_pages
+from wiki_art_anchors import inject_article_anchors, link_article_fragments
 from wiki_areas import (
     GERAL,
     SEM_CLASSIFICACAO,
@@ -1784,6 +1785,9 @@ def build_wiki_content() -> int:
     status_counter: Counter[str] = Counter()
     status_by_col: dict[str, Counter[str]] = defaultdict(Counter)
     link_stats: Counter[str] = Counter()
+    # Âncoras por artigo (#art-X) das resoluções: ids por página e páginas aguardando gravação
+    art_anchors_by_rel: dict[str, set[str]] = {}
+    pending_pages: list[tuple[dict[str, Any], dict[str, Any], str]] = []
 
     # 2. Gera cada página de norma em site/content/<colecao_dir>/<ano>/<slug>.md
     all_docs_ordered: list[dict[str, Any]] = []
@@ -2043,7 +2047,12 @@ def build_wiki_content() -> int:
 
         # Promove divisões legislativas seguras (RESOLVE, CAPÍTULO, SEÇÃO, DO PROCEDIMENTO...) para o TOC
         if remaining_body:
-            parts.append(promote_legislative_headings(remaining_body, link_stats))
+            # Âncora discreta no parágrafo que abre cada artigo (sem virar heading: o sumário
+            # "Nesta página" segue só com RESOLVE, TÍTULO, CAPÍTULO e SEÇÃO)
+            anchored_body, art_ids = inject_article_anchors(promote_legislative_headings(remaining_body, link_stats))
+            art_anchors_by_rel[doc["wiki_rel"]] = art_ids
+            link_stats["art_anchors_injected"] += len(art_ids)
+            parts.append(anchored_body)
 
         # Nota de rodapé do asterisco (*) no título, antes de Detalhes do Ato Normativo
         if title_fn_html:
@@ -2099,6 +2108,13 @@ def build_wiki_content() -> int:
 
         page_body = "\n\n".join(parts)
 
+        pending_pages.append((doc, quartz_fm, page_body))
+
+    # 2b. Com os ids de todas as páginas conhecidos, "art. 8º da [Resolução ...](...)" ganha #art-8
+    #     (somente se o id existir na página alvo) e as páginas são gravadas.
+    for doc, quartz_fm, page_body in pending_pages:
+        page_body, linked = link_article_fragments(page_body, doc["wiki_dir"], doc["wiki_rel"], art_anchors_by_rel)
+        link_stats["art_anchor_links"] += linked
         out_path = WIKI_CONTENT_DIR / doc["wiki_rel"]
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(render_md_with_frontmatter(quartz_fm, page_body), encoding="utf-8", newline="\n")
@@ -2298,6 +2314,7 @@ def build_wiki_content() -> int:
         f"referencia-base: diplomas={ref_count}, links oficiais convertidos={link_stats['referencia_links_rewritten']}, "
         f"menções auto-linkadas={link_stats['referencia_plaintext']}, com #art-X={link_stats['referencia_anchor_links']}, "
         f"âncoras inexistentes (fallback topo)={link_stats['referencia_anchor_fallbacks']} | "
+        f"resoluções: âncoras de artigo={link_stats['art_anchors_injected']}, links com #art-X={link_stats['art_anchor_links']} | "
         f"links de leis reposicionados: recortados={link_stats['reanchor_trimmed']}, estendidos={link_stats['reanchor_extended']}, "
         f"movidos para a citação certa={link_stats['reanchor_moved']}, URLs trocadas={link_stats['reanchor_url_swapped']}, "
         f"mantidos por divergência={link_stats['reanchor_mismatch_kept']}, identidades aprendidas={reanchor_learned}.",

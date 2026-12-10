@@ -14,7 +14,7 @@ export interface CitationInput {
 }
 
 const ANCHOR_RE = /^(adct-)?art-(\d+)(?:-([a-z]))?$/
-const TEXT_ARTICLE_RE = /^\s*Art(?:igo)?\.?\s*(\d{1,3}(?:\.\d{3})*)\s*([º°o](?![\p{L}\p{N}]))?(?:\s*-\s*([A-Z])(?![\p{L}\p{N}]))?/u
+const TEXT_ARTICLE_RE = /^\s*Art(?:igo)?\.?\s*(\d{1,3}(?:\.\d{3})*)\s*([º°o](?![\p{L}\p{N}]))?(?:-([A-Z])(?![\p{L}\p{N}]))?/u
 
 /** Regra de redação legislativa: ordinal até o 9º, cardinal a partir do 10. */
 function articleNumberLabel(num: number, letter?: string): string {
@@ -30,6 +30,15 @@ export function articleLabelFromAnchorId(id: string | null | undefined): string 
   if (!Number.isInteger(num) || num < 1) return null
   const label = articleNumberLabel(num, m[3])
   return m[1] ? `ADCT, ${label}` : label
+}
+
+/** "art. 8º" → "art-8"; "art. 130-A" → "art-130-a". Inverso de articleLabelFromAnchorId (sem ADCT). */
+export function anchorIdFromArticleLabel(label: string | null | undefined): string | null {
+  const m = /^art\. (\d+)º?(?:-([A-Z]))?$/.exec((label ?? "").trim())
+  if (!m) return null
+  const num = Number(m[1])
+  if (!Number.isInteger(num) || num < 1) return null
+  return `art-${num}${m[2] ? `-${m[2].toLowerCase()}` : ""}`
 }
 
 /** Só reconhece o artigo quando o texto COMEÇA por "Art. X" (trecho ou parágrafo). */

@@ -1370,6 +1370,95 @@ a.internal.tag-link[href*="/tags/assunto/"] {
   }
 }
 
+/* Botão "Voltar ao topo" do menu do acervo (explorer.inline.ts): ancorado no canto inferior direito
+   da área visível do Explorer, que não rola (quem rola é a lista interna). Só aparece com a lista
+   rolada além de 200 px (.is-visible). */
+.sidebar.left .explorer {
+  position: relative;
+}
+
+.mgp-explorer-top-fab {
+  position: absolute;
+  right: 0.6rem;
+  bottom: 0.5rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--ds-line-warm-strong);
+  border-radius: 50%;
+  background-color: var(--ds-surface);
+  color: var(--ds-text);
+  box-shadow: none; /* sem sombra: a larga era cortada em linha reta pela borda do menu (parecia quadrada) */
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+
+  &.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  svg {
+    display: block;
+    pointer-events: none;
+    transition: none;
+  }
+
+  &:hover {
+    border-color: var(--ds-brand);
+    background-color: var(--ds-brand-soft);
+    color: var(--ds-brand);
+  }
+
+  /* Vence `.explorer button:focus-visible` (anel quadrado genérico): o foco aqui acompanha o círculo */
+  .explorer &:focus-visible {
+    outline: none !important;
+    border-color: var(--ds-brand);
+    border-radius: 50%;
+    box-shadow: var(--ds-focus-halo) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* Menu recolhido (título "Acervo Normativo" fechado) ou coluna esquerda em modo compacto: sem botão */
+.explorer.collapsed > .mgp-explorer-top-fab,
+html.ai-compact-left .sidebar.left .mgp-explorer-top-fab {
+  display: none !important;
+}
+
+/* Celular: o menu abre em tela cheia, então o botão se prende ao canto da tela */
+@media all and (max-width: 800px) {
+  .mgp-explorer-top-fab {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 101;
+  }
+}
+
+@media print {
+  .mgp-explorer-top-fab {
+    display: none !important;
+  }
+}
+
 /* Sumário "Nesta página" (barra lateral direita) — fluxo contínuo sem scroll interno */
 .toc {
   overflow: visible !important;
@@ -3406,6 +3495,90 @@ body[data-slug^="referencia-base/ref-"] {
    ========================================================================== */
 .mgp-ref-art-anchor {
   scroll-margin-top: 2rem;
+}
+
+/* Atalho "#" do artigo (article-anchor-link.ts): a própria âncora vira o botão que copia o link
+   direto (#art-X). Fica na margem esquerda do parágrafo e só aparece no hover ou no foco. */
+article p:has(> .mgp-ref-art-anchor) {
+  position: relative;
+}
+
+article .mgp-ref-art-anchor[role="button"] {
+  cursor: pointer;
+
+  &::before {
+    content: "#";
+    position: absolute;
+    top: 0;
+    left: -1.15rem;
+    width: 1.05rem;
+    font-family: var(--codeFont);
+    font-weight: 600;
+    line-height: inherit;
+    text-align: center;
+    color: var(--ds-text-muted);
+    border-radius: var(--ds-radius-control);
+    opacity: 0;
+    transition:
+      opacity 0.14s ease,
+      color 0.14s ease,
+      background-color 0.14s ease;
+  }
+
+  &:hover::before {
+    color: var(--ds-brand);
+    background-color: var(--ds-brand-soft);
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    &::before {
+      opacity: 1;
+      color: var(--ds-brand);
+      box-shadow: var(--ds-focus-halo);
+    }
+  }
+}
+
+article p:hover > .mgp-ref-art-anchor[role="button"]::before,
+article p:focus-within > .mgp-ref-art-anchor[role="button"]::before {
+  opacity: 1;
+}
+
+/* Com o destaque :target o parágrafo ganha recuo: o "#" acompanha */
+article p:has(> .mgp-ref-art-anchor:target) > .mgp-ref-art-anchor[role="button"]::before {
+  top: 0.35rem;
+  left: -1.15rem;
+}
+
+/* Telas de toque não têm hover: o "#" fica sempre à vista, bem discreto */
+@media (hover: none) {
+  article .mgp-ref-art-anchor[role="button"]::before {
+    opacity: 0.55;
+  }
+}
+
+@media print {
+  article .mgp-ref-art-anchor[role="button"]::before {
+    display: none !important;
+  }
+}
+
+/* Salto do Ctrl+K (search-jump-apply.ts): trecho destacado por instantes na página aberta */
+article mark.mgp-search-jump {
+  /* !important: vence a regra global "mark { … !important }" do destaque de busca */
+  background: var(--ds-find-active-bg) !important;
+  background-color: var(--ds-find-active-bg) !important;
+  color: var(--ds-find-active-tx) !important;
+  box-shadow: 0 0 0 2px var(--ds-find-active-bd);
+  border-radius: 2px;
+  padding: 0;
+}
+
+/* Prévia do Ctrl+K: clicar abre a norma no trecho clicado */
+.search-container .preview-container .preview-inner {
+  cursor: pointer;
 }
 
 article p:has(> .mgp-ref-art-anchor:target) {

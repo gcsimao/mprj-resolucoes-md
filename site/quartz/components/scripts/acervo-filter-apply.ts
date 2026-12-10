@@ -55,6 +55,10 @@ function dim(node: Element | null) {
   if (!node.title) {
     node.title = DIM_TITLE
     node.dataset.mgpDimTitle = "1"
+  } else if (node.dataset.mgpDimOrigTitle === undefined) {
+    // Item que já tem dica (nome completo da norma no menu): as duas informações convivem
+    node.dataset.mgpDimOrigTitle = node.title
+    node.title = `${node.title} — ${DIM_TITLE}`
   }
 }
 
@@ -66,6 +70,10 @@ function restoreAll(scope: Element = document.documentElement) {
     if (n.dataset.mgpDimTitle) {
       n.removeAttribute("title")
       delete n.dataset.mgpDimTitle
+    }
+    if (n.dataset.mgpDimOrigTitle !== undefined) {
+      n.title = n.dataset.mgpDimOrigTitle
+      delete n.dataset.mgpDimOrigTitle
     }
   })
   scope
@@ -125,17 +133,22 @@ function renderBar(f: AcervoFilterApi) {
 
 // ---------- Explorer ----------
 
-function applyExplorer(f: AcervoFilterApi) {
-  const ul = document.querySelector(".explorer-ul")
-  if (!ul) return
-  restoreAll(ul)
+/** Esmaece, dentro de `root`, os itens do menu sem nenhuma norma no recorte do filtro. */
+function dimExplorerLinks(f: AcervoFilterApi, root: Element) {
   if (!f.isActive() || !f.isLoaded()) return
-  for (const a of ul.querySelectorAll<HTMLAnchorElement>("a[data-for]")) {
+  for (const a of root.querySelectorAll<HTMLAnchorElement>("a[data-for]")) {
     const n = f.countForSlug(a.dataset.for || "")
     if (n !== 0) continue
     dim(a)
     dim(a.closest(".folder-container"))
   }
+}
+
+function applyExplorer(f: AcervoFilterApi) {
+  const ul = document.querySelector(".explorer-ul")
+  if (!ul) return
+  restoreAll(ul)
+  dimExplorerLinks(f, ul)
 }
 
 // ---------- Norma individual ----------
@@ -293,6 +306,15 @@ export function setupGlobalFilter() {
   const onChange = () => applyGlobalFilter()
   document.addEventListener("mprj:filter-change", onChange)
   window.addCleanup(() => document.removeEventListener("mprj:filter-change", onChange))
+
+  // Pasta do menu aberta pela primeira vez (montagem sob demanda, inclusive na cópia do popover
+  // "Sumário do Acervo"): os filhos recém-criados entram já esmaecidos quando o filtro está ativo
+  const onMaterialized = (ev: Event) => {
+    const root = (ev as CustomEvent<{ root?: Element }>).detail?.root
+    if (root instanceof Element) dimExplorerLinks(getAcervoFilter(), root)
+  }
+  document.addEventListener("mprj:explorer-materialized", onMaterialized)
+  window.addCleanup(() => document.removeEventListener("mprj:explorer-materialized", onMaterialized))
 
   // Explorer é montado por JS de forma assíncrona a cada navegação: reaplica quando ele muda
   const ul = document.querySelector(".explorer-ul")

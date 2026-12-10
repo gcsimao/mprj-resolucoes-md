@@ -1,6 +1,7 @@
 import { FileTrieNode } from "../../util/fileTrie"
 import { FullSlug, resolveRelative, simplifySlug } from "../../util/path"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
+import { explorerLabel } from "./explorer-label"
 
 type MaybeHTMLElement = HTMLElement | undefined
 
@@ -37,25 +38,55 @@ function toggleExplorer(this: HTMLElement) {
   }
 }
 
+/* ---------------------------------------------------------------------------
+ * Montagem sob demanda: pasta fechada nasce sem os filhos no DOM (ul[data-lazy]); eles são
+ * criados quando a pasta abre. O acervo tem ~3.300 itens e a árvore é refeita a cada navegação.
+ * ------------------------------------------------------------------------- */
+const MATERIALIZED_EVENT = "mprj:explorer-materialized"
+const lazyFolders = new Map<string, FileTrieNode>()
+let lazyContext: { currentSlug: FullSlug; opts: ParsedOptions } | null = null
+
+function fillFolder(ul: HTMLElement, node: FileTrieNode, currentSlug: FullSlug, opts: ParsedOptions) {
+  const fragment = document.createDocumentFragment()
+  for (const child of node.children) {
+    fragment.appendChild(
+      child.isFolder ? createFolderNode(currentSlug, child, opts) : createFileNode(currentSlug, child),
+    )
+  }
+  ul.appendChild(fragment)
+}
+
+/**
+ * Cria os filhos de uma pasta ainda não montada. Aceita o <li> da pasta na árvore do menu ou numa
+ * cópia dela (popover "Sumário do Acervo"): a pasta é achada pelo data-folderpath. Devolve true
+ * quando montou algo. Avisa o Filtro Global para esmaecer os itens recém-criados.
+ */
+function materializeFolder(li: Element | null): boolean {
+  if (!li || !lazyContext) return false
+  const container = li.querySelector<HTMLElement>(":scope > .folder-container")
+  const ul = li.querySelector<HTMLElement>(":scope > .folder-outer > ul")
+  const path = container?.dataset.folderpath
+  if (!ul || !path || ul.dataset.lazy !== "true") return false
+  const node = lazyFolders.get(path)
+  if (!node) return false
+  delete ul.dataset.lazy
+  fillFolder(ul, node, lazyContext.currentSlug, lazyContext.opts)
+  document.dispatchEvent(new CustomEvent(MATERIALIZED_EVENT, { detail: { root: ul } }))
+  return true
+}
+;(window as any).mprjExplorer = { materializeFolder }
+
 function toggleFolder(evt: MouseEvent) {
   evt.stopPropagation()
-  const target = evt.target as MaybeHTMLElement
-  if (!target) return
-
-  // Check if target was svg icon or button
-  const isSvg = target.nodeName === "svg"
-
-  // corresponding <ul> element relative to clicked button/folder
-  const folderContainer = (
-    isSvg
-      ? // svg -> div.folder-container
-        target.parentElement
-      : // button.folder-button -> div -> div.folder-container
-        target.parentElement?.parentElement
-  ) as MaybeHTMLElement
+  const target = evt.target instanceof Element ? evt.target : null
+  // setinha (svg.folder-icon) ou botão da pasta → div.folder-container
+  const folderContainer = target?.closest(".folder-container") as MaybeHTMLElement
   if (!folderContainer) return
   const childFolderContainer = folderContainer.nextElementSibling as MaybeHTMLElement
   if (!childFolderContainer) return
+
+  // Abrindo pela primeira vez: cria os filhos antes de exibir
+  if (!childFolderContainer.classList.contains("open")) materializeFolder(folderContainer.parentElement)
 
   childFolderContainer.classList.toggle("open")
 
@@ -86,7 +117,10 @@ function createFileNode(currentSlug: FullSlug, node: FileTrieNode): HTMLLIElemen
   const a = li.querySelector("a") as HTMLAnchorElement
   a.href = resolveRelative(currentSlug, node.slug)
   a.dataset.for = node.slug
-  a.textContent = node.displayName
+  // Normas aparecem abreviadas ("Res. 2.814/2026"); o título completo fica no tooltip
+  const { label, tooltip } = explorerLabel(node.slug, node.displayName)
+  a.textContent = label
+  if (tooltip) a.title = tooltip
 
   if (currentSlug === node.slug) {
     a.classList.add("active")
@@ -142,16 +176,77 @@ function createFolderNode(
 
   if (!isCollapsed || folderIsPrefixOfCurrentSlug) {
     folderOuter.classList.add("open")
-  }
-
-  for (const child of node.children) {
-    const childNode = child.isFolder
-      ? createFolderNode(currentSlug, child, opts)
-      : createFileNode(currentSlug, child)
-    ul.appendChild(childNode)
+    fillFolder(ul, node, currentSlug, opts)
+  } else if (node.children.length > 0) {
+    // Pasta fechada: os filhos só entram no DOM quando ela for aberta (materializeFolder)
+    ul.dataset.lazy = "true"
+    lazyFolders.set(folderPath, node)
   }
 
   return li
+}
+
+const TOP_FAB_CLASS = "mgp-explorer-top-fab"
+const TOP_FAB_LABEL = "Voltar ao topo do acervo"
+const TOP_FAB_THRESHOLD = 200
+const SVG_NS = "http://www.w3.org/2000/svg"
+
+/**
+ * Botão "Voltar ao topo" do menu do acervo. Quem rola é a lista (.explorer-ul); o listener fica em
+ * captura no .explorer para valer também se a rolagem passar para .explorer-content.
+ */
+function setupTopFab(explorer: HTMLElement) {
+  if (explorer.classList.contains("mgp-compact-tree")) return
+  const scrollers = () =>
+    [explorer.querySelector(".explorer-ul"), explorer.querySelector(".explorer-content")].filter(
+      (n): n is HTMLElement => n instanceof HTMLElement,
+    )
+
+  let fab = explorer.querySelector<HTMLButtonElement>(`:scope > .${TOP_FAB_CLASS}`)
+  if (!fab) {
+    fab = document.createElement("button")
+    fab.type = "button"
+    fab.className = TOP_FAB_CLASS
+    fab.title = TOP_FAB_LABEL
+    fab.setAttribute("aria-label", TOP_FAB_LABEL)
+    const svg = document.createElementNS(SVG_NS, "svg")
+    svg.setAttribute("viewBox", "0 0 24 24")
+    svg.setAttribute("width", "16")
+    svg.setAttribute("height", "16")
+    svg.setAttribute("fill", "none")
+    svg.setAttribute("stroke", "currentColor")
+    svg.setAttribute("stroke-width", "2")
+    svg.setAttribute("stroke-linecap", "round")
+    svg.setAttribute("stroke-linejoin", "round")
+    svg.setAttribute("aria-hidden", "true")
+    for (const d of ["M12 19V5", "M5 12l7-7 7 7"]) {
+      const path = document.createElementNS(SVG_NS, "path")
+      path.setAttribute("d", d)
+      svg.appendChild(path)
+    }
+    fab.appendChild(svg)
+    explorer.appendChild(fab)
+  }
+  const button = fab
+
+  const sync = () => {
+    const scrolled = scrollers().some((n) => n.scrollTop > TOP_FAB_THRESHOLD)
+    button.classList.toggle("is-visible", scrolled)
+    // Fora da tela, também sai da ordem do Tab
+    button.tabIndex = scrolled ? 0 : -1
+  }
+  const onClick = () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    for (const n of scrollers()) n.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" })
+  }
+
+  explorer.addEventListener("scroll", sync, { capture: true, passive: true })
+  button.addEventListener("click", onClick)
+  window.addCleanup(() => {
+    explorer.removeEventListener("scroll", sync, { capture: true })
+    button.removeEventListener("click", onClick)
+  })
+  sync()
 }
 
 async function setupExplorer(currentSlug: FullSlug) {
@@ -208,6 +303,8 @@ async function setupExplorer(currentSlug: FullSlug) {
 
     const explorerUl = explorer.querySelector(".explorer-ul")
     if (!explorerUl) continue
+    lazyFolders.clear()
+    lazyContext = { currentSlug, opts }
 
     // Create and insert new content
     const fragment = document.createDocumentFragment()
@@ -241,24 +338,20 @@ async function setupExplorer(currentSlug: FullSlug) {
       window.addCleanup(() => button.removeEventListener("click", toggleExplorer))
     }
 
-    // Set up folder click handlers
-    if (opts.folderClickBehavior === "collapse") {
-      const folderButtons = explorer.getElementsByClassName(
-        "folder-button",
-      ) as HTMLCollectionOf<HTMLElement>
-      for (const button of folderButtons) {
-        button.addEventListener("click", toggleFolder)
-        window.addCleanup(() => button.removeEventListener("click", toggleFolder))
+    // Cliques nas pastas: um único listener delegado, que também vale para as pastas criadas
+    // depois (montagem sob demanda). A setinha sempre abre/recolhe; o título só no modo "collapse".
+    const collapseOnTitle = opts.folderClickBehavior === "collapse"
+    const onFolderClick = (evt: MouseEvent) => {
+      const target = evt.target instanceof Element ? evt.target : null
+      if (!target) return
+      if (target.closest(".folder-icon") || (collapseOnTitle && target.closest(".folder-button"))) {
+        toggleFolder(evt)
       }
     }
+    explorer.addEventListener("click", onFolderClick)
+    window.addCleanup(() => explorer.removeEventListener("click", onFolderClick))
 
-    const folderIcons = explorer.getElementsByClassName(
-      "folder-icon",
-    ) as HTMLCollectionOf<HTMLElement>
-    for (const icon of folderIcons) {
-      icon.addEventListener("click", toggleFolder)
-      window.addCleanup(() => icon.removeEventListener("click", toggleFolder))
-    }
+    setupTopFab(explorer)
   }
 }
 

@@ -1,6 +1,8 @@
 // Ranking e filtros puros da busca Ctrl+K (sem DOM), importados por search.inline.ts.
 // Mantidos aqui para poderem ser testados isoladamente com dados sintéticos.
 
+import { stripThousandsDots } from "./search-normalize"
+
 export interface RankableItem {
   title?: string
   content?: string
@@ -18,7 +20,7 @@ export const stripAccents = (str: string): string =>
   str.normalize("NFD").replace(/[̀-ͯ]/g, "")
 
 export const normalizeForMatch = (str: string): string =>
-  stripAccents(str).toLowerCase().replace(/\s+/g, " ")
+  stripThousandsDots(stripAccents(str).toLowerCase()).replace(/\s+/g, " ")
 
 export function parseSearchQuery(raw: string): ParsedQuery {
   const phrases: string[] = []
@@ -166,6 +168,9 @@ export function matchDiploma(identity: DiplomaIdentity, rawQuery: string): 0 | 1
 
 export const DIPLOMA_STRONG_BOOST = 1000
 export const DIPLOMA_WEAK_BOOST = 40
+// Norma cujo número (e coleção/ano, se informados) é o próprio alvo da consulta: acima de quem só
+// cita o número no corpo, abaixo do diploma da referencia-base reconhecido com força.
+export const NORM_NUMBER_BOOST = 500
 
 export function scoreLegalRelevance(
   item: RankableItem,
@@ -233,6 +238,7 @@ export function rankCandidates(
   rawQuery: string,
   includeHistorical: boolean,
   diplomaMatches: Map<number, 0 | 1 | 2>,
+  normMatches?: Set<number>,
 ): RankOutput {
   const parsed = parseSearchQuery(rawQuery)
   const skipFilter = includeHistorical || queryTargetsHistorical(rawQuery)
@@ -247,6 +253,7 @@ export function rankCandidates(
     const dm = diplomaMatches.get(c.id) ?? 0
     if (dm === 2) score += DIPLOMA_STRONG_BOOST
     else if (dm === 1) score += DIPLOMA_WEAK_BOOST
+    if (normMatches?.has(c.id)) score += NORM_NUMBER_BOOST
     ranked.push({ id: c.id, score })
   }
   ranked.sort((a, b) => b.score - a.score || a.id - b.id)

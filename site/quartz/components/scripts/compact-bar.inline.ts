@@ -31,6 +31,25 @@ const LABELS: Record<Kind, string> = {
 
 const isVisible = (node: Element | null): boolean => !!node && node.getClientRects().length > 0
 
+/** A cópia não pode disputar ids nem entrar nos mapas por data-for (sumário da página, filtro). */
+function stripCopyMarks(root: Element) {
+  for (const node of Array.from(root.querySelectorAll("[id], [data-for]"))) {
+    node.removeAttribute("id")
+    node.removeAttribute("data-for")
+  }
+}
+
+/**
+ * Pasta fechada chega sem os filhos (o Explorer monta sob demanda): ao abrir na cópia, a mesma
+ * função construtora do Explorer cria os filhos aqui, sem gravar nada no localStorage. O Filtro
+ * Global esmaece os itens novos no evento disparado pelo Explorer, antes de os data-for saírem.
+ */
+function materializeCopy(li: Element | null) {
+  const api = (window as any).mprjExplorer as { materializeFolder?: (li: Element | null) => boolean } | undefined
+  if (!li || !api?.materializeFolder?.(li)) return
+  stripCopyMarks(li)
+}
+
 /** Árvore do Explorer já montada na barra lateral (existe no DOM mesmo com a barra recolhida). */
 function buildTree(body: HTMLElement): boolean {
   body.replaceChildren()
@@ -47,11 +66,7 @@ function buildTree(body: HTMLElement): boolean {
   const content = el("div", "explorer-content")
   const ul = el("ul", "explorer-ul")
   for (const li of items) ul.appendChild(li.cloneNode(true))
-  // A cópia não pode disputar ids nem entrar nos mapas por data-for (sumário da página, filtro)
-  for (const node of Array.from(ul.querySelectorAll("[id], [data-for]"))) {
-    node.removeAttribute("id")
-    node.removeAttribute("data-for")
-  }
+  stripCopyMarks(ul)
   for (const end of Array.from(ul.querySelectorAll("li.overflow-end"))) end.remove()
   content.appendChild(ul)
   wrap.appendChild(content)
@@ -224,6 +239,7 @@ document.addEventListener("nav", () => {
       const outer = toggle?.closest("li")?.querySelector<HTMLElement>(":scope > .folder-outer")
       if (outer) {
         e.preventDefault()
+        if (!outer.classList.contains("open")) materializeCopy(outer.closest("li"))
         outer.classList.toggle("open")
       }
     })
@@ -234,6 +250,7 @@ document.addEventListener("nav", () => {
       const outer = link?.closest("li")?.querySelector<HTMLElement>(":scope > .folder-outer")
       if (!outer) return
       e.preventDefault()
+      if (e.key === "ArrowRight") materializeCopy(outer.closest("li"))
       outer.classList.toggle("open", e.key === "ArrowRight")
     })
     // Tab para fora do popover (não é modal): fecha sem puxar o foco de volta

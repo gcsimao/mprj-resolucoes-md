@@ -217,6 +217,8 @@ export default (() => {
                 rows={2}
                 placeholder="Pergunte sobre a norma aberta ou sobre o acervo (GPGJ, Conjuntas e CNMP)..."
               ></textarea>
+              {/* Linha própria (acima dos botões): aviso longo não espreme Expandir / Microfone / Enviar */}
+              <div id="ai-voice-status" class="ai-voice-status" role="status" aria-live="polite" hidden></div>
               <div class="ai-composer-actions">
                 <button
                   type="button"
@@ -245,6 +247,16 @@ export default (() => {
                     <line x1="3" y1="21" x2="10" y2="14" />
                   </svg>
                 </button>
+                <button
+                  type="button"
+                  id="ai-voice-btn"
+                  class="ai-chat-icon-btn ai-voice-btn"
+                  aria-label="Ditar pergunta por voz"
+                  title="Ditar pergunta por voz"
+                  aria-pressed="false"
+                  hidden
+                  dangerouslySetInnerHTML={{ __html: aiIcon("mic", 16) }}
+                />
                 <button type="submit" id="ai-chat-send" class="ai-btn-primary ai-send-btn">
                   <span class="ai-send-label">Enviar</span>
                 </button>

@@ -111,3 +111,21 @@ describe("citação em HTML", () => {
     assert.ok(html.includes('href="http://localhost:8080/a&quot;b"'))
   })
 })
+
+describe("anchorIdFromArticleLabel (FEAT-026)", () => {
+  test("rótulo do artigo vira o id da âncora", async () => {
+    const { anchorIdFromArticleLabel } = await import("./reading-citation")
+    assert.strictEqual(anchorIdFromArticleLabel("art. 8º"), "art-8")
+    assert.strictEqual(anchorIdFromArticleLabel("art. 12"), "art-12")
+    assert.strictEqual(anchorIdFromArticleLabel("art. 130-A"), "art-130-a")
+    assert.strictEqual(anchorIdFromArticleLabel("ADCT, art. 5º"), null)
+    assert.strictEqual(anchorIdFromArticleLabel("art. 0"), null)
+    assert.strictEqual(anchorIdFromArticleLabel(""), null)
+    assert.strictEqual(anchorIdFromArticleLabel(null), null)
+  })
+
+  test('"Art. 2º - A notícia" é o art. 2º, não o 2º-A', () => {
+    assert.strictEqual(articleLabelFromText("Art. 2º - A notícia de fato é qualquer demanda."), "art. 2º")
+    assert.strictEqual(articleLabelFromText("Art. 5º-A Texto incluído."), "art. 5º-A")
+  })
+})
