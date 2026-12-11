@@ -5,9 +5,13 @@ import {
   locateJump,
   normalizeJumpText,
   normalizeWithMap,
+  opensAtTop,
   parseStoredJump,
+  previewHighlightTerms,
   SEARCH_JUMP_TTL_MS,
 } from "./search-jump"
+import { buildDiplomaIdentity, matchDiploma, subjectQuery } from "./search-ranking"
+import { normalizeSearchQuery, parseNormReference } from "./search-normalize"
 
 // Texto 100% sintético.
 const PAGE = [
@@ -109,5 +113,124 @@ describe("parseStoredJump", () => {
     const j = parseStoredJump(JSON.stringify({ slug: "a", query: "b", at: now, matchIndex: -3, snippet: 7 }), now)!
     assert.strictEqual(j.matchIndex, 0)
     assert.strictEqual(j.snippet, "")
+  })
+})
+
+/* ---------------------------------------------------------------------------
+ * BUG-010: normalização linear e "abrir no topo" só em busca pelo próprio diploma
+ * ------------------------------------------------------------------------- */
+
+/** Versão anterior (quadrática no V8), mantida aqui só como referência de saída. */
+function normalizeWithMapReference(raw: string) {
+  const isD = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9"
+  let norm = ""
+  const map: number[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]
+    if (/\s/.test(c)) {
+      if (norm.length > 0 && norm[norm.length - 1] !== " ") {
+        norm += " "
+        map.push(i)
+      }
+      continue
+    }
+    if (c === "." && isD(raw[i - 1]) && isD(raw[i + 1]) && isD(raw[i + 2]) && isD(raw[i + 3]) && !isD(raw[i + 4])) continue
+    const folded = c.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    for (const ch of folded) {
+      norm += ch
+      map.push(i)
+    }
+  }
+  return { norm, map }
+}
+
+describe("normalizeWithMap (BUG-010)", () => {
+  const samples = [
+    PAGE,
+    "   espaço inicial,   múltiplos\t\tespaços\n\ne fim   ",
+    "Resolução GPGJ nº 2.227/2018 e 10.741 e 1.2345 e 3.14",
+    "Ação, CONSTITUIÇÃO, § 1º, 2ª, é (acento combinado) e  nbsp",
+    "",
+    "   ",
+  ]
+  test("mesma saída da versão anterior", () => {
+    for (const s of samples) assert.deepStrictEqual(normalizeWithMap(s), normalizeWithMapReference(s))
+  })
+
+  test("texto do tamanho da CF/88 em menos de 1 s (antes: 20–27 s)", () => {
+    const big = "Art. 5º Todos são iguais perante a lei, sem distinção de qualquer natureza.\n".repeat(9000)
+    assert.ok(big.length > 600_000)
+    const t0 = performance.now()
+    const { norm, map } = normalizeWithMap(big)
+    const ms = performance.now() - t0
+    assert.strictEqual(norm.length, map.length)
+    assert.ok(ms < 1000, `levou ${Math.round(ms)} ms`)
+  })
+})
+
+describe("opensAtTop: só a busca pelo próprio diploma abre no topo", () => {
+  const cf = buildDiplomaIdentity("referencia-base/ref-cf-1988", {
+    title: "CF/88 — Constituição da República Federativa do Brasil de 1988",
+    tags: ["esfera/federal"],
+  } as never)
+  const lc106 = buildDiplomaIdentity("referencia-base/ref-lc-rj-106-2003", {
+    title: "LONMP-RJ — Lei Complementar Estadual nº 106, de 3 de janeiro de 2003",
+    tags: ["esfera/estadual"],
+  } as never)
+  const top = (identity: typeof cf, q: string, previewTouched = false) =>
+    opensAtTop({
+      diplomaMatch: matchDiploma(identity, q),
+      normMatch: parseNormReference(normalizeSearchQuery(q)) !== null,
+      previewTouched,
+    })
+
+  test('"CF", "constituicao", "lc 106", "2227": abre no topo', () => {
+    assert.strictEqual(top(cf, "CF"), true)
+    assert.strictEqual(top(cf, "constituicao"), true)
+    assert.strictEqual(top(lc106, "lc 106"), true)
+    assert.strictEqual(top(cf, "2227"), true) // número de norma: o card é a própria resolução
+  })
+
+  test("diploma + assunto continua saltando", () => {
+    assert.strictEqual(top(cf, "cf mandado de seguranca"), false)
+    assert.strictEqual(top(cf, "constituicao federal habeas corpus"), false)
+    assert.strictEqual(top(cf, "2227 arquivamento"), false)
+    assert.strictEqual(top(cf, "mandado de seguranca"), false)
+  })
+
+  test("se a pessoa rolou ou clicou na prévia, salta para onde ela escolheu", () => {
+    assert.strictEqual(top(cf, "CF", true), false)
+  })
+})
+
+describe("previewHighlightTerms (BUG-010)", () => {
+  test("conectivo solto sai quando há outro termo; combinações ficam", () => {
+    const terms = ["mandado de seguranca", "mandado de", "seguranca", "mandado", "de"]
+    assert.deepStrictEqual(previewHighlightTerms(terms), ["mandado de seguranca", "mandado de", "seguranca", "mandado"])
+  })
+  test("acentos e maiúsculas no conectivo também saem", () => {
+    assert.deepStrictEqual(previewHighlightTerms(["acao", "Da", "PARA"]), ["acao"])
+  })
+  test("consulta só de conectivos fica como está", () => {
+    assert.deepStrictEqual(previewHighlightTerms(["de"]), ["de"])
+    assert.deepStrictEqual(previewHighlightTerms([]), [])
+  })
+})
+
+describe("subjectQuery: assunto sem o nome do diploma (BUG-010)", () => {
+  const cf = buildDiplomaIdentity("referencia-base/ref-cf-1988", {
+    title: "CF/88 — Constituição da República Federativa do Brasil de 1988",
+    tags: ["esfera/federal"],
+  } as never)
+  test("tira o nome do diploma e deixa o assunto", () => {
+    assert.strictEqual(subjectQuery(cf, "cf mandado de seguranca"), "mandado de seguranca")
+    assert.strictEqual(subjectQuery(cf, "Constituição Federal habeas corpus"), "habeas corpus")
+    assert.strictEqual(subjectQuery(cf, "mandado de seguranca cf/88"), "mandado de seguranca")
+    assert.strictEqual(subjectQuery(cf, "cf de mandado"), "mandado")
+  })
+  test("só o diploma, ou nada do diploma: vazio (segue a consulta inteira)", () => {
+    assert.strictEqual(subjectQuery(cf, "CF"), "")
+    assert.strictEqual(subjectQuery(cf, "constituicao federal"), "")
+    assert.strictEqual(subjectQuery(cf, "mandado de seguranca"), "")
   })
 })

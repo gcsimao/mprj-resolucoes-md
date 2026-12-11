@@ -28,8 +28,21 @@ function pickHighlight(preview: HTMLElement, clicked: Element | null, clickY?: n
     const r = h.getBoundingClientRect()
     return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1
   })
-  if (visible.length === 0) return all[0]
-  if (clickY === undefined) return visible[0]
+  if (visible.length === 0) {
+    // Rolou até um ponto sem destaque à vista: o próximo destaque abaixo dele (senão o último),
+    // em vez de voltar ao 1º da norma (BUG-010)
+    const below = all.find((h) => h.getBoundingClientRect().top >= box.top)
+    return below ?? all[all.length - 1]
+  }
+  if (clickY === undefined) {
+    // Sem clique: o destaque visível mais longo (mesma regra da rolagem da prévia), para que
+    // "mandado de segurança" vença um "de" na linha de cima (BUG-010). Empate: o primeiro.
+    let longest = visible[0]
+    for (const h of visible) {
+      if ((h.textContent ?? "").length > (longest.textContent ?? "").length) longest = h
+    }
+    return longest
+  }
   // Clique na prévia fora de um destaque: o destaque visível mais próximo da linha clicada
   let best = visible[0]
   let bestDist = Infinity
@@ -85,6 +98,15 @@ export function saveSearchJump(opts: SaveJumpOptions): void {
     sessionStorage.setItem(SEARCH_JUMP_KEY, JSON.stringify(jump))
   } catch {
     // sessionStorage indisponível: a navegação segue sem o salto
+  }
+}
+
+/** Esquece um salto gravado (a norma vai abrir no topo, como pedido pela busca). */
+export function clearSearchJump(): void {
+  try {
+    sessionStorage.removeItem(SEARCH_JUMP_KEY)
+  } catch {
+    // sessionStorage indisponível: nada a limpar
   }
 }
 

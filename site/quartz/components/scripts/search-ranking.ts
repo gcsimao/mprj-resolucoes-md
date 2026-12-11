@@ -166,6 +166,35 @@ export function matchDiploma(identity: DiplomaIdentity, rawQuery: string): 0 | 1
   return 1
 }
 
+/**
+ * A consulta sem as palavras que são o nome do próprio diploma: "cf mandado de seguranca" na
+ * CF/88 vira "mandado de seguranca". É o assunto, que a prévia destaca e o salto do Ctrl+K
+ * procura; sem isso, "Constituição Federal" acendia no art. 85 e o salto ia para lá (BUG-010).
+ * Conectivos ficam ("mandado de seguranca" segue frase). Devolve "" quando não há o que tirar
+ * ou quando não sobra assunto (busca só pelo diploma).
+ */
+export function subjectQuery(identity: DiplomaIdentity, rawQuery: string): string {
+  const parsed = parseSearchQuery(rawQuery)
+  const words = (parsed.cleanQuery || rawQuery).split(/\s+/).filter(Boolean)
+  let removed = false
+  const kept: string[] = []
+  for (const word of words) {
+    const expanded = legalTokens(word).flatMap((t) => QUERY_ALIASES[t] ?? [t])
+    if (expanded.length === 0) continue // pontuação solta
+    const isName =
+      expanded.every((t) => identity.tokens.has(t)) && expanded.some((t) => !LEGAL_FILLER.has(t))
+    if (isName) {
+      removed = true
+      continue
+    }
+    kept.push(word)
+  }
+  // Tira conectivos das pontas ("cf de mandado" → "mandado"), mantém os do meio
+  while (kept.length > 0 && legalTokens(kept[0]).every((t) => LEGAL_FILLER.has(t))) kept.shift()
+  while (kept.length > 0 && legalTokens(kept[kept.length - 1]).every((t) => LEGAL_FILLER.has(t))) kept.pop()
+  return removed && kept.length > 0 ? kept.join(" ") : ""
+}
+
 export const DIPLOMA_STRONG_BOOST = 1000
 export const DIPLOMA_WEAK_BOOST = 40
 // Norma cujo número (e coleção/ano, se informados) é o próprio alvo da consulta: acima de quem só

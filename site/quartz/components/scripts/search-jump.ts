@@ -35,14 +35,19 @@ const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "
  * guardando de onde veio cada caractere para devolver a posição no texto original.
  */
 export function normalizeWithMap(raw: string): NormalizedText {
-  let norm = ""
+  // Pedaços numa lista + join, e o "último foi espaço" numa flag: ler norm[norm.length - 1] de
+  // uma string montada com += obriga o V8 a copiá-la inteira a cada espaço (custo quadrático:
+  // a CF/88, com 700 mil caracteres, travava a aba por 20–27 s no salto do Ctrl+K; BUG-010).
+  const parts: string[] = []
   const map: number[] = []
+  let lastWasSpace = true // nada antes: espaço inicial é descartado
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i]
     if (/\s/.test(c)) {
-      if (norm.length > 0 && norm[norm.length - 1] !== " ") {
-        norm += " "
+      if (!lastWasSpace) {
+        parts.push(" ")
         map.push(i)
+        lastWasSpace = true
       }
       continue
     }
@@ -52,14 +57,49 @@ export function normalizeWithMap(raw: string): NormalizedText {
     }
     const folded = c.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
     for (const ch of folded) {
-      norm += ch
+      parts.push(ch)
       map.push(i)
+      lastWasSpace = false
     }
   }
-  return { norm, map }
+  return { norm: parts.join(""), map }
 }
 
 export const normalizeJumpText = (raw: string): string => normalizeWithMap(raw).norm.trim()
+
+/**
+ * A busca foi só pelo próprio diploma ("CF", "constituicao", "lc 106", "2227") e a pessoa não
+ * mexeu na prévia? Então a norma abre no topo, sem salto (BUG-010: "CF" saltava para o art. 85).
+ * Basta um termo de assunto ("cf mandado de seguranca", "2227 arquivamento") para continuar
+ * saltando: `matchDiploma` só devolve 2 quando TODAS as palavras significativas da consulta
+ * pertencem ao nome do diploma, e `parseNormReference` recusa palavra fora do vocabulário de
+ * número de norma (os dois testes ficam em search-jump.test.ts).
+ */
+/** Conectivos que, soltos, acendiam a norma inteira na prévia ("de": 13 mil vezes na CF/88). */
+const PREVIEW_CONNECTORS = new Set([
+  "a", "o", "as", "os", "e", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas",
+  "ao", "aos", "por", "para", "com", "que", "se", "um", "uma",
+])
+
+/**
+ * Termos a destacar na prévia do Ctrl+K: sem conectivos soltos quando há outro termo ("mandado
+ * de seguranca" segue acendendo "mandado", "seguranca", "mandado de" e a frase inteira, mas não
+ * cada "de" do texto). Consulta só de conectivos fica como está.
+ */
+export function previewHighlightTerms(terms: string[]): string[] {
+  const isConnector = (t: string) => !/\s/.test(t.trim()) && PREVIEW_CONNECTORS.has(normalizeJumpText(t))
+  const kept = terms.filter((t) => !isConnector(t))
+  return kept.length > 0 ? kept : terms
+}
+
+export function opensAtTop(opts: {
+  diplomaMatch: 0 | 1 | 2 | undefined
+  normMatch: boolean
+  previewTouched: boolean
+}): boolean {
+  if (opts.previewTouched) return false
+  return opts.diplomaMatch === 2 || opts.normMatch
+}
 
 /** Contexto ao redor do trecho [start, start+length) dentro do texto do bloco onde ele está. */
 export function buildSnippet(

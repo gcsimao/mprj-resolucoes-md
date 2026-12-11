@@ -14,6 +14,7 @@ import {
   rankCandidates,
   RankInput,
   stripAccents,
+  subjectQuery,
 } from "./search-ranking"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 import {
@@ -26,7 +27,8 @@ import {
   parseNormReference,
   stripThousandsDots,
 } from "./search-normalize"
-import { applySearchJump, saveSearchJump } from "./search-jump-apply"
+import { applySearchJump, clearSearchJump, saveSearchJump } from "./search-jump-apply"
+import { opensAtTop, previewHighlightTerms } from "./search-jump"
 import { createSearchTelemetry, isSearchTelemetryEnabled, sendTelemetry } from "./telemetry"
 
 interface Item {
@@ -238,7 +240,8 @@ function highlight(searchTerm: string, text: string, trim?: boolean) {
 
 function highlightHTML(searchTerm: string, el: HTMLElement) {
   const p = new DOMParser()
-  const tokenizedTerms = tokenizeTerm(searchTerm)
+  // Sem conectivos soltos: "mandado de seguranca" acendia 13 mil "de" na CF/88 (BUG-010)
+  const tokenizedTerms = previewHighlightTerms(tokenizeTerm(searchTerm))
   const html = p.parseFromString(el.innerHTML, "text/html")
   if (tokenizedTerms.length === 0) return html.body
 
@@ -377,6 +380,37 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   let previewInner: HTMLDivElement | undefined = undefined
   // Norma mostrada na prévia agora (o salto até o trecho só usa a prévia se for a da norma clicada)
   let previewSlug: FullSlug | null = null
+  // A pessoa rolou/tocou a prévia atual: o salto vale mesmo numa busca pelo próprio diploma
+  let previewTouched = false
+  // Prévia mais recente pedida: resultado que chega atrasado (outra prévia, modal fechada) é descartado
+  let previewGen = 0
+  // Busca básica atual: diplomas reconhecidos com força e normas pedidas pelo número (BUG-010)
+  let lastDiplomaMatches = new Map<number, 0 | 1 | 2>()
+  let lastNormMatches = new Set<number>()
+  let lastRawQuery = ""
+  const idBySlug = new Map<string, number>()
+  idDataMap.forEach((slug, id) => idBySlug.set(slug, id))
+  /**
+   * Termo que a prévia destaca e o salto procura nesta norma: na de um diploma da referencia-base,
+   * só o assunto ("cf mandado de seguranca" → "mandado de seguranca"), não o nome dele (BUG-010).
+   */
+  const jumpQueryFor = (slug: string): string => {
+    const id = idBySlug.get(slug)
+    const identity = id === undefined ? undefined : referenceIdentities.get(id)
+    if (!identity || searchType !== "basic") return currentSearchTerm
+    const subject = subjectQuery(identity, lastRawQuery)
+    return subject ? normalizeSearchQuery(subject) : currentSearchTerm
+  }
+  /** Busca só pelo próprio diploma e prévia intocada: a norma abre no topo, sem salto. */
+  const jumpOpensAtTop = (slug: string): boolean => {
+    const id = idBySlug.get(slug)
+    if (id === undefined) return false
+    return opensAtTop({
+      diplomaMatch: lastDiplomaMatches.get(id),
+      normMatch: lastNormMatches.has(id),
+      previewTouched: previewTouched && previewSlug === slug,
+    })
+  }
   const results = document.createElement("div")
   results.className = "results-container"
   appendLayout(results)
@@ -441,6 +475,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       removeAllChildren(preview)
     }
     previewSlug = null
+    previewTouched = false
+    previewGen++ // prévia ainda a caminho não entra na modal fechada
     searchLayout.classList.remove("display-results")
     searchType = "basic" // reset search type after closing
     searchButton.focus()
@@ -495,8 +531,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         ? (document.activeElement as HTMLInputElement)
         : (currentHover ?? (results.querySelector(".result-card") as HTMLInputElement | null))
       if (!candidate || candidate.classList.contains("no-match")) return
-      // Prévia já desta norma: não refaz, para valer o ponto até onde o usuário rolou
-      if (previewSlug !== candidate.id) await displayPreview(candidate)
+      // Prévia já desta norma: não refaz, para valer o ponto até onde o usuário rolou. Busca só
+      // pelo próprio diploma: abre no topo, então nem espera a prévia (BUG-010)
+      if (previewSlug !== candidate.id && !jumpOpensAtTop(candidate.id)) await displayPreview(candidate)
       candidate.click()
     } else if (e.key === "ArrowUp" || (e.shiftKey && e.key === "Tab")) {
       e.preventDefault()
@@ -592,7 +629,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       // Guarda o trecho em destaque na prévia para a página abrir direto nele (search-jump)
       if (searchType === "basic") {
-        saveSearchJump({ slug, query: currentSearchTerm, preview: previewSlug === slug ? preview : null })
+        if (jumpOpensAtTop(slug)) clearSearchJump()
+        else saveSearchJump({ slug, query: jumpQueryFor(slug), preview: previewSlug === slug ? preview : null })
       }
       searchTelemetry.flush()
       hideSearch()
@@ -699,15 +737,26 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   async function displayPreview(el: HTMLElement | null) {
     if (!searchLayout || !enablePreview || !el || !preview) return
+    const gen = ++previewGen
+    // Prévia oculta pelo CSS (celular): montar a norma inteira seria trabalho jogado fora (BUG-010)
+    if (window.getComputedStyle(preview).display === "none") {
+      if (previewSlug !== null) removeAllChildren(preview)
+      previewSlug = null
+      previewTouched = false
+      return
+    }
     const slug = el.id as FullSlug
-    const innerDiv = await fetchContent(slug).then((contents) =>
-      contents.flatMap((el) => [...highlightHTML(currentSearchTerm, el as HTMLElement).children]),
-    )
+    const contents = await fetchContent(slug)
+    // Outra prévia foi pedida (ou a modal fechou) enquanto esta carregava: descarta
+    if (gen !== previewGen || !container.classList.contains("active")) return
+    const term = jumpQueryFor(slug)
+    const innerDiv = contents.flatMap((el) => [...highlightHTML(term, el as HTMLElement).children])
     previewInner = document.createElement("div")
     previewInner.classList.add("preview-inner")
     previewInner.append(...innerDiv)
     preview.replaceChildren(previewInner)
     previewSlug = slug
+    previewTouched = false
 
     // scroll to longest
     const highlights = [...preview.getElementsByClassName("highlight")].sort(
@@ -728,7 +777,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       if (!previewSlug || (window.getSelection()?.toString() ?? "") !== "") return
       const slug = previewSlug
       if (searchType === "basic") {
-        saveSearchJump({ slug, query: currentSearchTerm, preview: previewEl, clicked: target, clickY: ev.clientY })
+        saveSearchJump({ slug, query: jumpQueryFor(slug), preview: previewEl, clicked: target, clickY: ev.clientY })
       }
       const url = resolveUrl(slug)
       searchTelemetry.flush()
@@ -737,6 +786,20 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     }
     previewEl.addEventListener("click", onPreviewClick)
     window.addCleanup(() => previewEl.removeEventListener("click", onPreviewClick))
+    // Rolar/tocar a prévia é escolher um trecho: o salto passa a valer mesmo em "CF" (BUG-010)
+    const onPreviewTouch = () => {
+      previewTouched = true
+    }
+    const onPreviewKey = (ev: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(ev.key)) previewTouched = true
+    }
+    const touchEvents = ["wheel", "touchmove", "pointerdown"] as const
+    touchEvents.forEach((t) => previewEl.addEventListener(t, onPreviewTouch, { passive: true }))
+    previewEl.addEventListener("keydown", onPreviewKey)
+    window.addCleanup(() => {
+      touchEvents.forEach((t) => previewEl.removeEventListener(t, onPreviewTouch))
+      previewEl.removeEventListener("keydown", onPreviewKey)
+    })
   }
 
   // Diplomas da referencia-base cujo número/espécie/apelido casa com a consulta
@@ -786,6 +849,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
     let searchResults: DefaultDocumentSearchResults<Item>
     let normMatches = new Set<number>()
+    lastDiplomaMatches = new Map()
+    lastNormMatches = new Set()
     if (searchType === "tags") {
       currentSearchTerm = currentSearchTerm.substring(1).trim()
       const separatorIndex = currentSearchTerm.indexOf(" ")
@@ -820,12 +885,15 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       // da referencia-base segue lendo o que o usuário digitou (rawValue).
       currentSearchTerm = normalizeSearchQuery(currentSearchTerm)
       normMatches = findNormMatches(currentSearchTerm)
+      lastNormMatches = normMatches
+      lastDiplomaMatches = findDiplomaMatches(rawValue)
+      lastRawQuery = rawValue
       const parsed = parseSearchQuery(currentSearchTerm)
       if (parsed.hasQuotes) {
         // Exact phrase search (accent- and case-insensitive) across all indexed normative acts
         const normPhrases = parsed.phrases.map(normalizeForMatch)
         const normFree = parsed.freeTerms.map(normalizeForMatch)
-        const diplomaMatches = findDiplomaMatches(rawValue)
+        const diplomaMatches = lastDiplomaMatches
         const exactIds: number[] = []
         const exactTitleIds = new Set<number>()
 
@@ -881,8 +949,10 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
     // Diplomas da referencia-base reconhecidos pela consulta entram no conjunto mesmo fora do
     // pool do FlexSearch; a prioridade deles é aplicada ANTES do corte em numSearchResults.
+    // Busca básica: já calculado acima. "#tag consulta" vira básica no meio do caminho e segue
+    // calculando aqui como antes (sem valer para o salto); busca só por tags: nenhum.
     const diplomaMatches =
-      searchType === "basic" ? findDiplomaMatches(rawValue) : new Map<number, 0 | 1 | 2>()
+      searchType !== "basic" || lastDiplomaMatches.size > 0 ? lastDiplomaMatches : findDiplomaMatches(rawValue)
     for (const [id, m] of diplomaMatches) if (m === 2) allIds.add(id)
     // Idem para a norma cujo número é o alvo da consulta ("2227", "res conj 56")
     for (const id of normMatches) {
