@@ -428,10 +428,44 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   const searchTelemetry = createSearchTelemetry({
     send: sendTelemetry,
     isEnabled: isSearchTelemetryEnabled,
-    setTimer: (fn, ms) => window.setTimeout(fn, ms),
-    clearTimer: (id) => window.clearTimeout(id),
   })
-  window.addCleanup(() => searchTelemetry.reset())
+
+  // Digitação no Ctrl+K em 2 estágios: a busca espera 180 ms parado e a prévia mais 150 ms
+  // (80 ms ao andar pelos cards com setas/mouse). searchGen descarta busca assíncrona velha.
+  const SEARCH_DEBOUNCE_MS = 180
+  const PREVIEW_AFTER_SEARCH_MS = 150
+  const PREVIEW_ON_NAV_MS = 80
+  let searchTimer: number | undefined
+  let previewTimer: number | undefined
+  let searchGen = 0
+  let lastSearch: Promise<void> = Promise.resolve()
+  const cancelPreviewTimer = () => {
+    if (previewTimer !== undefined) window.clearTimeout(previewTimer)
+    previewTimer = undefined
+  }
+  const cancelSearchTimers = () => {
+    if (searchTimer !== undefined) window.clearTimeout(searchTimer)
+    searchTimer = undefined
+    cancelPreviewTimer()
+  }
+  /** Busca já (campo vazio, revogadas, filtro do acervo, Enter): sem esperar o debounce. */
+  const searchNow = (value: string): Promise<void> => {
+    cancelSearchTimers()
+    lastSearch = runSearch(value)
+    return lastSearch
+  }
+  const schedulePreview = (el: HTMLElement | null, ms: number) => {
+    cancelPreviewTimer()
+    previewTimer = window.setTimeout(() => {
+      previewTimer = undefined
+      void displayPreview(el)
+    }, ms)
+  }
+  window.addCleanup(() => {
+    cancelSearchTimers()
+    searchGen++
+    searchTelemetry.reset()
+  })
 
   function scheduleSearchTrack(rawTerm: string, resultCount: number) {
     if (searchTrackTimer !== undefined) {
@@ -465,6 +499,10 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       window.clearTimeout(searchTrackTimer)
       searchTrackTimer = undefined
     }
+    cancelSearchTimers()
+    searchGen++ // busca ainda a caminho não repinta a modal fechada
+    // Fechar é um fim de busca: envia o termo pendente (1 vez só; Enter/clique antes não duplica)
+    if (container.classList.contains("active")) searchTelemetry.flush()
     searchTelemetry.reset()
     container.classList.remove("active")
     fromPortal()
@@ -484,6 +522,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   function showSearch(searchTypeNew: SearchType) {
     searchType = searchTypeNew
+    cancelSearchTimers()
     searchTelemetry.reset()
     if (sidebar) sidebar.style.zIndex = "1"
     syncFilterUi()
@@ -525,7 +564,11 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     // If search is active, then we will render the first result and display accordingly
     if (!container.classList.contains("active")) return
     if (e.key === "Enter" && !e.isComposing) {
-      searchTelemetry.flush() // registra já o termo (também quando não há resultado)
+      // Digitou e deu Enter antes dos 180 ms: busca já o texto atual; busca em andamento: espera
+      if (searchTimer !== undefined) await searchNow(searchBar.value)
+      else await lastSearch
+      cancelPreviewTimer()
+      searchTelemetry.flush() // fim da busca: envia o termo (também quando não há resultado)
       // Navigate to focused or currently highlighted result, otherwise first result
       const candidate = results.contains(document.activeElement)
         ? (document.activeElement as HTMLInputElement)
@@ -544,7 +587,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       if (prevResult && prevResult.classList.contains("result-card")) {
         setActiveResult(prevResult)
         prevResult.focus()
-        await displayPreview(prevResult)
+        schedulePreview(prevResult, PREVIEW_ON_NAV_MS)
       }
     } else if (e.key === "ArrowDown" || e.key === "Tab") {
       e.preventDefault()
@@ -555,7 +598,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         if (nextResult && !nextResult.classList.contains("no-match")) {
           setActiveResult(nextResult)
           nextResult.focus()
-          await displayPreview(nextResult)
+          schedulePreview(nextResult, PREVIEW_ON_NAV_MS)
         }
       }
     }
@@ -643,7 +686,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         ;(document.activeElement as HTMLElement).blur()
       }
       setActiveResult(target)
-      await displayPreview(target)
+      schedulePreview(target, PREVIEW_ON_NAV_MS)
     }
 
     itemTile.addEventListener("mouseenter", onMouseEnter)
@@ -699,10 +742,12 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     }
 
     scheduleSearchTrack(currentSearchTerm, total)
-    searchTelemetry.schedule(currentSearchTerm, total === 0)
+    searchTelemetry.record(currentSearchTerm, total === 0) // envia só no fim da busca
 
     if (finalResults.length === 0 && preview) {
       // no results, clear previous preview
+      cancelPreviewTimer()
+      previewGen++
       setActiveResult(null)
       removeAllChildren(preview)
       previewSlug = null
@@ -710,7 +755,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       // focus on first result, then also dispatch preview immediately
       const firstCard = results.querySelector(".result-card") as HTMLInputElement | null
       setActiveResult(firstCard)
-      await displayPreview(firstCard)
+      schedulePreview(firstCard, PREVIEW_AFTER_SEARCH_MS) // a lista aparece antes da prévia
     }
   }
 
@@ -836,13 +881,25 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return out
   }
 
-  async function onType() {
-    await runSearch(searchBar.value)
+  function onType() {
+    // Termo mudou: o pendente da telemetria era de um fragmento, não vale mais
+    searchTelemetry.clearPending()
+    if (searchBar.value === "") {
+      void searchNow("")
+      return
+    }
+    cancelSearchTimers()
+    searchTimer = window.setTimeout(() => {
+      searchTimer = undefined
+      lastSearch = runSearch(searchBar.value)
+    }, SEARCH_DEBOUNCE_MS)
   }
 
   async function runSearch(rawValue: string) {
     if (!searchLayout || !index) return
+    const gen = ++searchGen
     await captureFilterScope()
+    if (gen !== searchGen) return // a pessoa voltou a digitar (ou fechou): resultado velho
     currentSearchTerm = rawValue
     searchLayout.classList.toggle("display-results", currentSearchTerm !== "")
     searchType = currentSearchTerm.startsWith("#") ? "tags" : "basic"
@@ -865,6 +922,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
           index: ["title", "content"],
           tag: { tags: tag },
         })
+        if (gen !== searchGen) return // não sobrescreve o termo/tipo de uma busca mais nova
         for (let searchResult of searchResults) {
           searchResult.result = searchResult.result.slice(0, poolLimit())
         }
@@ -924,6 +982,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         const finalResults = ranked
           .slice(0, numSearchResults)
           .map((x) => formatForDisplay(currentSearchTerm, x.id))
+        if (gen !== searchGen) return
         await displayResults(finalResults, ranked.length, hiddenHistorical)
         return
       }
@@ -970,6 +1029,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     const finalResults = ranked
       .slice(0, numSearchResults)
       .map((x) => formatForDisplay(currentSearchTerm, x.id))
+    if (gen !== searchGen) return
     await displayResults(finalResults, ranked.length, hiddenHistorical)
   }
 
@@ -983,7 +1043,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   if (historicalToggle) {
     const onToggleHistorical = async () => {
       includeHistorical = historicalToggle.checked
-      if (searchBar.value.trim() !== "") await runSearch(searchBar.value)
+      if (searchBar.value.trim() !== "") await searchNow(searchBar.value)
       searchBar.focus()
     }
     historicalToggle.addEventListener("change", onToggleHistorical)
@@ -992,7 +1052,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   const onGlobalFilterChange = async () => {
     syncFilterUi()
-    if (container.classList.contains("active") && searchBar.value.trim() !== "") await runSearch(searchBar.value)
+    if (container.classList.contains("active") && searchBar.value.trim() !== "") await searchNow(searchBar.value)
   }
   document.addEventListener(FILTER_CHANGE_EVENT, onGlobalFilterChange)
   window.addCleanup(() => document.removeEventListener(FILTER_CHANGE_EVENT, onGlobalFilterChange))

@@ -135,74 +135,71 @@ describe("buildFeedbackPayload (contrato do Code.gs)", () => {
   })
 })
 
-describe("createSearchTelemetry", () => {
+describe("createSearchTelemetry (sem timer: envia só ao terminar a busca)", () => {
   function setup(enabled = true) {
     const sent: Record<string, unknown>[] = []
-    const timers = new Map<number, () => void>()
-    let seq = 0
-    const t = createSearchTelemetry({
-      send: (p) => sent.push(p),
-      isEnabled: () => enabled,
-      setTimer: (fn) => {
-        timers.set(++seq, fn)
-        return seq
-      },
-      clearTimer: (id) => timers.delete(id),
-    })
-    const runTimers = () => [...timers.entries()].forEach(([id, fn]) => (timers.delete(id), fn()))
-    return { t, sent, timers, runTimers }
+    const t = createSearchTelemetry({ send: (p) => sent.push(p), isEnabled: () => enabled })
+    return { t, sent }
   }
 
-  test("debounce envia 1 vez só o último termo", () => {
-    const { t, sent, timers, runTimers } = setup()
-    t.schedule("le", false)
-    t.schedule("lei", false)
-    t.schedule("lei org", true)
-    assert.strictEqual(timers.size, 1)
-    runTimers()
+  test("registrar não envia sozinho; flush envia 1 vez só o último termo", () => {
+    const { t, sent } = setup()
+    t.record("le", false)
+    t.record("lei", false)
+    t.record("lei org", true)
+    assert.strictEqual(sent.length, 0)
+    t.flush()
     assert.deepStrictEqual(sent, [{ type: "search", term: "lei org", zeroResults: true }])
   })
 
-  test("flush envia já e cancela o timer", () => {
-    const { t, sent, timers } = setup()
-    t.schedule("Improbidade", false)
+  test("segundo flush com o mesmo termo (normalizado) não duplica", () => {
+    const { t, sent } = setup()
+    t.record("lei orgânica", false)
     t.flush()
-    assert.strictEqual(timers.size, 0)
-    assert.deepStrictEqual(sent, [{ type: "search", term: "improbidade", zeroResults: false }])
-  })
-
-  test("sem duplicidade na mesma abertura (comparando o termo normalizado)", () => {
-    const { t, sent, runTimers } = setup()
-    t.schedule("lei orgânica", false)
-    runTimers()
-    t.schedule("  LEI   Orgânica ", false)
+    t.record("  LEI   Orgânica ", false)
+    t.flush() // ex.: Enter e depois o fechamento da modal
     t.flush()
     assert.strictEqual(sent.length, 1)
-    t.reset() // fechar/abrir a busca
-    t.schedule("lei orgânica", false)
+    t.reset() // nova abertura da busca
+    t.record("lei orgânica", false)
     t.flush()
     assert.strictEqual(sent.length, 2)
   })
 
+  test("clearPending evita enviar fragmento de quem voltou a digitar", () => {
+    const { t, sent } = setup()
+    t.record("mandado de", false)
+    t.clearPending() // tecla nova, resultado ainda não calculado
+    t.flush() // fechou no meio da digitação
+    assert.strictEqual(sent.length, 0)
+  })
+
+  test("clearPending não esquece o último enviado", () => {
+    const { t, sent } = setup()
+    t.record("improbidade", false)
+    t.flush()
+    t.clearPending()
+    t.record("improbidade", false)
+    t.flush()
+    assert.strictEqual(sent.length, 1)
+  })
+
   test("desligado ou com dado pessoal não envia", () => {
     const off = setup(false)
-    off.t.schedule("lei", false)
+    off.t.record("lei", false)
     off.t.flush()
-    off.runTimers()
     assert.strictEqual(off.sent.length, 0)
 
     const on = setup()
-    on.t.schedule("123.456.789-09", false)
+    on.t.record("123.456.789-09", false)
     on.t.flush()
-    on.runTimers()
     assert.strictEqual(on.sent.length, 0)
   })
 
-  test("reset cancela o envio pendente", () => {
-    const { t, sent, timers } = setup()
-    t.schedule("lei", false)
+  test("reset descarta o pendente", () => {
+    const { t, sent } = setup()
+    t.record("lei", false)
     t.reset()
-    assert.strictEqual(timers.size, 0)
     t.flush()
     assert.strictEqual(sent.length, 0)
   })

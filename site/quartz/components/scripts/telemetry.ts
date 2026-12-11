@@ -99,57 +99,47 @@ export function sendTelemetry(payload: Record<string, unknown>): void {
   }
 }
 
-// ---------- Busca Ctrl+K: debounce + envio imediato sem duplicidade ----------
+// ---------- Busca Ctrl+K: envio só quando a busca termina, sem duplicidade ----------
+// Sem timer: o antigo envio após 1,5 s parado gravava termos pela metade de quem digita devagar
+// ("mandado de" e depois "mandado de injuncao"). Agora o termo fica pendente e só sai no Enter,
+// no clique num resultado/prévia ou ao fechar a busca.
 
 export interface SearchTelemetryDeps {
   send: (payload: Record<string, unknown>) => void
   isEnabled: () => boolean
-  setTimer: (fn: () => void, ms: number) => number
-  clearTimer: (id: number) => void
-  delayMs?: number
 }
 
 export interface SearchTelemetry {
-  /** Chamado após os resultados serem calculados: agenda o envio (debounce). */
-  schedule(rawTerm: string, zeroResults: boolean): void
-  /** Envia já o último termo calculado (Enter ou clique num resultado), cancelando o debounce. */
+  /** Resultados calculados: guarda o termo como pendente (não envia). */
+  record(rawTerm: string, zeroResults: boolean): void
+  /** A pessoa voltou a digitar ou limpou o campo: esquece o pendente (o termo já enviado fica). */
+  clearPending(): void
+  /** Fim da busca (Enter, clique, fechar): envia o pendente uma única vez. */
   flush(): void
-  /** Abrir/fechar a busca: cancela o timer e esquece o último termo enviado. */
+  /** Abrir a busca ou trocar de página: esquece o pendente e o último termo enviado. */
   reset(): void
 }
 
 export function createSearchTelemetry(deps: SearchTelemetryDeps): SearchTelemetry {
-  const delay = deps.delayMs ?? 1500
-  let timer: number | undefined
   let pending: { term: string; zeroResults: boolean } | null = null
   let lastSentTerm = ""
 
-  const cancel = () => {
-    if (timer !== undefined) {
-      deps.clearTimer(timer)
-      timer = undefined
-    }
-  }
-
-  const flush = () => {
-    cancel()
-    const item = pending
-    pending = null
-    if (!item || item.term === lastSentTerm || !deps.isEnabled()) return
-    lastSentTerm = item.term
-    deps.send({ type: "search", term: item.term, zeroResults: item.zeroResults })
-  }
-
   return {
-    schedule(rawTerm, zeroResults) {
-      cancel()
+    record(rawTerm, zeroResults) {
       const term = sanitizeSearchTerm(rawTerm)
-      pending = term && deps.isEnabled() ? { term, zeroResults } : null
-      if (pending) timer = deps.setTimer(flush, delay)
+      pending = term ? { term, zeroResults } : null
     },
-    flush,
+    clearPending() {
+      pending = null
+    },
+    flush() {
+      const item = pending
+      pending = null
+      if (!item || item.term === lastSentTerm || !deps.isEnabled()) return
+      lastSentTerm = item.term
+      deps.send({ type: "search", term: item.term, zeroResults: item.zeroResults })
+    },
     reset() {
-      cancel()
       pending = null
       lastSentTerm = ""
     },
