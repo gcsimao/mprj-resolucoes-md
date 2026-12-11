@@ -1,7 +1,11 @@
 // Login com Google (GIS) + cópia privada dos dados pessoais no Google Drive (appDataFolder).
 // Roda só no pacote do cabeçalho e se expõe em window.__mprjAuth (contrato em account-types.ts).
 // - O script do Google só é carregado quando o usuário clica em Entrar ou já tem sessão salva.
-// - O access_token fica EXCLUSIVAMENTE em memória; em localStorage vai só o perfil para exibição.
+// - O access_token vale ~1 h e fica em memória + numa chave própria (mprj_google_token_v1), para
+//   F5 e abas novas não pedirem acesso de novo. Essa chave nunca entra nos dados pessoais, no
+//   backup nem no arquivo do Drive; some no Sair, num 401 do Drive e na troca de conta.
+// - A janela do Google (requestAccessToken) só abre por clique: Entrar, Sincronizar agora,
+//   Reconectar ou Apagar cópia na nuvem. Sem token válido, os gatilhos automáticos viram "pendente".
 // - Trabalho em andamento vive no escopo do módulo: navegar pelo site (SPA) não o interrompe.
 import {
   DRIVE_APPDATA_SCOPE,
@@ -20,12 +24,11 @@ import {
   type UserDataSource,
 } from "./user-data-store"
 import { decideRefresh, planSync } from "./sync-plan"
+import { TOKEN_KEY, TOKEN_MARGIN_MS, buildCachedToken, parseCachedToken } from "./google-token-cache"
 
 const PROFILE_KEY = "mprj_google_profile_v1"
 /** { lastSyncAt, syncedUpdatedAt }: sabe, após recarregar, se há alteração local ainda não enviada. */
 const META_KEY = "mprj_google_sync_meta_v1"
-/** sessionStorage: a busca silenciosa ao abrir é tentada uma única vez por aba. */
-const PULL_FLAG = "mprj_google_pull_tried_v1"
 const DEBOUNCE_MS = 2500
 const DRIVE_API = "https://www.googleapis.com/drive/v3/files"
 const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -83,7 +86,6 @@ function writeJson(storage: () => Storage, key: string, value: unknown | null) {
 }
 
 const local = () => window.localStorage
-const session = () => window.sessionStorage
 
 interface SavedProfile {
   email?: string
@@ -126,6 +128,8 @@ export function installGoogleAuth(): MprjAuth {
   let firstSyncDone = false
   /** O usuário apagou a cópia da nuvem: nada de recriá-la sozinho ao voltar para a aba. */
   let cloudDeleted = false
+  /** Login em andamento: o token só é guardado depois de saber de qual conta ele é. */
+  let signingInNow = false
 
   const savedUser = configured ? readProfile() : null
   const meta: SyncMeta = readJson<SyncMeta>(local, META_KEY) ?? {}
@@ -177,6 +181,45 @@ export function installGoogleAuth(): MprjAuth {
     writeJson(local, META_KEY, meta)
     auth.lastSyncAt = meta.lastSyncAt
   }
+
+  // ----- Token: memória + cache de ~1 h (F5 e outras abas) -----
+
+  const memoryTokenValid = () => token !== null && Date.now() < tokenExpiresAt
+
+  /** Grava o token da memória no cache, marcado com a conta dona. Sem e-mail, não grava. */
+  function persistToken(email: string | undefined) {
+    if (!token || !email) return
+    writeJson(local, TOKEN_KEY, { accessToken: token, expiresAt: tokenExpiresAt + TOKEN_MARGIN_MS, email })
+  }
+
+  /** Esquece o token na memória e no cache (Sair, 401 do Drive, troca de conta, vencido). */
+  function forgetToken() {
+    token = null
+    tokenExpiresAt = 0
+    writeJson(local, TOKEN_KEY, null)
+  }
+
+  /** Adota o token do cache se for desta conta e ainda valer; vencido, corrompido ou de outra conta é apagado. */
+  function adoptCachedToken(): boolean {
+    let raw: string | null = null
+    try {
+      raw = local().getItem(TOKEN_KEY)
+    } catch {
+      return false
+    }
+    if (raw === null) return false
+    const cached = parseCachedToken(raw, auth.user?.email, Date.now())
+    if (!cached) {
+      writeJson(local, TOKEN_KEY, null)
+      return false
+    }
+    token = cached.accessToken
+    tokenExpiresAt = cached.expiresAt - TOKEN_MARGIN_MS
+    return true
+  }
+
+  /** Há token utilizável sem abrir janela nenhuma (memória ou cache)? */
+  const hasUsableToken = () => memoryTokenValid() || adoptCachedToken()
 
   // ----- GIS sob demanda -----
 
@@ -248,9 +291,11 @@ export function installGoogleAuth(): MprjAuth {
             settleToken({ error: new NoDriveScopeError("no-drive-scope") })
             return
           }
-          token = resp.access_token
-          const seconds = Number(resp.expires_in) || 3600
-          tokenExpiresAt = Date.now() + Math.max(60, seconds - 90) * 1000
+          const grant = buildCachedToken(resp.access_token, resp.expires_in, "", Date.now())
+          token = grant.accessToken
+          tokenExpiresAt = grant.expiresAt - TOKEN_MARGIN_MS
+          // No login a conta ainda não é conhecida: signIn() grava depois de ler o perfil
+          if (!signingInNow) persistToken(auth.user?.email)
           settleToken({ token })
         },
         error_callback: (err) => settleToken({ error: new NeedsUserError(err?.type || "popup") }),
@@ -271,24 +316,31 @@ export function installGoogleAuth(): MprjAuth {
     })
   }
 
+  /** Token da memória ou do cache; sem eles, só um clique (interactive) pode abrir a janela do Google. */
   async function ensureToken(interactive: boolean): Promise<string> {
-    if (token && Date.now() < tokenExpiresAt) return token
+    if (memoryTokenValid()) return token!
     token = null
-    return requestToken(interactive)
+    if (adoptCachedToken()) return token!
+    if (!interactive) throw new NeedsUserError("no-token")
+    return requestToken(true)
   }
 
   // ----- Drive (appDataFolder) -----
 
-  /** fetch autenticado; em 401 tenta UMA renovação silenciosa e repete; se falhar, pendente. */
+  /**
+   * fetch autenticado. Em 401 o token é esquecido (memória e cache): vindo de um clique, pede
+   * acesso de novo uma vez; sem clique, vira "pendente" sem abrir janela nenhuma.
+   */
   async function driveFetch(url: string, init: RequestInit, interactive: boolean): Promise<Response> {
     const call = async (t: string) =>
       fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${t}` } })
     let res = await call(await ensureToken(interactive))
     if (res.status === 401) {
-      token = null
-      res = await call(await requestToken(false))
+      forgetToken()
+      if (!interactive) throw new NeedsUserError("unauthorized")
+      res = await call(await requestToken(true))
       if (res.status === 401) {
-        token = null
+        forgetToken()
         throw new NeedsUserError("unauthorized")
       }
     }
@@ -442,6 +494,12 @@ export function installGoogleAuth(): MprjAuth {
     cancelDebounce()
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null
+      // Acesso vencido: os dados ficam aqui e sobem no próximo clique em Sincronizar/Reconectar
+      if (!hasUsableToken()) {
+        if (navigator.onLine === false) setState("offline")
+        else setState("pending")
+        return
+      }
       void run(() => pushLocal(false))
     }, DEBOUNCE_MS)
   }
@@ -450,6 +508,9 @@ export function installGoogleAuth(): MprjAuth {
 
   async function signIn(): Promise<void> {
     if (!configured) throw new Error("not-configured")
+    // Troca de conta (ou novo login): o token antigo não vale para a conta que vai entrar
+    forgetToken()
+    signingInNow = true
     try {
       const t = await requestToken(true)
       const res = await fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${t}` } })
@@ -465,12 +526,15 @@ export function installGoogleAuth(): MprjAuth {
       auth.user = user
       firstSyncDone = false
       fileId = null
+      persistToken(user.email)
       setState("idle")
     } catch (err) {
-      token = null
+      forgetToken()
       if (err instanceof NeedsUserError) throw new Error("cancelled")
       if (err instanceof NoDriveScopeError) throw new Error("no-drive-scope")
       throw new Error(err instanceof TypeError || navigator.onLine === false ? "offline" : "failed")
+    } finally {
+      signingInNow = false
     }
     await run(() => fullSync(true))
   }
@@ -478,8 +542,7 @@ export function installGoogleAuth(): MprjAuth {
   async function signOut(): Promise<void> {
     cancelDebounce()
     const revoked = token
-    token = null
-    tokenExpiresAt = 0
+    forgetToken()
     fileId = null
     firstSyncDone = false
     settleToken({ error: new NeedsUserError("signed-out") })
@@ -545,8 +608,27 @@ export function installGoogleAuth(): MprjAuth {
 
   window.addEventListener("online", () => {
     if (auth.status !== "signed-in" || auth.syncState !== "offline") return
-    if (isDirty() || !firstSyncDone) void run(() => pushLocal(false))
-    else setState(firstSyncDone ? "synced" : "idle")
+    if (isDirty() || !firstSyncDone) {
+      // Sem acesso válido: nada de janela do Google; espera o clique em Sincronizar/Reconectar
+      if (hasUsableToken()) void run(() => pushLocal(false))
+      else setState(isDirty() ? "pending" : "idle")
+    } else setState("synced")
+  })
+
+  // Outra aba renovou o acesso ou saiu: o token em memória acompanha, sem abrir janela
+  window.addEventListener("storage", (e) => {
+    if (e.key !== TOKEN_KEY && e.key !== null) return // key null = localStorage.clear()
+    if (auth.status !== "signed-in") return
+    const cached = e.newValue === null ? null : parseCachedToken(e.newValue, auth.user?.email, Date.now())
+    if (!cached) {
+      token = null
+      tokenExpiresAt = 0
+      return
+    }
+    token = cached.accessToken
+    tokenExpiresAt = cached.expiresAt - TOKEN_MARGIN_MS
+    // Estava esperando um clique por falta de acesso: o acesso chegou pela outra aba
+    if (auth.syncState === "pending" && (isDirty() || !firstSyncDone)) void run(() => pushLocal(false))
   })
 
   // Voltou para a aba depois de um tempo: busca o que mudou em outro aparelho, mas só se o acesso
@@ -557,7 +639,7 @@ export function installGoogleAuth(): MprjAuth {
       visible: document.visibilityState === "visible",
       online: navigator.onLine !== false,
       busy: auth.syncState === "syncing" || debounceTimer !== null || cloudDeleted,
-      tokenValid: token !== null && Date.now() < tokenExpiresAt,
+      tokenValid: auth.status === "signed-in" && hasUsableToken(),
       lastSyncAt: auth.lastSyncAt,
       now: Date.now(),
     })
@@ -569,17 +651,11 @@ export function installGoogleAuth(): MprjAuth {
 
   window.__mprjAuth = auth
 
-  // Sessão já conectada: uma única busca silenciosa por aba, para trazer o que mudou em outro
-  // computador. Visitante sem perfil salvo não chega aqui: zero chamadas ao Google.
+  // Sessão já conectada: com acesso válido no cache, busca o que mudou em outro computador por
+  // fetch silencioso. Sem acesso válido, nada de carregar o script do Google nem abrir janela:
+  // fica conectado e calmo, esperando o clique. Visitante sem perfil salvo: zero chamadas ao Google.
   if (savedUser) {
-    let alreadyTried = false
-    try {
-      alreadyTried = session().getItem(PULL_FLAG) === "1"
-      session().setItem(PULL_FLAG, "1")
-    } catch {
-      alreadyTried = true
-    }
-    if (!alreadyTried) void run(() => fullSync(false))
+    if (adoptCachedToken()) void run(() => fullSync(false))
     else if (isDirty()) auth.syncState = "pending"
   }
 

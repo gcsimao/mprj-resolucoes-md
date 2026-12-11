@@ -906,6 +906,21 @@ function deliverTurnWithoutUi(chatId: string, msg: ChatMessage): void {
   else if (msg.status === "error") writePendingFab("error")
 }
 
+/**
+ * Parte opcional da montagem do painel (configurações, conta Google, ditado): um erro nela fica
+ * registrado no console e não interrompe o resto. Sem isso, a montagem parava no meio e a página
+ * ficava com os ouvintes da página anterior (o micromorph reaproveita os nós) e a faixa "Em tela"
+ * escondida (BUG-008).
+ */
+function trySetup<T>(part: string, fn: () => T): T | null {
+  try {
+    return fn()
+  } catch (err) {
+    console.error(`[Assistente IA] Falha ao montar ${part}; o restante do painel segue funcionando.`, err)
+    return null
+  }
+}
+
 function initAiChat() {
   const root = document.getElementById("ai-chat-root")
   if (!root || root.dataset.aiBound === "1") return
@@ -1036,6 +1051,14 @@ function initAiChat() {
   const quoteExplainBtn = document.getElementById("ai-quote-explain") as HTMLButtonElement | null
   const quoteRelatedBtn = document.getElementById("ai-quote-related") as HTMLButtonElement | null
 
+  // Faixa "Em tela" antes de tudo: nada que falhe adiante na montagem pode deixá-la escondida (BUG-008)
+  if (currentCtxBar) currentCtxBar.hidden = !onNormativePage
+  if (currentPageTitleEl && onNormativePage) currentPageTitleEl.textContent = currentTitle || currentSlug
+  if (useCurrentPageChk) {
+    const savedUse = sessionStorage.getItem(STORAGE_KEYS.useCurrentPage)
+    useCurrentPageChk.checked = savedUse === null ? true : savedUse === "1"
+  }
+
   if (!fab || !drawer || !providerSel || !modelSel || !modelCustomInput || !apiKeyInput || !messagesEl || !form || !input || !sendBtn) {
     return
   }
@@ -1071,33 +1094,37 @@ function initAiChat() {
     }
   })
 
-  const settings = settingsBackdrop ? createSettingsModal(settingsBackdrop, on) : null
+  const settings = settingsBackdrop
+    ? trySetup("as Configurações", () => createSettingsModal(settingsBackdrop, on))
+    : null
 
   // Ditado por voz (pt-BR): ao vivo pelo navegador ou gravação + transcrição pela API configurada
   const voiceBtn = document.getElementById("ai-voice-btn") as HTMLButtonElement | null
   const voice = voiceBtn
-    ? createVoiceInput({
-        input,
-        button: voiceBtn,
-        statusEl: document.getElementById("ai-voice-status"),
-        on,
-        getConfig: () => {
-          const provider = providerSel.value
-          return {
-            provider,
-            apiKey: apiKeyInput.value.trim() || getSavedApiKey(),
-            model: getActiveModel(),
-            baseUrl: getProviderBaseUrl(provider, baseUrlInput?.value.trim() || ""),
-          }
-        },
-      })
+    ? trySetup("o ditado por voz", () =>
+        createVoiceInput({
+          input,
+          button: voiceBtn,
+          statusEl: document.getElementById("ai-voice-status"),
+          on,
+          getConfig: () => {
+            const provider = providerSel.value
+            return {
+              provider,
+              apiKey: apiKeyInput.value.trim() || getSavedApiKey(),
+              model: getActiveModel(),
+              baseUrl: getProviderBaseUrl(provider, baseUrlInput?.value.trim() || ""),
+            }
+          },
+        }),
+      )
     : null
   // Navegação SPA: desliga o microfone e libera as faixas de áudio
   window.addCleanup(() => voice?.dispose())
   function openSettings(trigger?: HTMLElement | null, tab?: string | null) {
     settings?.open(trigger ?? null, tab ?? null)
   }
-  if (settingsBackdrop) setupAccountSettings(settingsBackdrop, on)
+  if (settingsBackdrop) trySetup("a aba Conta e Dados", () => setupAccountSettings(settingsBackdrop, on))
 
   // ---------- Conversas ----------
   const activeChat = () => getActiveChat(store)
@@ -1788,16 +1815,6 @@ function initAiChat() {
   if (rememberChk) rememberChk.checked = localStorage.getItem(STORAGE_KEYS.remember) === "1"
   if (includeRevokedChk) {
     includeRevokedChk.checked = sessionStorage.getItem(STORAGE_KEYS.includeRevoked) === "1"
-  }
-  if (currentCtxBar) {
-    currentCtxBar.hidden = !onNormativePage
-  }
-  if (currentPageTitleEl && onNormativePage) {
-    currentPageTitleEl.textContent = currentTitle || currentSlug
-  }
-  if (useCurrentPageChk) {
-    const savedUse = sessionStorage.getItem(STORAGE_KEYS.useCurrentPage)
-    useCurrentPageChk.checked = savedUse === null ? true : savedUse === "1"
   }
   if (restrictFilterChk) {
     const savedRestrict = sessionStorage.getItem(STORAGE_KEYS.restrictFilter)
