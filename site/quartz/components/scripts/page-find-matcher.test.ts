@@ -1,8 +1,10 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
 import {
+  MAX_FALLBACK_MARKS,
   buildBlockModel,
   findPageMatches,
+  sliceMatches,
   normalizeQuery,
   type RawMatchSpan,
   type TextBlockModel,
@@ -96,5 +98,47 @@ describe("page-find: busca igual ao Ctrl+F", () => {
 
   test("query vazia ou só espaços não acha nada", () => {
     assert.strictEqual(findPageMatches([block("Art. 28")], "   ").length, 0)
+  })
+})
+
+describe("page-find: fatias por resultado (PERF-002)", () => {
+  const text = (n: Text) => (n as unknown as { nodeValue: string }).nodeValue
+
+  test("resultado que atravessa <strong> vira 2 fatias, uma por nó", () => {
+    const blocks = [block("Conforme o ", "Art.", " 28 desta")]
+    const m = findPageMatches(blocks, "art. 28")
+    const groups = sliceMatches(blocks, m)
+    assert.strictEqual(groups.length, 1)
+    assert.deepStrictEqual(
+      groups[0].map((s) => text(s.node).slice(s.localStart, s.localEnd)),
+      ["Art.", " 28"],
+    )
+  })
+
+  test("mesmo texto por resultado que o fatiamento usado pelo <mark>", () => {
+    const blocks = [block("O ", "Art.", " 28 e o Art. 28-A"), block("ver art. 28")]
+    const m = findPageMatches(blocks, "art. 28")
+    const viaSlices = sliceMatches(blocks, m).map((g) => g.map((s) => text(s.node).slice(s.localStart, s.localEnd)))
+    assert.deepStrictEqual(viaSlices, markedSlices(blocks, m))
+  })
+
+  test("limite corta a lista de resultados, na ordem", () => {
+    const blocks = [block("a a a a a")]
+    const m = findPageMatches(blocks, "a")
+    assert.strictEqual(m.length, 5)
+    const groups = sliceMatches(blocks, m, 2)
+    assert.strictEqual(groups.length, 2)
+    assert.deepStrictEqual(
+      groups.map((g) => g[0].localStart),
+      [m[0].rawStart, m[1].rawStart],
+    )
+  })
+
+  test("bloco inexistente gera grupo vazio, sem erro", () => {
+    assert.deepStrictEqual(sliceMatches([], [{ blockIdx: 3, rawStart: 0, rawEnd: 2 }]), [[]])
+  })
+
+  test("teto do caminho antigo (<mark>) é razoável", () => {
+    assert.ok(MAX_FALLBACK_MARKS >= 500 && MAX_FALLBACK_MARKS <= 3000)
   })
 })

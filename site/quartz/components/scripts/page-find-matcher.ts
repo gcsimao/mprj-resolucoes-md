@@ -125,15 +125,27 @@ export function normalizeQuery(raw: string): string {
   return normalizeStr(raw).trim()
 }
 
-function isHiddenByStyle(el: HTMLElement | null, boundary: HTMLElement): boolean {
-  let cur: HTMLElement | null = el
-  while (cur && cur !== boundary) {
-    if (cur.hidden) return true
-    const cs = window.getComputedStyle(cur)
-    if (cs.display === "none" || cs.visibility === "hidden") return true
-    cur = cur.parentElement
+/**
+ * "Este elemento (ou algum ancestral até o boundary) está oculto?" com memória por passada:
+ * cada elemento consulta getComputedStyle uma única vez, em vez de repetir a cadeia inteira de
+ * ancestrais para cada nó de texto (na CF/88 são ~7 mil nós; PERF-002).
+ */
+function makeHiddenChecker(boundary: HTMLElement): (el: HTMLElement | null) => boolean {
+  const cache = new Map<HTMLElement, boolean>()
+  const check = (el: HTMLElement | null): boolean => {
+    if (!el || el === boundary) return false
+    const known = cache.get(el)
+    if (known !== undefined) return known
+    let hidden = el.hidden
+    if (!hidden) {
+      const cs = window.getComputedStyle(el)
+      hidden = cs.display === "none" || cs.visibility === "hidden"
+    }
+    const result = hidden || check(el.parentElement)
+    cache.set(el, result)
+    return result
   }
-  return false
+  return check
 }
 
 function findClosestBlock(el: HTMLElement | null, boundary: HTMLElement): HTMLElement {
@@ -148,14 +160,24 @@ function findClosestBlock(el: HTMLElement | null, boundary: HTMLElement): HTMLEl
 export function collectArticleBlocks(article: HTMLElement): TextBlockModel[] {
   const blockMap = new Map<HTMLElement, Text[]>()
   const blockOrder: HTMLElement[] = []
+  const isHidden = makeHiddenChecker(article)
+  const excludedCache = new Map<HTMLElement, boolean>()
+  const isExcluded = (parent: HTMLElement): boolean => {
+    let known = excludedCache.get(parent)
+    if (known === undefined) {
+      known = parent.closest(EXCLUDED_ANCESTOR_SELECTOR) !== null
+      excludedCache.set(parent, known)
+    }
+    return known
+  }
 
   const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, {
     acceptNode(node: Node): number {
       if (!node.nodeValue || node.nodeValue.length === 0) return NodeFilter.FILTER_REJECT
       const parent = node.parentElement
       if (!parent) return NodeFilter.FILTER_REJECT
-      if (parent.closest(EXCLUDED_ANCESTOR_SELECTOR)) return NodeFilter.FILTER_REJECT
-      if (isHiddenByStyle(parent, article)) return NodeFilter.FILTER_REJECT
+      if (isExcluded(parent)) return NodeFilter.FILTER_REJECT
+      if (isHidden(parent)) return NodeFilter.FILTER_REJECT
       return NodeFilter.FILTER_ACCEPT
     },
   })
@@ -378,10 +400,74 @@ export function clearMarks(article: HTMLElement): void {
   article.normalize()
 }
 
+/** Pedaço de um resultado dentro de UM nó de texto (um resultado pode atravessar <a>/<strong>). */
+export interface MatchSlice {
+  node: Text
+  localStart: number
+  localEnd: number
+}
+
+/**
+ * Teto de resultados marcados com <mark> no caminho antigo (navegador sem CSS Custom Highlight
+ * API): acima disso a página travava (PERF-002: "a" na CF/88 = ~11 mil marcas). O contador
+ * continua mostrando o total real.
+ */
+export const MAX_FALLBACK_MARKS = 1500
+
+/**
+ * Fatia cada resultado pelos nós de texto do bloco: um grupo por resultado, na ordem dos
+ * resultados (puro, testável). `limit` corta a lista de resultados antes de fatiar.
+ */
+export function sliceMatches(
+  blocks: TextBlockModel[],
+  matches: RawMatchSpan[],
+  limit = Infinity,
+): MatchSlice[][] {
+  const groups: MatchSlice[][] = []
+  const count = Math.min(matches.length, limit)
+  for (let i = 0; i < count; i++) {
+    const m = matches[i]
+    const block = blocks[m.blockIdx]
+    const group: MatchSlice[] = []
+    if (block) {
+      for (const seg of block.segments) {
+        if (seg.rawEnd <= m.rawStart || seg.rawStart >= m.rawEnd) continue
+        const localStart = Math.max(0, m.rawStart - seg.rawStart)
+        const localEnd = Math.min(seg.rawEnd - seg.rawStart, m.rawEnd - seg.rawStart)
+        if (localEnd > localStart) group.push({ node: seg.node, localStart, localEnd })
+      }
+    }
+    groups.push(group)
+  }
+  return groups
+}
+
+/**
+ * Resultados como Ranges (CSS Custom Highlight API): pinta sem tocar no DOM. Um grupo por
+ * resultado lógico; grupos vazios (nó sumiu) são descartados.
+ */
+export function buildMatchRanges(blocks: TextBlockModel[], matches: RawMatchSpan[]): Range[][] {
+  const out: Range[][] = []
+  for (const group of sliceMatches(blocks, matches)) {
+    const ranges: Range[] = []
+    for (const s of group) {
+      const len = s.node.nodeValue?.length ?? 0
+      if (!s.node.isConnected || s.localEnd > len) continue
+      const range = document.createRange()
+      range.setStart(s.node, s.localStart)
+      range.setEnd(s.node, s.localEnd)
+      ranges.push(range)
+    }
+    if (ranges.length > 0) out.push(ranges)
+  }
+  return out
+}
+
 export function applyMarks(
   article: HTMLElement,
   blocks: TextBlockModel[],
   matches: RawMatchSpan[],
+  limit = MAX_FALLBACK_MARKS,
 ): HTMLElement[][] {
   if (matches.length === 0) return []
 
@@ -393,17 +479,12 @@ export function applyMarks(
 
   const slicesByNode = new Map<Text, NodeSlice[]>()
 
-  matches.forEach((m, matchIdx) => {
-    const block = blocks[m.blockIdx]
-    for (const seg of block.segments) {
-      if (seg.rawEnd <= m.rawStart || seg.rawStart >= m.rawEnd) continue
-      const localStart = Math.max(0, m.rawStart - seg.rawStart)
-      const localEnd = Math.min(seg.rawEnd - seg.rawStart, m.rawEnd - seg.rawStart)
-      if (localEnd <= localStart) continue
-      const arr = slicesByNode.get(seg.node)
+  sliceMatches(blocks, matches, limit).forEach((group, matchIdx) => {
+    for (const { node, localStart, localEnd } of group) {
+      const arr = slicesByNode.get(node)
       const slice: NodeSlice = { localStart, localEnd, matchIdx }
       if (arr) arr.push(slice)
-      else slicesByNode.set(seg.node, [slice])
+      else slicesByNode.set(node, [slice])
     }
   })
 
@@ -427,7 +508,7 @@ export function applyMarks(
   })
 
   // Agrupa todos os fragmentos <mark> pelo mesmo data-find-idx como 1 único resultado lógico
-  const groups: HTMLElement[][] = Array.from({ length: matches.length }, () => [])
+  const groups: HTMLElement[][] = Array.from({ length: Math.min(matches.length, limit) }, () => [])
   article.querySelectorAll<HTMLElement>("mark.mgp-find-mark").forEach((mark) => {
     const idx = Number(mark.dataset.findIdx)
     if (Number.isInteger(idx) && idx >= 0 && idx < groups.length) {

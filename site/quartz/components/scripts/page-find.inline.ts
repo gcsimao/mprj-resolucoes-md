@@ -1,11 +1,42 @@
 import {
   applyMarks,
+  buildMatchRanges,
   clearMarks,
   collectArticleBlocks,
   findPageMatches,
   normalizeStr,
   openAncestorCollapsibles,
+  type TextBlockModel,
 } from "./page-find-matcher"
+
+/** Nomes das pinturas da busca na norma (CSS Custom Highlight API; estilos em page-find.scss). */
+const HL_ALL = "mgp-find"
+const HL_ACTIVE = "mgp-find-active"
+/** Texto acima disto (a CF/88 tem ~700 mil caracteres) espera um pouco mais entre teclas. */
+const BIG_TEXT_CHARS = 200_000
+
+/** Pinta resultados sem tocar no DOM (Chrome 105+, Safari 17.2+, Firefox 140+). PERF-002. */
+function supportsHighlights(): boolean {
+  return typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined"
+}
+
+function clearFindHighlights(): void {
+  if (!supportsHighlights()) return
+  CSS.highlights.delete(HL_ALL)
+  CSS.highlights.delete(HL_ACTIVE)
+}
+
+/** Rola até o trecho (Range): centraliza o 1º retângulo da linha, sem depender de elemento. */
+function scrollRangeIntoView(range: Range): void {
+  const smooth = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    range.startContainer.parentElement?.scrollIntoView({ behavior: smooth ? "smooth" : "instant", block: "center" })
+    return
+  }
+  const top = window.scrollY + rect.top - window.innerHeight / 2 + rect.height / 2
+  window.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "instant" })
+}
 
 function isTypingTarget(el: HTMLElement | null): boolean {
   if (!el) return false
@@ -364,23 +395,86 @@ function initNormFind(root: HTMLElement): void {
   floating.hidden = true
   triggerBtn?.setAttribute("aria-expanded", "false")
   clearMarks(article)
+  clearFindHighlights()
 
-  let matchGroups: HTMLElement[][] = []
+  // PERF-002: com a Highlight API os resultados são Ranges pintados (zero mutação no DOM); sem
+  // ela, o caminho antigo com <mark>, limitado a MAX_FALLBACK_MARKS resultados.
+  const useHighlights = supportsHighlights()
+  const bigText = (article.textContent?.length ?? 0) > BIG_TEXT_CHARS
+  let rangeGroups: Range[][] = []
+  let markGroups: HTMLElement[][] = []
+  /** Total real de resultados (no caminho antigo pode passar do que foi marcado). */
+  let totalMatches = 0
   let activeIdx = -1
   let debounceTimer: number | null = null
+  const groupCount = () => (useHighlights ? rangeGroups.length : markGroups.length)
+
+  // Blocos de texto lidos uma vez por abertura da barra (antes: a cada tecla). Qualquer mudança
+  // no texto, nos grifos ou na Leitura Limpa invalida o cache e refaz a busca em andamento.
+  let blocksCache: TextBlockModel[] | null = null
+  let observing = false
+  const observer = new MutationObserver(() => {
+    blocksCache = null
+    // Texto/visibilidade mudou (Leitura Limpa, grifos, filtro): refaz sem pular de resultado
+    if (!floating.hidden && input.value.trim()) scheduleSearch(true)
+  })
+  function startObserving(): void {
+    if (observing) return
+    observing = true
+    observer.observe(article!, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "hidden", "style", "open"],
+    })
+    // Leitura Limpa ou filtros que mexam em classe do <html>/<body> também mudam o que está visível
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] })
+  }
+  function stopObserving(): void {
+    if (!observing) return
+    observing = false
+    observer.disconnect()
+  }
+  /** Mudança feita pela própria busca (marcas, abrir recolhidos): não conta como "texto mudou". */
+  function quietly(fn: () => void): void {
+    const was = observing
+    stopObserving()
+    try {
+      fn()
+    } finally {
+      if (was) startObserving()
+    }
+  }
+
+  function clearResults(): void {
+    clearFindHighlights()
+    if (!useHighlights) quietly(() => clearMarks(article!))
+    rangeGroups = []
+    markGroups = []
+    totalMatches = 0
+    activeIdx = -1
+  }
 
   function updateNavUi(hasQuery: boolean): void {
-    const total = matchGroups.length
+    const total = groupCount()
     if (countEl) {
       if (!hasQuery) {
         countEl.textContent = ""
         countEl.classList.remove("is-empty")
+        countEl.removeAttribute("title")
       } else if (total === 0) {
         countEl.textContent = "0 resultados"
         countEl.classList.add("is-empty")
+        countEl.removeAttribute("title")
       } else {
-        countEl.textContent = `${activeIdx + 1} de ${total}`
+        const capped = totalMatches > total
+        countEl.textContent = `${activeIdx + 1} de ${total.toLocaleString("pt-BR")}${capped ? "+" : ""}`
         countEl.classList.remove("is-empty")
+        if (capped) {
+          countEl.title = `Mostrando os primeiros ${total.toLocaleString("pt-BR")} de ${totalMatches.toLocaleString("pt-BR")} resultados; refine a busca`
+        } else countEl.removeAttribute("title")
       }
     }
     const navDisabled = total <= 1
@@ -390,30 +484,49 @@ function initNormFind(root: HTMLElement): void {
 
   updateNavUi(false)
 
-  function setActiveMatch(nextIdx: number): void {
-    if (activeIdx >= 0 && activeIdx < matchGroups.length) {
-      matchGroups[activeIdx].forEach((m) => m.classList.remove("is-active"))
+  function setActiveMatch(nextIdx: number, scroll = true): void {
+    const total = groupCount()
+    if (!useHighlights && activeIdx >= 0 && activeIdx < markGroups.length) {
+      const prev = markGroups[activeIdx]
+      quietly(() => prev.forEach((m) => m.classList.remove("is-active")))
     }
-    if (matchGroups.length === 0) {
+    if (total === 0) {
       activeIdx = -1
+      if (useHighlights) CSS.highlights.delete(HL_ACTIVE)
       updateNavUi(input!.value.trim().length > 0)
       return
     }
-    activeIdx = ((nextIdx % matchGroups.length) + matchGroups.length) % matchGroups.length
-    const group = matchGroups[activeIdx]
-    group.forEach((m) => m.classList.add("is-active"))
-    const firstMark = group[0]
-    if (firstMark) {
-      openAncestorCollapsibles(firstMark)
-      firstMark.scrollIntoView({ behavior: "smooth", block: "center" })
+    activeIdx = ((nextIdx % total) + total) % total
+
+    if (useHighlights) {
+      // Troca só a pintura do ativo; a de todos os resultados fica como está
+      const group = rangeGroups[activeIdx]
+      const active = new Highlight()
+      active.priority = 1
+      for (const r of group) active.add(r)
+      CSS.highlights.set(HL_ACTIVE, active)
+      const first = group[0]
+      if (first && first.startContainer.isConnected) {
+        // Abre <details>/callout recolhido ANTES de medir: fechado, o Range mede 0×0
+        quietly(() => openAncestorCollapsibles(first.startContainer.parentElement ?? article!))
+        if (scroll) scrollRangeIntoView(first)
+      }
+    } else {
+      const group = markGroups[activeIdx]
+      const firstMark = group[0]
+      quietly(() => {
+        group.forEach((m) => m.classList.add("is-active"))
+        if (firstMark) openAncestorCollapsibles(firstMark)
+      })
+      if (firstMark && scroll) firstMark.scrollIntoView({ behavior: "smooth", block: "center" })
     }
     updateNavUi(true)
   }
 
-  function runNormSearch(): void {
-    clearMarks(article!)
-    matchGroups = []
-    activeIdx = -1
+  /** keepPosition: refaz a busca ficando no mesmo resultado (ou no último), sem rolar a tela. */
+  function runNormSearch(keepPosition = false): void {
+    const prevIdx = activeIdx
+    clearResults()
 
     const rawQuery = input!.value.trim()
     if (!rawQuery) {
@@ -421,17 +534,52 @@ function initNormFind(root: HTMLElement): void {
       return
     }
 
-    const blocks = collectArticleBlocks(article!)
+    // No caminho antigo as marcas picam os nós de texto: o cache não sobrevive entre buscas
+    if (!useHighlights) blocksCache = null
+    if (!blocksCache) blocksCache = collectArticleBlocks(article!)
+    const blocks = blocksCache
     const rawMatches = findPageMatches(blocks, rawQuery)
-    matchGroups = applyMarks(article!, blocks, rawMatches)
+    totalMatches = rawMatches.length
 
-    if (matchGroups.length > 0) setActiveMatch(0)
-    else updateNavUi(true)
+    if (useHighlights) {
+      rangeGroups = buildMatchRanges(blocks, rawMatches)
+      if (rangeGroups.length > 0) {
+        // add() um a um: sem spread, que estoura a pilha com dezenas de milhares de trechos
+        const all = new Highlight()
+        for (const group of rangeGroups) for (const r of group) all.add(r)
+        CSS.highlights.set(HL_ALL, all)
+      }
+    } else {
+      quietly(() => {
+        markGroups = applyMarks(article!, blocks, rawMatches)
+      })
+      blocksCache = null
+    }
+
+    if (groupCount() > 0) {
+      if (keepPosition && prevIdx >= 0) setActiveMatch(Math.min(prevIdx, groupCount() - 1), false)
+      else setActiveMatch(0)
+    } else updateNavUi(true)
+  }
+
+  let pendingKeepPosition = true
+  function scheduleSearch(keepPosition = false): void {
+    if (debounceTimer !== null) window.clearTimeout(debounceTimer)
+    // Digitação vence: se alguma tecla entrou na fila, o próximo resultado ativo volta ao 1º
+    pendingKeepPosition = (debounceTimer === null || pendingKeepPosition) && keepPosition
+    debounceTimer = window.setTimeout(
+      () => {
+        debounceTimer = null
+        runNormSearch(pendingKeepPosition)
+      },
+      bigText ? 220 : 120,
+    )
   }
 
   function openBar(prefill?: string): void {
     floating!.hidden = false
     triggerBtn?.setAttribute("aria-expanded", "true")
+    startObserving()
     if (prefill && prefill.trim()) {
       input!.value = prefill.trim()
       runNormSearch()
@@ -451,9 +599,9 @@ function initNormFind(root: HTMLElement): void {
     }
     floating!.hidden = true
     triggerBtn?.setAttribute("aria-expanded", "false")
-    clearMarks(article!)
-    matchGroups = []
-    activeIdx = -1
+    stopObserving()
+    clearResults()
+    blocksCache = null
     updateNavUi(false)
   }
 
@@ -463,11 +611,15 @@ function initNormFind(root: HTMLElement): void {
   }
 
   const onInput = () => {
-    if (debounceTimer !== null) window.clearTimeout(debounceTimer)
-    debounceTimer = window.setTimeout(() => {
+    // Campo esvaziado: apaga a pintura na hora (sem esperar o debounce nem reter nós da página)
+    if (!input.value.trim()) {
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer)
       debounceTimer = null
-      runNormSearch()
-    }, 120)
+      clearResults()
+      updateNavUi(false)
+      return
+    }
+    scheduleSearch()
   }
 
   const onInputKeydown = (e: KeyboardEvent) => {
@@ -485,17 +637,17 @@ function initNormFind(root: HTMLElement): void {
         runNormSearch()
         return
       }
-      if (matchGroups.length > 0) {
+      if (groupCount() > 0) {
         setActiveMatch(e.shiftKey ? activeIdx - 1 : activeIdx + 1)
       }
     }
   }
 
   const onPrevClick = () => {
-    if (matchGroups.length > 0) setActiveMatch(activeIdx - 1)
+    if (groupCount() > 0) setActiveMatch(activeIdx - 1)
   }
   const onNextClick = () => {
-    if (matchGroups.length > 0) setActiveMatch(activeIdx + 1)
+    if (groupCount() > 0) setActiveMatch(activeIdx + 1)
   }
   const onCloseClick = () => closeBar()
 
@@ -538,9 +690,10 @@ function initNormFind(root: HTMLElement): void {
     input.value = ""
     floating.hidden = true
     triggerBtn?.setAttribute("aria-expanded", "false")
-    clearMarks(article)
-    matchGroups = []
-    activeIdx = -1
+    stopObserving()
+    // Navegação SPA: nenhuma pintura pode segurar Ranges (e nós) da página que está saindo
+    clearResults()
+    blocksCache = null
     updateNavUi(false)
   })
 }

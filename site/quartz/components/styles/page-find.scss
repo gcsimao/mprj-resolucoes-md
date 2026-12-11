@@ -314,6 +314,22 @@ mark.mgp-find-mark {
   }
 }
 
+/* ---------- Destaque sem <mark> (CSS Custom Highlight API, PERF-002) ---------- */
+
+// Pintura dos resultados sem mexer no DOM (page-find.inline.ts: CSS.highlights "mgp-find").
+// ::highlight não aceita padding, borda nem sombra: o ativo se distingue pela cor E por um
+// sublinhado grosso na cor do texto (contraste ≈ 8:1 nos dois temas), não só pela cor.
+::highlight(mgp-find) {
+  background-color: var(--ds-find-bg);
+  color: var(--ds-search-mark-tx);
+}
+
+::highlight(mgp-find-active) {
+  background-color: var(--ds-find-active-bg);
+  color: var(--ds-find-active-tx);
+  text-decoration: underline 2px var(--ds-find-active-tx);
+}
+
 /* ---------- Responsividade (Mobile) ---------- */
 
 @media all and (max-width: 640px) {
@@ -353,5 +369,12 @@ mark.mgp-find-mark {
     color: inherit !important;
     box-shadow: none !important;
     padding: 0 !important;
+  }
+
+  ::highlight(mgp-find),
+  ::highlight(mgp-find-active) {
+    background-color: transparent;
+    color: inherit;
+    text-decoration: none;
   }
 }
