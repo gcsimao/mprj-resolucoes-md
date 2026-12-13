@@ -422,6 +422,35 @@ export default (() => {
                   />
                 </div>
 
+                <div class="ai-field">
+                  <label for="ai-max-tokens">Limite de tokens na resposta (opcional)</label>
+                  <div class="ai-key-row">
+                    <input
+                      id="ai-max-tokens"
+                      type="number"
+                      min="256"
+                      max="32768"
+                      step="256"
+                      inputMode="numeric"
+                      placeholder="Automático"
+                      autocomplete="off"
+                      aria-describedby="ai-max-tokens-hint"
+                    />
+                    <button
+                      type="button"
+                      id="ai-max-tokens-auto"
+                      class="ai-btn-secondary"
+                      title="O limite já está no automático"
+                      disabled
+                    >
+                      Automático
+                    </button>
+                  </div>
+                  <small id="ai-max-tokens-hint" class="ai-models-hint">
+                    Em branco = Automático (padrão de cada provedor).
+                  </small>
+                </div>
+
                 <label class="ai-checkbox-row" id="ai-strict-row">
                   <input type="checkbox" id="ai-strict-mode" />
                   <span>

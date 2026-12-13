@@ -4,7 +4,100 @@
 // Aba nova = <button role="tab" id="ai-settings-tab-NOME"> + <div role="tabpanel" id="ai-settings-panel-NOME">.
 // Botões do rodapé que só valem numa aba levam data-settings-tab="NOME".
 
+import {
+  MAX_TOKENS_STORAGE_KEY,
+  describeMaxTokensHint,
+  parseMaxTokensInput,
+} from "./ai-chat-limits"
+
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
+
+// ---------- Limite manual de tokens na resposta (aba API) ----------
+// Fica só no localStorage deste dispositivo (fora do user-data-store: não vai para a nuvem),
+// porque cada aparelho pode usar um provedor/endpoint diferente.
+
+type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">
+
+/** Limite manual salvo; null = Automático (padrão do provedor). */
+export function readCustomMaxTokens(store: KeyValueStore | null = safeLocalStorage()): number | null {
+  try {
+    return parseMaxTokensInput(store?.getItem(MAX_TOKENS_STORAGE_KEY) ?? "")
+  } catch {
+    return null
+  }
+}
+
+/** Grava o valor do campo (válido) ou apaga a chave (vazio = Automático). Devolve o que vale agora. */
+export function writeCustomMaxTokens(raw: string, store: KeyValueStore | null = safeLocalStorage()): number | null {
+  const value = parseMaxTokensInput(raw)
+  try {
+    if (value === null) store?.removeItem(MAX_TOKENS_STORAGE_KEY)
+    else store?.setItem(MAX_TOKENS_STORAGE_KEY, String(value))
+  } catch {
+    // armazenamento bloqueado: vale só nesta página
+  }
+  return value
+}
+
+function safeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+export interface MaxTokensField {
+  /** Reidrata o campo com o valor salvo e atualiza a nota (ao abrir a modal). */
+  refresh(): void
+}
+
+export function bindMaxTokensField(opts: {
+  input: HTMLInputElement | null
+  autoBtn: HTMLButtonElement | null
+  hint: HTMLElement | null
+  providerSel: HTMLSelectElement | null
+  on: OnFn
+}): MaxTokensField {
+  const { input, autoBtn, hint, providerSel, on } = opts
+
+  function syncUi(value: number | null) {
+    if (hint) hint.textContent = describeMaxTokensHint(providerSel?.value || "gemini", value)
+    if (autoBtn) {
+      autoBtn.disabled = value === null
+      autoBtn.title = value === null ? "O limite já está no automático" : "Voltar ao limite automático do provedor"
+    }
+  }
+
+  function refresh() {
+    const saved = readCustomMaxTokens()
+    if (input) input.value = saved === null ? "" : String(saved)
+    syncUi(saved)
+  }
+
+  on(input, "input", () => {
+    if (input) syncUi(writeCustomMaxTokens(input.value))
+  })
+  // Ao sair do campo, mostra o valor que de fato vale (arredondado e dentro da faixa)
+  on(input, "change", () => {
+    if (!input) return
+    const value = writeCustomMaxTokens(input.value)
+    input.value = value === null ? "" : String(value)
+    syncUi(value)
+  })
+  on(autoBtn, "click", () => {
+    writeCustomMaxTokens("")
+    if (input) {
+      input.value = ""
+      input.focus({ preventScroll: true })
+    }
+    syncUi(null)
+  })
+  on(providerSel, "change", () => syncUi(readCustomMaxTokens()))
+
+  refresh()
+  return { refresh }
+}
 
 // ---------- Modo estrito (somente acervo) × Consultora Jurídica ----------
 

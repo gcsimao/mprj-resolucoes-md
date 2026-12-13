@@ -1,4 +1,18 @@
-import { createSettingsModal, getEffectiveStrictMode } from "./ai-chat-settings"
+import { bindMaxTokensField, createSettingsModal, getEffectiveStrictMode, readCustomMaxTokens } from "./ai-chat-settings"
+import {
+  LlmHttpError,
+  autoAdjustNote,
+  computeAdjustedGroqParams,
+  contextBudgetFor,
+  defaultMaxTokens,
+  describeGroqRateLimit,
+  geminiThinkingBudget,
+  parseGroqRateLimitError,
+  resolveTokenLimits,
+  shrinkContextBudget,
+  type AutoAdjustKind,
+  type ContextBudget,
+} from "./ai-chat-limits"
 import { buildSystemPrompt, SECTION_NO_NORMS, SECTION_REF_TOPIC } from "./ai-chat-prompt"
 import {
   type RefHit,
@@ -140,6 +154,8 @@ interface ChatMessage {
   status?: "done" | "error" | "aborted"
   /** O provedor encerrou antes do fim: "length" = limite de tamanho; "safety" = filtro do provedor. */
   truncated?: "length" | "safety"
+  /** Groq: a nova tentativa automática após o 429 reduziu a resposta ("output"), o contexto ou ambos. */
+  autoAdjusted?: AutoAdjustKind
   /** Metadados do turno para feedback (nunca contém a chave de API). */
   meta?: TurnMeta
   /** Id único da resposta, usado pelo feedback para não duplicar entradas no registro. */
@@ -687,6 +703,7 @@ function sanitizeMessages(raw: any[]): ChatMessage[] {
   for (const m of clean) {
     if (m.role === "assistant" && !m.messageId) m.messageId = newMessageId()
     if ("truncated" in m && m.truncated !== "length" && m.truncated !== "safety") delete m.truncated
+    if ("autoAdjusted" in m && !["output", "context", "both"].includes(String(m.autoAdjusted))) delete m.autoAdjusted
     if ("quote" in m) {
       const quote = m.role === "user" ? cleanQuote(m.quote) : null
       if (quote) m.quote = quote
@@ -733,12 +750,10 @@ function extractCurrentPageArticleText(maxChars = 14000): string {
   return text
 }
 
-/** Teto de saída por provedor (folga para minutas longas). */
-const GEMINI_MAX_OUTPUT_TOKENS = 8192
-const OPENAI_MAX_OUTPUT_TOKENS = 4096
-/** Raciocínio interno do Gemini 2.5 Flash/Pro: teto equilibrado (o Flash-Lite já vem sem raciocínio). */
-const GEMINI_THINKING_BUDGET = 2048
-const GEMINI_THINKING_BUDGET_RE = /gemini-2\.5-(?:flash|pro)(?!-lite)/i
+/** Erro HTTP com status e detalhe do provedor (o 429 do Groq é lido pelo auto-ajuste). */
+function apiHttpError(status: number, bodyText: string): LlmHttpError {
+  return new LlmHttpError(mapApiError(status, bodyText), status, extractApiErrorMessage(bodyText))
+}
 
 function emptyAnswerMessage(who: string, reason: FinishReason | null): string {
   if (reason === "length") return `${who} usou todo o limite de tamanho antes de escrever a resposta. Tente de novo ou escolha outro modelo.`
@@ -754,6 +769,8 @@ async function callLlmApi(params: {
   systemPrompt: string
   messages: { role: "user" | "assistant"; content: string }[]
   maxTokens?: number
+  /** Gemini 2.5: orçamento de raciocínio já resolvido (null = sem thinkingConfig; ausente = calcula pelo teto). */
+  thinkingBudget?: number | null
   signal?: AbortSignal
   /** Motivo do fim informado pelo provedor (ex.: "length" quando bateu no limite de tamanho). */
   onFinish?: (reason: FinishReason) => void
@@ -770,10 +787,13 @@ async function callLlmApi(params: {
   const streaming = typeof onDelta === "function"
   // Folga ampla: minutas (ofícios, recomendações) passam fácil de 1.400 tokens. No Gemini o limite
   // inclui o "raciocínio" (thinking) dos modelos 2.5+, por isso vai mais alto que nos demais.
-  const maxTokens = params.maxTokens ?? (provider === "gemini" ? GEMINI_MAX_OUTPUT_TOKENS : OPENAI_MAX_OUTPUT_TOKENS)
+  // Groq gratuito: 900, dentro do limite de 1.000 tokens de saída por minuto (ai-chat-limits.ts).
+  const maxTokens = params.maxTokens ?? defaultMaxTokens(provider)
 
   if (provider === "gemini") {
     const modelId = normalizeGeminiModelId(model)
+    const thinkingBudget =
+      params.thinkingBudget !== undefined ? params.thinkingBudget : geminiThinkingBudget(modelId, maxTokens)
     // A chave segue só no cabeçalho x-goog-api-key, nunca na URL (nem no modo streaming)
     const action = streaming ? "streamGenerateContent?alt=sse" : "generateContent"
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:${action}`
@@ -794,15 +814,14 @@ async function callLlmApi(params: {
         generationConfig: {
           temperature: 0.2,
           maxOutputTokens: maxTokens,
-          // Gemini 2.5 Flash/Pro: teto para o raciocínio interno, que nunca pode devorar a resposta visível
-          ...(maxTokens >= 1024 && GEMINI_THINKING_BUDGET_RE.test(modelId)
-            ? { thinkingConfig: { thinkingBudget: GEMINI_THINKING_BUDGET } }
-            : {}),
+          // Gemini 2.5 Flash/Pro: teto para o raciocínio interno (no máximo metade do teto de saída),
+          // que nunca pode devorar a resposta visível
+          ...(thinkingBudget !== null ? { thinkingConfig: { thinkingBudget } } : {}),
         },
       }),
     })
     if (!resp.ok) {
-      throw new Error(mapApiError(resp.status, await resp.text()))
+      throw apiHttpError(resp.status, await resp.text())
     }
     if (streaming) {
       const text = await readLlmStream(resp, "gemini", onDelta!, onFinishWrapped)
@@ -839,7 +858,7 @@ async function callLlmApi(params: {
     }),
   })
   if (!resp.ok) {
-    throw new Error(mapApiError(resp.status, await resp.text()))
+    throw apiHttpError(resp.status, await resp.text())
   }
   if (streaming) {
     // Provedor custom sem SSE responde em JSON: readLlmStream lê a resposta inteira
@@ -1165,7 +1184,20 @@ function initAiChat() {
     : null
   // Navegação SPA: desliga o microfone e libera as faixas de áudio
   window.addCleanup(() => voice?.dispose())
+  // Limite manual de tokens na resposta (aba API); vazio = Automático
+  const maxTokensField = settingsBackdrop
+    ? trySetup("o limite de tokens", () =>
+        bindMaxTokensField({
+          input: document.getElementById("ai-max-tokens") as HTMLInputElement | null,
+          autoBtn: document.getElementById("ai-max-tokens-auto") as HTMLButtonElement | null,
+          hint: document.getElementById("ai-max-tokens-hint"),
+          providerSel,
+          on,
+        }),
+      )
+    : null
   function openSettings(trigger?: HTMLElement | null, tab?: string | null) {
+    maxTokensField?.refresh()
     settings?.open(trigger ?? null, tab ?? null)
   }
   if (settingsBackdrop) trySetup("a aba Conta e Dados", () => setupAccountSettings(settingsBackdrop, on))
@@ -1753,6 +1785,12 @@ function initAiChat() {
               : "A resposta atingiu o limite de tamanho do modelo: o texto acima ficou incompleto. Peça para continuar ou tente de novo."
           bubble.appendChild(note)
         }
+        if (msg.role === "assistant" && msg.autoAdjusted && !partialAborted) {
+          const note = document.createElement("p")
+          note.className = "ai-msg-partial-note"
+          note.textContent = autoAdjustNote(msg.autoAdjusted)
+          bubble.appendChild(note)
+        }
       }
       renderSources(msg, bubble)
       row.appendChild(bubble)
@@ -2324,6 +2362,9 @@ function initAiChat() {
       provider,
       Boolean(browserUserDataStore().get().preferences.aiStrictMode),
     ).strict
+    // Teto de saída (automático ou o da aba API) e perfil de contexto: enxuto no Groq gratuito
+    const limits = resolveTokenLimits(provider, model, readCustomMaxTokens())
+    const baseBudget = contextBudgetFor(limits.contextProfile)
 
     // Caminhos absolutos e estado da página capturados agora: a navegação SPA no meio do turno muda a pasta
     const turnBase = new URL(`${baseDir.replace(/\/+$/, "") || "."}/`, window.location.href).href.replace(/\/+$/, "")
@@ -2333,7 +2374,8 @@ function initAiChat() {
     const quoted = last.quote ?? null
     const quoteSlug = quoted ? normalizeSlug(quoted.slug) : ""
     const quoteIsThisPage = Boolean(quoted) && quoteSlug === normalizeSlug(currentSlug)
-    const pageTextAtStart = useCurrentPage || quoteIsThisPage ? extractCurrentPageArticleText(14000) : ""
+    const pageTextAtStart =
+      useCurrentPage || quoteIsThisPage ? extractCurrentPageArticleText(baseBudget.currentPage) : ""
 
     const abort = new AbortController()
     const signal = abort.signal
@@ -2410,7 +2452,7 @@ function initAiChat() {
       if (quotedItem) {
         quotedText = quoteIsThisPage
           ? pageTextAtStart
-          : (await fetchFullArticleText(turnBase, quotedItem.slug, 14000, signal)).text
+          : (await fetchFullArticleText(turnBase, quotedItem.slug, baseBudget.currentPage, signal)).text
         if (signal.aborted) throw makeAbortError()
       }
 
@@ -2528,14 +2570,11 @@ function initAiChat() {
         return
       }
 
-      const CURRENT_PAGE_MAX_CHARS = 14000
+      // Orçamentos em ai-chat-limits.ts: amplo (14.000 nas top 2 + 4.500 nas demais, teto 54.000)
+      // ou enxuto no Groq gratuito (~16.000 no total)
       // Com diploma citado na pergunta, as resoluções viram complemento (texto mais curto)
       const TOP_PRIMARY_FULL_COUNT = hasExplicitRefs || refTopicRole === "lead" ? 0 : 2
-      const TOP_PRIMARY_MAX_CHARS = 14000
       const MID_PRIMARY_FULL_COUNT = 5
-      const MID_PRIMARY_MAX_CHARS = 4500
-      const RELATED_EXCERTO_MAX_CHARS = 260
-      const MAX_TOTAL_CONTEXT_CHARS = 54000
 
       const topFullTargets = filteredPrimary.slice(0, MID_PRIMARY_FULL_COUNT)
       const fullTexts = await Promise.all(
@@ -2543,7 +2582,7 @@ function initAiChat() {
           fetchFullArticleText(
             turnBase,
             item.slug,
-            idxTarget < TOP_PRIMARY_FULL_COUNT ? TOP_PRIMARY_MAX_CHARS : MID_PRIMARY_MAX_CHARS,
+            idxTarget < TOP_PRIMARY_FULL_COUNT ? baseBudget.topPrimary : baseBudget.midPrimary,
             signal,
           ),
         ),
@@ -2551,8 +2590,8 @@ function initAiChat() {
       if (signal.aborted) throw makeAbortError()
 
       // Trechos da referencia-base/: artigo pedido, Título/Capítulo casado ou, na falta, sumário + início
-      const REF_FIRST_MAX_CHARS = 16000
-      const REF_OTHER_MAX_CHARS = 7000
+      const REF_FIRST_MAX_CHARS = baseBudget.refFirst
+      const REF_OTHER_MAX_CHARS = baseBudget.refOther
       const refBlockFor = async (ref: AiRefDiploma, articles: string[], heading: typeof refRequests[number]["heading"], maxChars: number) => {
         const url = resolveSiteUrl(turnBase, `${ref.slug}.html`)
         const name = refDisplayName(ref)
@@ -2618,7 +2657,7 @@ ${outline}`)
       if (signal.aborted) throw makeAbortError()
 
       // Apoio normativo sob demanda: sem diploma na pergunta, busca só os #art-X citados pelas resoluções do Top 5
-      const SUPPORT_ARTICLE_MAX_CHARS = 1800
+      const SUPPORT_ARTICLE_MAX_CHARS = baseBudget.supportArticle
       const supportCitations = hasExplicitRefs
         ? []
         : rankCitations(fullTexts.map((f) => f.citations), 3).filter((c) => refById.has(c.id))
@@ -2641,7 +2680,7 @@ ${outline}`)
       const supportLines = supportTexts.filter(Boolean)
 
       // Artigos achados pelo assunto (busca temática): texto vigente, focado nos incisos que casam
-      const REF_TOPIC_ARTICLE_MAX = refTopicRole === "lead" ? 4000 : 1800
+      const REF_TOPIC_ARTICLE_MAX = refTopicRole === "lead" ? baseBudget.refTopicLead : baseBudget.refTopicSupport
       const topicTerms = refTopicHits.length > 0 ? buildRefTerms(question, { prepared }) : []
       const refTopicTexts = await Promise.all(
         refTopicHits.map(async (h) => {
@@ -2663,174 +2702,191 @@ ${outline}`)
       const refTopicLines = refTopicTexts.filter(Boolean)
       if (refTopicLines.length === 0) refTopicRole = "none"
 
-      const contextBlocks: string[] = []
-      let totalContextChars = 0
-      const pushContextBlock = (block: string) => {
-        contextBlocks.push(block)
-        totalContextChars += block.length + 2
-      }
+      /** Monta o bloco de normas no orçamento `b`; `shrunk` = nova tentativa do Groq com contexto reduzido. */
+      const assembleContext = (b: ContextBudget, shrunk: boolean): string[] => {
+        const contextBlocks: string[] = []
+        let totalContextChars = 0
+        const CURRENT_PAGE_MAX_CHARS = b.currentPage
+        const RELATED_EXCERTO_MAX_CHARS = b.relatedExcerpt
+        const MAX_TOTAL_CONTEXT_CHARS = b.total
+        // Encolhido: os blocos da Legislação Estruturante (buscados no orçamento inicial) são recortados também
+        const fit = (text: string, max: number) =>
+          shrunk && text.length > max ? text.slice(0, max).trimEnd() + "… [texto truncado pelo limite de contexto]" : text
+        const explicitRefBlocks = explicitRefTexts.map((t, i) => fit(t, i === 0 ? b.refFirst : b.refOther))
+        const refTopicBlocks = refTopicLines.map((t) => fit(t, refTopicRole === "lead" ? b.refTopicLead : b.refTopicSupport))
+        const pushContextBlock = (block: string) => {
+          contextBlocks.push(block)
+          totalContextChars += block.length + 2
+        }
 
-      // 0. Recorte e critério da pesquisa: totais exatos e ordenação, para "qual a última" e "quantas existem"
-      const scopeLines: string[] = []
-      if (allowedSlugs) {
-        const normsInCut = idx.items.filter((it) => allowedSlugs.has(normalizeSlug(it.slug))).length
-        const refsInCut = referencias.length
-        scopeLines.push(`- Filtro do acervo ativo: ${scopeText}`)
-        scopeLines.push(
-          `- Total exato no recorte: ${normsInCut} ${normsInCut === 1 ? "norma" : "normas"}` +
-            (refsInCut ? ` + ${refsInCut} ${refsInCut === 1 ? "diploma" : "diplomas"} da Legislação Estruturante` : ""),
-        )
-      }
-      for (const c of search.criteria) scopeLines.push(`- Critério lido da pergunta: ${c}`)
-      if (search.mode === "chrono") {
-        const sentido = search.order === "desc" ? "da mais recente para a mais antiga" : "da mais antiga para a mais recente"
-        scopeLines.push(
-          `- Pergunta cronológica/panorâmica: ${search.eligibleTotal} ${search.eligibleTotal === 1 ? "norma atende" : "normas atendem"} aos critérios; ` +
-            `abaixo vão as ${filteredPrimary.length} primeiras, ordenadas por data de publicação (depois ano e número), ${sentido}.`,
-        )
-      } else if (search.mode === "scope") {
-        scopeLines.push(
-          `- A busca por palavras não achou o termo nas ementas/excertos; por isso seguem TODAS as ${search.eligibleTotal} normas elegíveis do recorte ` +
-            "(mais recentes primeiro): leia o texto de cada uma para dizer se alguma trata do assunto.",
-        )
-      }
-      if (quoted && quotedOutOfFilter) {
-        scopeLines.push(
-          `- Exceção ao filtro: a norma de origem do trecho citado (${quoted.normTitle}) está FORA do recorte e entrou no contexto por escolha expressa do usuário; as demais normas respeitam o filtro.`,
-        )
-      }
-      if (scopeLines.length > 0) pushContextBlock(`## RECORTE E CRITÉRIO DA PESQUISA\n${scopeLines.join("\n")}`)
-
-      // 0b. Trecho citado pelo usuário (barra de leitura): é o foco da pergunta
-      if (quoted) {
-        const originLink = quoted.articleId ? `${quoteSlug}.html#${quoted.articleId}` : `${quoteSlug}.html`
-        pushContextBlock(
-          `## TRECHO CITADO PELO USUÁRIO (FOCO DA PERGUNTA)\n` +
-            `- Norma de origem: [${quoteReference(quoted)}](${originLink})\n` +
-            `- Trecho selecionado pelo usuário: “${quoted.text}”`,
-        )
-      }
-
-      // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
-      if (quotedItem) {
-        pushContextBlock(
-          `## NORMA DE ORIGEM DO TRECHO CITADO (PRIORIDADE MÁXIMA)\n` +
-            `${buildNormMetadataLines(quotedItem)}\n` +
-            `- Texto integral da norma: ${quotedText.slice(0, CURRENT_PAGE_MAX_CHARS + 40) || quotedItem.excerto}`,
-        )
-      } else if (useCurrentPage) {
-        const liveText = pageTextAtStart.slice(0, CURRENT_PAGE_MAX_CHARS + 40)
-        if (currentItem) {
-          pushContextBlock(
-            `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
-              `${buildNormMetadataLines(currentItem)}\n` +
-              `- Texto integral da página aberta: ${liveText || currentItem.excerto}`,
-          )
-        } else if (liveText) {
-          pushContextBlock(
-            `## PÁGINA ATUALMENTE ABERTA NA TELA PELO USUÁRIO\n` +
-              `### ${currentTitle || currentSlug}\n` +
-              `- Link interno: [${currentTitle || currentSlug}](${currentSlug}.html)\n` +
-              `- Texto: ${liveText}`,
+        // 0. Recorte e critério da pesquisa: totais exatos e ordenação, para "qual a última" e "quantas existem"
+        const scopeLines: string[] = []
+        if (allowedSlugs) {
+          const normsInCut = idx.items.filter((it) => allowedSlugs.has(normalizeSlug(it.slug))).length
+          const refsInCut = referencias.length
+          scopeLines.push(`- Filtro do acervo ativo: ${scopeText}`)
+          scopeLines.push(
+            `- Total exato no recorte: ${normsInCut} ${normsInCut === 1 ? "norma" : "normas"}` +
+              (refsInCut ? ` + ${refsInCut} ${refsInCut === 1 ? "diploma" : "diplomas"} da Legislação Estruturante` : ""),
           )
         }
-      }
-
-      // 1b. Legislação de referência citada na pergunta (prioridade sobre as resoluções)
-      if (explicitRefTexts.length > 0) {
-        pushContextBlock(
-          "## LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA (texto oficial da referencia-base/ — use como base principal da resposta)\n\n" +
-            explicitRefTexts.join("\n\n"),
-        )
-        if (filteredPrimary.length > 0) {
-          pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
+        for (const c of search.criteria) scopeLines.push(`- Critério lido da pergunta: ${c}`)
+        if (search.mode === "chrono") {
+          const sentido = search.order === "desc" ? "da mais recente para a mais antiga" : "da mais antiga para a mais recente"
+          scopeLines.push(
+            `- Pergunta cronológica/panorâmica: ${search.eligibleTotal} ${search.eligibleTotal === 1 ? "norma atende" : "normas atendem"} aos critérios; ` +
+              `abaixo vão as ${filteredPrimary.length} primeiras, ordenadas por data de publicação (depois ano e número), ${sentido}.`,
+          )
+        } else if (search.mode === "scope") {
+          scopeLines.push(
+            `- A busca por palavras não achou o termo nas ementas/excertos; por isso seguem TODAS as ${search.eligibleTotal} normas elegíveis do recorte ` +
+              "(mais recentes primeiro): leia o texto de cada uma para dizer se alguma trata do assunto.",
+          )
         }
-      } else if (refTopicRole === "lead") {
-        pushContextBlock(
-          `## ${SECTION_REF_TOPIC} (artigos da referencia-base/ achados pelo assunto da pergunta — base principal quando pertinentes)\n\n` +
-            refTopicLines.join("\n\n"),
-        )
-        if (filteredPrimary.length > 0) {
-          pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
+        if (quoted && quotedOutOfFilter) {
+          scopeLines.push(
+            `- Exceção ao filtro: a norma de origem do trecho citado (${quoted.normTitle}) está FORA do recorte e entrou no contexto por escolha expressa do usuário; as demais normas respeitam o filtro.`,
+          )
         }
-      } else if (nothingFound) {
-        pushContextBlock(
-          `## ${SECTION_NO_NORMS}\n` +
-            `- A busca no acervo (resoluções do MPRJ/CNMP e Legislação Estruturante) não encontrou norma específica para esta pergunta` +
-            (allowedSlugs ? ` dentro do filtro do acervo ativo (${scopeText}).` : ".") +
-            " Responda com o conhecimento jurídico geral, conforme as regras.",
-        )
-      }
+        if (scopeLines.length > 0) pushContextBlock(`## RECORTE E CRITÉRIO DA PESQUISA\n${scopeLines.join("\n")}`)
 
-      // 2. Injeta as normas recuperadas pela busca (orçamento escalonado com teto global seguro)
-      const topicSupportLines = refTopicRole === "support" ? refTopicLines : []
-      const supportChars = [...supportLines, ...topicSupportLines].reduce((n, l) => n + l.length + 1, 0)
-      const relatedReserve = (allRelated.length > 0 ? 3500 : 0) + (supportChars ? Math.min(supportChars + 120, 6000) : 0)
-      for (let i = 0; i < filteredPrimary.length; i++) {
-        const item = filteredPrimary[i]
-        const metaHeader = buildNormMetadataLines(item)
-        const budgetCeiling =
-          i < TOP_PRIMARY_FULL_COUNT ? MAX_TOTAL_CONTEXT_CHARS - 2000 : MAX_TOTAL_CONTEXT_CHARS - relatedReserve
-        const availableForBody = budgetCeiling - totalContextChars - metaHeader.length - 16
+        // 0b. Trecho citado pelo usuário (barra de leitura): é o foco da pergunta
+        if (quoted) {
+          const originLink = quoted.articleId ? `${quoteSlug}.html#${quoted.articleId}` : `${quoteSlug}.html`
+          pushContextBlock(
+            `## TRECHO CITADO PELO USUÁRIO (FOCO DA PERGUNTA)\n` +
+              `- Norma de origem: [${quoteReference(quoted)}](${originLink})\n` +
+              `- Trecho selecionado pelo usuário: “${quoted.text}”`,
+          )
+        }
 
-        if (availableForBody <= 0) {
-          if (totalContextChars + metaHeader.length < budgetCeiling) {
-            pushContextBlock(metaHeader)
+        // 1. Injeta a norma aberta na tela com prioridade máxima (lida direto do DOM atual)
+        if (quotedItem) {
+          pushContextBlock(
+            `## NORMA DE ORIGEM DO TRECHO CITADO (PRIORIDADE MÁXIMA)\n` +
+              `${buildNormMetadataLines(quotedItem)}\n` +
+              `- Texto integral da norma: ${quotedText.slice(0, CURRENT_PAGE_MAX_CHARS + 40) || quotedItem.excerto}`,
+          )
+        } else if (useCurrentPage) {
+          const liveText = pageTextAtStart.slice(0, CURRENT_PAGE_MAX_CHARS + 40)
+          if (currentItem) {
+            pushContextBlock(
+              `## NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO (PRIORIDADE MÁXIMA)\n` +
+                `${buildNormMetadataLines(currentItem)}\n` +
+                `- Texto integral da página aberta: ${liveText || currentItem.excerto}`,
+            )
+          } else if (liveText) {
+            pushContextBlock(
+              `## PÁGINA ATUALMENTE ABERTA NA TELA PELO USUÁRIO\n` +
+                `### ${currentTitle || currentSlug}\n` +
+                `- Link interno: [${currentTitle || currentSlug}](${currentSlug}.html)\n` +
+                `- Texto: ${liveText}`,
+            )
           }
-          continue
         }
 
-        let bodyTxt = i < fullTexts.length && fullTexts[i].text ? fullTexts[i].text : item.excerto
-        if (bodyTxt.length > availableForBody) {
-          bodyTxt = bodyTxt.slice(0, availableForBody).trimEnd() + "… [texto truncado pelo limite de contexto]"
-        }
-        pushContextBlock(`${metaHeader}\n- Texto: ${bodyTxt}`)
-      }
-
-      // 2b. Apoio normativo: artigos de leis/CF citados pelas resoluções recuperadas
-      if (supportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
-        pushContextBlock(
-          "\n## Dispositivos legais citados pelas resoluções acima (apoio normativo da referencia-base/):",
-        )
-        for (const line of supportLines) {
-          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
-          pushContextBlock(line)
-        }
-      }
-
-      // 2c. Apoio normativo pelo assunto (busca temática), quando as resoluções já responderam bem
-      if (topicSupportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
-        pushContextBlock(`\n## ${SECTION_REF_TOPIC} (apoio normativo complementar da referencia-base/):`)
-        for (const line of topicSupportLines) {
-          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
-          pushContextBlock(line)
-        }
-      }
-
-      // 3. Injeta normas relacionadas (metadados completos + ementa + excerto curto quando couber)
-      if (allRelated.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 300) {
-        pushContextBlock("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
-        for (const rel of allRelated) {
-          const originLabel = getActOriginLabel(rel)
-          const pubDateBr = formatPublicationDateBr(rel.data_publicacao)
-          const pubPart = pubDateBr ? ` | Publicação: ${pubDateBr}` : ""
-          const relations = formatNormRelations(rel)
-          const relPart = relations ? ` | ${relations}` : ""
-          const baseLine = `- [${originLabel}] [${rel.titulo}](${rel.slug}.html) — Status: ${rel.status}${pubPart}${relPart} — Ementa: ${rel.ementa}`
-          let line = baseLine
-          if (
-            rel.excerto &&
-            totalContextChars + baseLine.length + RELATED_EXCERTO_MAX_CHARS + 20 < MAX_TOTAL_CONTEXT_CHARS
-          ) {
-            const shortExcerpt =
-              rel.excerto.length > RELATED_EXCERTO_MAX_CHARS
-                ? rel.excerto.slice(0, RELATED_EXCERTO_MAX_CHARS).trimEnd() + "…"
-                : rel.excerto
-            line = `${baseLine} — Excerto: ${shortExcerpt}`
+        // 1b. Legislação de referência citada na pergunta (prioridade sobre as resoluções)
+        if (explicitRefBlocks.length > 0) {
+          pushContextBlock(
+            "## LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA (texto oficial da referencia-base/ — use como base principal da resposta)\n\n" +
+              explicitRefBlocks.join("\n\n"),
+          )
+          if (filteredPrimary.length > 0) {
+            pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
           }
-          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS) break
-          pushContextBlock(line)
+        } else if (refTopicRole === "lead") {
+          pushContextBlock(
+            `## ${SECTION_REF_TOPIC} (artigos da referencia-base/ achados pelo assunto da pergunta — base principal quando pertinentes)\n\n` +
+              refTopicBlocks.join("\n\n"),
+          )
+          if (filteredPrimary.length > 0) {
+            pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
+          }
+        } else if (nothingFound) {
+          pushContextBlock(
+            `## ${SECTION_NO_NORMS}\n` +
+              `- A busca no acervo (resoluções do MPRJ/CNMP e Legislação Estruturante) não encontrou norma específica para esta pergunta` +
+              (allowedSlugs ? ` dentro do filtro do acervo ativo (${scopeText}).` : ".") +
+              " Responda com o conhecimento jurídico geral, conforme as regras.",
+          )
         }
+
+        // 2. Injeta as normas recuperadas pela busca (orçamento escalonado com teto global seguro)
+        const topicSupportLines = refTopicRole === "support" ? refTopicBlocks : []
+        const supportChars = [...supportLines, ...topicSupportLines].reduce((n, l) => n + l.length + 1, 0)
+        const relatedReserve =
+          (allRelated.length > 0 ? b.relatedReserve : 0) + (supportChars ? Math.min(supportChars + 120, b.supportReserveCap) : 0)
+        for (let i = 0; i < filteredPrimary.length; i++) {
+          const item = filteredPrimary[i]
+          const metaHeader = buildNormMetadataLines(item)
+          const budgetCeiling =
+            i < TOP_PRIMARY_FULL_COUNT
+              ? MAX_TOTAL_CONTEXT_CHARS - Math.min(2000, Math.floor(MAX_TOTAL_CONTEXT_CHARS * 0.15))
+              : MAX_TOTAL_CONTEXT_CHARS - relatedReserve
+          let availableForBody = budgetCeiling - totalContextChars - metaHeader.length - 16
+          // Orçamento encolhido: a norma nº 1 da busca nunca some (fica ao menos um trecho curto)
+          if (shrunk && i === 0) availableForBody = Math.max(availableForBody, 600)
+
+          if (availableForBody <= 0) {
+            if (totalContextChars + metaHeader.length < budgetCeiling) {
+              pushContextBlock(metaHeader)
+            }
+            continue
+          }
+
+          let bodyTxt = i < fullTexts.length && fullTexts[i].text ? fullTexts[i].text : item.excerto
+          if (bodyTxt.length > availableForBody) {
+            bodyTxt = bodyTxt.slice(0, availableForBody).trimEnd() + "… [texto truncado pelo limite de contexto]"
+          }
+          pushContextBlock(`${metaHeader}\n- Texto: ${bodyTxt}`)
+        }
+
+        // 2b. Apoio normativo: artigos de leis/CF citados pelas resoluções recuperadas
+        if (supportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
+          pushContextBlock(
+            "\n## Dispositivos legais citados pelas resoluções acima (apoio normativo da referencia-base/):",
+          )
+          for (const line of supportLines) {
+            if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
+            pushContextBlock(line)
+          }
+        }
+
+        // 2c. Apoio normativo pelo assunto (busca temática), quando as resoluções já responderam bem
+        if (topicSupportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
+          pushContextBlock(`\n## ${SECTION_REF_TOPIC} (apoio normativo complementar da referencia-base/):`)
+          for (const line of topicSupportLines) {
+            if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
+            pushContextBlock(line)
+          }
+        }
+
+        // 3. Injeta normas relacionadas (metadados completos + ementa + excerto curto quando couber)
+        if (allRelated.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 300) {
+          pushContextBlock("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
+          for (const rel of allRelated) {
+            const originLabel = getActOriginLabel(rel)
+            const pubDateBr = formatPublicationDateBr(rel.data_publicacao)
+            const pubPart = pubDateBr ? ` | Publicação: ${pubDateBr}` : ""
+            const relations = formatNormRelations(rel)
+            const relPart = relations ? ` | ${relations}` : ""
+            const baseLine = `- [${originLabel}] [${rel.titulo}](${rel.slug}.html) — Status: ${rel.status}${pubPart}${relPart} — Ementa: ${rel.ementa}`
+            let line = baseLine
+            if (
+              rel.excerto &&
+              totalContextChars + baseLine.length + RELATED_EXCERTO_MAX_CHARS + 20 < MAX_TOTAL_CONTEXT_CHARS
+            ) {
+              const shortExcerpt =
+                rel.excerto.length > RELATED_EXCERTO_MAX_CHARS
+                  ? rel.excerto.slice(0, RELATED_EXCERTO_MAX_CHARS).trimEnd() + "…"
+                  : rel.excerto
+              line = `${baseLine} — Excerto: ${shortExcerpt}`
+            }
+            if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS) break
+            pushContextBlock(line)
+          }
+        }
+        return contextBlocks
       }
 
       const systemPrompt = buildSystemPrompt({
@@ -2844,16 +2900,17 @@ ${outline}`)
         noNormsFound: nothingFound,
       })
 
-      const augmentedMessages = [
-        ...cleanTurnsForContext(msgs),
-        {
-          role: "user" as const,
-          content:
-            `Pergunta do usuário:\n${question}` +
-            (quoted ? `\n\nTrecho citado pelo usuário (${quoteReference(quoted)}):\n“${quoted.text}”` : "") +
-            `\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n${contextBlocks.join("\n\n")}`,
-        },
+      const priorTurns = cleanTurnsForContext(msgs)
+      const questionPart =
+        `Pergunta do usuário:\n${question}` +
+        (quoted ? `\n\nTrecho citado pelo usuário (${quoteReference(quoted)}):\n“${quoted.text}”` : "") +
+        `\n\n---\nNORMAS RECUPERADAS DO ACERVO:\n\n`
+      const buildMessages = (contextText: string) => [
+        ...priorTurns,
+        { role: "user" as const, content: questionPart + contextText },
       ]
+      let budget = baseBudget
+      let contextText = assembleContext(budget, false).join("\n\n")
 
       // Fontes calculadas antes da resposta: uma resposta interrompida no meio também as mostra
       const sourcesRaw = [
@@ -2885,29 +2942,60 @@ ${outline}`)
 
       // Streaming: cada trecho atualiza o texto do turno (módulo) e a bolha da página montada agora
       let truncated: ChatMessage["truncated"]
-      const answer = await callLlmApi({
-        onFinish: (reason) => {
-          truncated = reason === "length" || reason === "safety" ? reason : undefined
-        },
-        provider,
-        apiKey,
-        model,
-        baseUrl,
-        systemPrompt,
-        messages: augmentedMessages,
-        signal,
-        onDelta: (text) => {
-          if (activeTurn.chatId !== chat.id || signal.aborted) return
-          activeTurn.partialText = text
-          mountedUi?.streamUpdate()
-        },
-      })
+      let maxTokens = limits.maxTokens
+      let autoAdjusted: AutoAdjustKind | undefined
+      let answer = ""
+      // Groq: um 429 de tamanho (OTPM/TPM) ganha 1 única nova tentativa com teto/contexto reduzido
+      for (let attempt = 0; ; attempt++) {
+        try {
+          answer = await callLlmApi({
+            onFinish: (reason) => {
+              truncated = reason === "length" || reason === "safety" ? reason : undefined
+            },
+            provider,
+            apiKey,
+            model,
+            baseUrl,
+            systemPrompt,
+            messages: buildMessages(contextText),
+            maxTokens,
+            thinkingBudget: limits.thinkingBudget,
+            signal,
+            onDelta: (text) => {
+              if (activeTurn.chatId !== chat.id || signal.aborted) return
+              activeTurn.partialText = text
+              mountedUi?.streamUpdate()
+            },
+          })
+          break
+        } catch (err) {
+          if (signal.aborted || provider !== "groq" || !(err instanceof LlmHttpError) || err.status !== 429) throw err
+          const info = parseGroqRateLimitError(err.detail)
+          if (!info) throw err
+          const fixedChars =
+            systemPrompt.length + questionPart.length + priorTurns.reduce((n, m) => n + m.content.length, 0)
+          const adj =
+            attempt === 0
+              ? computeAdjustedGroqParams({ info, maxTokens, contextChars: contextText.length, fixedChars })
+              : null
+          if (!adj) throw new Error(describeGroqRateLimit(info))
+          console.debug("[Assistente IA] Groq 429: nova tentativa com limites reduzidos", info, adj)
+          maxTokens = adj.maxTokens
+          if (adj.contextChars !== null) {
+            budget = shrinkContextBudget(budget, adj.contextChars)
+            contextText = assembleContext(budget, true).join("\n\n")
+          }
+          autoAdjusted = adj.kind
+          activeTurn.partialText = ""
+        }
+      }
 
       finish({
         role: "assistant",
         content: fixRefLinksInMarkdown(answer, idx.referencias ?? []),
         ...turnExtras,
         ...(truncated ? { truncated } : {}),
+        ...(autoAdjusted ? { autoAdjusted } : {}),
         status: "done",
         meta,
       })
