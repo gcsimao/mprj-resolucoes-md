@@ -81,6 +81,8 @@ export function cleanFolderName(raw: unknown): string {
 
 export interface UserPreferences {
   theme?: UserTheme
+  /** Assistente IA: true = Modo estrito (somente acervo); ausente/false = Consultora Jurídica */
+  aiStrictMode?: boolean
 }
 
 export interface UserData {
@@ -298,6 +300,8 @@ export function sanitizeUserData(raw: unknown): UserData | null {
   if (isPlainObject(raw.preferences)) {
     const theme = raw.preferences.theme
     if (theme === "light" || theme === "dark") data.preferences.theme = theme
+    const strict = raw.preferences.aiStrictMode
+    if (typeof strict === "boolean") data.preferences.aiStrictMode = strict
   }
   for (const field of LIST_FIELDS) data[field] = cleanList(raw[field], field)
   return data

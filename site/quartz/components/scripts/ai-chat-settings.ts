@@ -6,6 +6,27 @@
 
 type OnFn = (el: EventTarget | null, evt: string, fn: EventListenerOrEventListenerObject) => void
 
+// ---------- Modo estrito (somente acervo) × Consultora Jurídica ----------
+
+/**
+ * Motores embarcados no navegador (próxima etapa: WebLLM, Gemini Nano do Chrome). Modelos pequenos
+ * inventam com facilidade, então neles o modo estrito é obrigatório e a caixa fica travada marcada.
+ */
+export const LOCAL_ENGINE_PROVIDERS: ReadonlySet<string> = new Set(["webllm", "gemini-nano"])
+
+export interface StrictModeState {
+  /** true = responder só com base no acervo recuperado */
+  strict: boolean
+  /** true = o provedor impõe o modo (caixa desabilitada e marcada) */
+  locked: boolean
+}
+
+/** Política central do modo: o prompt e a interface só leem daqui. */
+export function getEffectiveStrictMode(provider: string, userStrictPref: boolean): StrictModeState {
+  if (LOCAL_ENGINE_PROVIDERS.has(provider)) return { strict: true, locked: true }
+  return { strict: Boolean(userStrictPref), locked: false }
+}
+
 export interface SettingsModal {
   /** `tab` = nome da aba a mostrar ("api", "conta"); sem ele abre na primeira. */
   open(trigger?: HTMLElement | null, tab?: string | null): void

@@ -473,6 +473,7 @@ export function searchIndex(
       order: sq.order,
       eligibleTotal: eligible.length,
       criteria: describeCriteria(sq),
+      topScore: STRONG_MATCH_SCORE,
     }
   }
 
@@ -563,6 +564,7 @@ export function searchIndex(
         order: "desc",
         eligibleTotal: eligible.length,
         criteria: describeCriteria(sq),
+        topScore: STRONG_MATCH_SCORE,
       }
     }
   }
@@ -576,6 +578,7 @@ export function searchIndex(
     order: sq.order,
     eligibleTotal: null,
     criteria: [],
+    topScore: scored[0]?.score ?? 0,
   }
 }
 
@@ -640,10 +643,14 @@ export interface SearchResult {
   eligibleTotal: number | null
   /** Critérios lidos da pergunta (situação, acervo, ano), em texto. */
   criteria: string[]
+  /** Pontuação da 1ª norma na busca por palavras (modos chrono/scope: STRONG_MATCH_SCORE). */
+  topScore: number
 }
 
 /** Teto do Caso B: recortes maiores que isso não vão inteiros ao modelo. */
 export const SMALL_SCOPE_MAX = 10
+/** topScore dos modos chrono/scope: não são buscas por palavras, então nunca contam como resultado fraco. */
+export const STRONG_MATCH_SCORE = 1000
 
 const CHRONO_DESC_WORDS = new Set([
   "ultima", "ultimas", "ultimo", "ultimos", "recente", "recentes", "nova", "novas", "novo", "novos",

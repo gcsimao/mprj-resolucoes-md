@@ -3,6 +3,7 @@ import assert from "node:assert"
 import {
   StreamApiError,
   createSseParser,
+  extractFinishReason,
   extractFullText,
   readLlmStream,
   type StreamResponseLike,
@@ -135,5 +136,45 @@ describe("fallback sem streaming", () => {
 
   test("resposta vazia devolve texto vazio (quem chama decide a mensagem de erro)", async () => {
     assert.strictEqual(await readLlmStream(fakeResponse([]), "openai", () => {}), "")
+  })
+})
+
+describe("motivo do fim da resposta (corte por limite não pode ficar silencioso)", () => {
+  test("Gemini MAX_TOKENS no último evento vira 'length'", async () => {
+    const last = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "esse" }] }, finishReason: "MAX_TOKENS" }] })}\r\n\r\n`
+    let reason: string | null = null
+    const text = await readLlmStream(fakeResponse(byteChunks(geminiEvent("Na prática, ") + last, 9)), "gemini", () => {}, (r) => (reason = r))
+    assert.strictEqual(text, "Na prática, esse")
+    assert.strictEqual(reason, "length")
+  })
+  test("OpenAI/Groq finish_reason length vira 'length'; stop vira 'stop'", async () => {
+    const cut = openaiEvent("Ofício nº") + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\ndata: [DONE]\n\n`
+    let reason: string | null = null
+    await readLlmStream(fakeResponse([cut]), "openai", () => {}, (r) => (reason = r))
+    assert.strictEqual(reason, "length")
+    const ok = openaiEvent("Fim.") + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`
+    await readLlmStream(fakeResponse([ok]), "openai", () => {}, (r) => (reason = r))
+    assert.strictEqual(reason, "stop")
+  })
+  test("filtro do provedor (SAFETY/RECITATION/content_filter) vira 'safety'", () => {
+    assert.strictEqual(extractFinishReason("gemini", { candidates: [{ finishReason: "RECITATION" }] }), "safety")
+    assert.strictEqual(extractFinishReason("gemini", { candidates: [{ finishReason: "SAFETY" }] }), "safety")
+    assert.strictEqual(extractFinishReason("openai", { choices: [{ finish_reason: "content_filter" }] }), "safety")
+    assert.strictEqual(extractFinishReason("openai", { choices: [{ delta: { content: "x" } }] }), null)
+  })
+  test("resposta em JSON (sem SSE), inclusive lista de pedaços do Gemini, também informa o motivo", async () => {
+    const body = JSON.stringify([
+      { candidates: [{ content: { parts: [{ text: "a" }] } }] },
+      { candidates: [{ content: { parts: [{ text: "b" }] }, finishReason: "MAX_TOKENS" }] },
+    ])
+    let reason: string | null = null
+    const text = await readLlmStream(fakeResponse([body], "application/json"), "gemini", () => {}, (r) => (reason = r))
+    assert.strictEqual(text, "ab")
+    assert.strictEqual(reason, "length")
+  })
+  test("sem motivo informado, onFinish não é chamado", async () => {
+    let called = false
+    await readLlmStream(fakeResponse([openaiEvent("x") + "data: [DONE]\n\n"]), "openai", () => {}, () => (called = true))
+    assert.strictEqual(called, false)
   })
 })

@@ -157,7 +157,17 @@ export default (() => {
               <input type="checkbox" id="ai-include-revoked" />
               <span>Incluir revogadas e de eficácia exaurida</span>
             </label>
-            <span id="ai-index-status" class="ai-index-status"></span>
+            <span class="ai-toolbar-status">
+              <span
+                id="ai-strict-badge"
+                class="ai-context-badge ai-context-badge--muted"
+                title="Modo estrito ligado: a IA responde só com base nas normas do acervo (mude em Configurações)"
+                hidden
+              >
+                Modo estrito
+              </span>
+              <span id="ai-index-status" class="ai-index-status"></span>
+            </span>
           </div>
 
           <div id="ai-filter-scope" class="ai-filter-scope" hidden>
@@ -411,6 +421,15 @@ export default (() => {
                     hidden
                   />
                 </div>
+
+                <label class="ai-checkbox-row" id="ai-strict-row">
+                  <input type="checkbox" id="ai-strict-mode" />
+                  <span>
+                    <strong>Modo estrito (somente acervo)</strong> — a IA responde só com base nas normas recuperadas
+                    da wiki. Desmarcado (padrão), ela atua como consultora jurídica: prioriza e cita o acervo, mas
+                    também redige minutas e modelos (ofícios, recomendações, despachos) e usa o direito em geral.
+                  </span>
+                </label>
 
                 <label class="ai-checkbox-row">
                   <input type="checkbox" id="ai-remember-key" />

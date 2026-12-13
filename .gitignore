@@ -24,5 +24,6 @@ site/node_modules/
 site/public/
 site/content/
 site/quartz/static/ai-index.json
+site/quartz/static/ai-ref-index.json
 **/.quartz-cache/
 *.tsbuildinfo

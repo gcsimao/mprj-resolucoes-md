@@ -2,6 +2,7 @@
 // O ai-index.json traz só metadados + sumário estrutural de cada diploma; o texto vem sob demanda do HTML
 // da própria wiki, recortado por artigo (#art-X) ou pelo Título/Capítulo/Seção que casou com a pergunta.
 // Funções puras (sem DOM) para poderem ser testadas em Node.
+import { buildIdf, scoreArticle, stemCount, tokenCounts, type ArticleTokens, type RefTerm } from "./ai-chat-ref-search"
 
 /** [nível do heading (2–4), título, 1º artigo, último artigo] */
 export type RefOutlineEntry = [number, string, string, string]
@@ -35,10 +36,15 @@ export interface RefCitation {
   anchor: string
 }
 
-interface RefBlock {
+export interface RefBlock {
+  /** Texto vigente (sem os trechos tachados = revogados) */
   text: string
+  /** Texto com os trechos tachados (pedido explícito de um artigo mostra a redação completa da página) */
+  raw: string
   anchors: string[]
   heading: boolean
+  /** Nível do heading (2–6); 0 para parágrafos */
+  level: number
 }
 
 function norm(str: string): string {
@@ -274,6 +280,9 @@ const stripTags = (s: string) =>
     .replace(/\s+/g, " ")
     .trim()
 
+// Trechos tachados da página (Modo Leitura Limpa: texto revogado vira <del>/<s>/line-through)
+const STRUCK_RE = /<(del|s|strike)\b[^>]*>[\s\S]*?<\/\1>|<span\b[^>]*line-through[^>]*>[^<]*<\/span>/gi
+
 /** Quebra o <article> da página do diploma em blocos (parágrafos e headings) com as âncoras de artigo. */
 export function parseRefHtml(html: string): RefBlock[] {
   const start = html.indexOf("<article")
@@ -284,10 +293,13 @@ export function parseRefHtml(html: string): RefBlock[] {
   let m: RegExpExecArray | null
   while ((m = re.exec(body)) !== null) {
     const inner = m[2]
-    const text = stripTags(inner)
+    const raw = stripTags(inner)
+    const text = STRUCK_RE.test(inner) ? stripTags(inner.replace(STRUCK_RE, " ")) : raw
+    STRUCK_RE.lastIndex = 0
     const anchors = [...inner.matchAll(/id="((?:adct-)?art-\d+(?:-[a-z])?)"/g)].map((a) => a[1])
-    if (!text && anchors.length === 0) continue
-    blocks.push({ text, anchors, heading: /^h/i.test(m[1]) })
+    if (!raw && anchors.length === 0) continue
+    const heading = /^h/i.test(m[1])
+    blocks.push({ text, raw, anchors, heading, level: heading ? parseInt(m[1].slice(1), 10) : 0 })
   }
   return blocks
 }
@@ -298,18 +310,26 @@ function truncate(text: string, maxChars: number): string {
 }
 
 /** Texto de um artigo (caput, incisos e parágrafos) até o próximo artigo ou heading. */
-export function extractArticle(blocks: RefBlock[], anchor: string, maxChars: number): string {
+export function extractArticle(
+  blocks: RefBlock[],
+  anchor: string,
+  maxChars: number,
+  opts: { vigenteOnly?: boolean } = {},
+): string {
   const i = blocks.findIndex((b) => b.anchors.includes(anchor))
   if (i < 0) return ""
-  const parts = [blocks[i].text]
+  const pick = (b: RefBlock) => (opts.vigenteOnly ? b.text : b.raw)
+  const parts = [pick(blocks[i])]
   let len = parts[0].length
   for (let j = i + 1; j < blocks.length && len < maxChars; j++) {
     const b = blocks[j]
     if (b.heading || b.anchors.some((a) => a !== anchor)) break
-    parts.push(b.text)
-    len += b.text.length + 1
+    const t = pick(b)
+    if (!t) continue
+    parts.push(t)
+    len += t.length + 1
   }
-  return truncate(parts.join("\n"), maxChars)
+  return truncate(parts.filter(Boolean).join("\n"), maxChars)
 }
 
 /** Texto corrido a partir de um artigo (ex.: início do Título II), com os headings no caminho, até o orçamento. */
@@ -322,11 +342,182 @@ export function extractFrom(blocks: RefBlock[], anchor: string | null, maxChars:
   const parts: string[] = []
   let len = 0
   for (let j = s; j < blocks.length && len < maxChars; j++) {
+    if (!blocks[j].text) continue // parágrafo inteiramente revogado (tachado)
     const t = blocks[j].heading ? `\n${blocks[j].text}` : blocks[j].text
     parts.push(t)
     len += t.length + 1
   }
   return truncate(parts.join("\n").trim(), maxChars)
+}
+
+export interface RefArticle {
+  anchor: string
+  /** Caminho de headings acima do artigo ("Título I — … > Capítulo IV — …") */
+  sec: string
+  /** Texto vigente do artigo (caput, incisos e parágrafos) */
+  text: string
+  /** Posição do artigo na página (ordem do texto) */
+  pos: number
+}
+
+/** Fatia a página em artigos (âncoras `art-…`), com o heading pai e só o texto vigente. */
+export function splitArticles(blocks: RefBlock[]): RefArticle[] {
+  const heads: string[] = []
+  const out: RefArticle[] = []
+  let cur: RefArticle | null = null
+  for (const b of blocks) {
+    if (b.heading) {
+      heads.length = Math.max(0, Math.min(heads.length, b.level - 2))
+      heads[b.level - 2] = b.text
+      cur = null // heading encerra o artigo anterior
+      continue
+    }
+    const anchor = b.anchors[0]
+    if (anchor && (!cur || anchor !== cur.anchor)) {
+      cur = { anchor, sec: heads.filter(Boolean).join(" > "), text: b.text, pos: out.length }
+      out.push(cur)
+      continue
+    }
+    if (cur && b.text) cur.text = cur.text ? `${cur.text}\n${b.text}` : b.text
+  }
+  return out.filter((a) => a.text.trim().length > 15)
+}
+
+export interface RankedArticle extends RefArticle {
+  score: number
+  coverage: number
+}
+
+/**
+ * Artigos da página mais pertinentes aos termos da pergunta (fim do corte cego a partir do Art. 1º).
+ * Se a pergunta casou com um Título/Capítulo do sumário, os artigos dentro dele ganham bônus.
+ */
+export function rankArticles(
+  blocks: RefBlock[],
+  terms: RefTerm[],
+  heading: RefOutlineEntry | null = null,
+): RankedArticle[] {
+  const arts = splitArticles(blocks)
+  if (arts.length === 0 || !terms.some((t) => t.literal)) return []
+  const docs: ArticleTokens[] = arts.map((a) => ({ counts: tokenCounts(a.text), sec: tokenCounts(a.sec) }))
+  const idf = buildIdf(docs, terms)
+  let inRange: (pos: number) => boolean = () => false
+  if (heading) {
+    const first = arts.findIndex((a) => a.anchor === heading[2])
+    const last = arts.findIndex((a) => a.anchor === heading[3])
+    if (first >= 0) inRange = (pos) => pos >= first && pos <= (last >= first ? last : first)
+  }
+  const ranked: RankedArticle[] = []
+  arts.forEach((a, i) => {
+    let { score, coverage } = scoreArticle(docs[i], terms, idf)
+    if (score <= 0) return
+    if (inRange(a.pos)) score *= 1.6
+    ranked.push({ ...a, score, coverage })
+  })
+  ranked.sort((x, y) => y.score - x.score || x.pos - y.pos)
+  const top = ranked[0]?.score ?? 0
+  return ranked.filter((r) => r.score >= top * 0.25)
+}
+
+/**
+ * Artigo longo (CF art. 5º, LC 106 art. 35): mantém o caput e os incisos/parágrafos que têm as palavras da
+ * pergunta, marcando com "[…]" o que ficou de fora; só então corta pelo orçamento.
+ */
+export function focusText(text: string, terms: RefTerm[], maxChars: number): string {
+  if (text.length <= maxChars) return text
+  return truncate(keepMatchingParts(text, terms), maxChars)
+}
+
+function keepMatchingParts(text: string, terms: RefTerm[]): string {
+  const parts = text.split("\n")
+  const counts = parts.map((part) => tokenCounts(part))
+  // Palavra presente em quase todo inciso ("Ministério Público" no art. 35) não serve para escolher trechos
+  const useful = terms.filter((t) => {
+    if (!t.literal) return false
+    const hits = counts.filter((c) => stemCount(c, t.stem) > 0).length
+    return hits > 0 && hits <= Math.max(2, parts.length * 0.6)
+  })
+  if (useful.length === 0) return text
+  const keep = parts.map((_, i) => i === 0 || useful.some((t) => stemCount(counts[i], t.stem) > 0))
+  const out: string[] = []
+  let skipped = false
+  keep.forEach((k, i) => {
+    if (k) {
+      if (skipped) out.push("[…]")
+      out.push(parts[i])
+      skipped = false
+    } else skipped = true
+  })
+  if (skipped) out.push("[…]")
+  return out.join("\n")
+}
+
+/** Escolhe os artigos mais bem pontuados que cabem no orçamento; devolve na ordem do texto. */
+export function pickRankedArticles(
+  ranked: RankedArticle[],
+  maxChars: number,
+  opts: { maxArticles?: number; perArticleMax?: number; terms?: RefTerm[] } = {},
+): RankedArticle[] {
+  const { maxArticles = 8, perArticleMax = maxChars, terms = [] } = opts
+  const chosen: RankedArticle[] = []
+  let used = 0
+  for (const r of ranked) {
+    if (chosen.length >= maxArticles) break
+    const room = maxChars - used
+    if (room < 400) break
+    const cap = Math.min(perArticleMax, room)
+    // O 1º sempre entra (truncado se preciso); os demais só se couberem em pelo menos 60%
+    const focused = terms.length > 0 && r.text.length > cap ? keepMatchingParts(r.text, terms) : r.text
+    if (chosen.length > 0 && focused.length > cap && cap < focused.length * 0.6) continue
+    const text = truncate(focused, cap)
+    chosen.push({ ...r, text })
+    used += text.length + 80
+  }
+  return chosen.sort((a, b) => a.pos - b.pos)
+}
+
+/** Palavras do nome do diploma (siglas, apelido): não servem para escolher artigos dentro dele. */
+export function refNameTokens(ref: AiRefDiploma): Set<string> {
+  const out = new Set<string>()
+  for (const s of [...ref.siglas, ...ref.aliases, ref.apelido, ref.titulo]) {
+    for (const t of norm(s).split(/[^a-z0-9]+/)) if (t.length >= 4) out.add(t)
+  }
+  return out
+}
+
+/**
+ * Confere o link que a IA escreveu para um diploma da referencia-base/: mantém o slug existente, corrige
+ * o slug "quase certo" pelo número e ano (ref-lc-106-2003 → ref-lc-rj-106-2003) ou devolve null (sem link).
+ */
+export function resolveRefSlug(slug: string, refs: AiRefDiploma[]): string | null {
+  const m = slug.match(/^referencia-base\/(.+)$/i)
+  if (!m) return slug
+  const id = m[1].toLowerCase()
+  if (id === "index" || refs.some((r) => r.id === id)) return slug
+  const nums: string[] = id.match(/\d+/g) ?? []
+  const candidates = refs.filter((r) => {
+    const n = (r.numero || "").replace(/\D/g, "").replace(/^0+/, "")
+    const ano = r.ano ? String(r.ano) : ""
+    return n !== "" && nums.some((x) => x.replace(/^0+/, "") === n) && (!ano || nums.includes(ano))
+  })
+  return candidates.length === 1 ? candidates[0].slug : null
+}
+
+/**
+ * Aplica o conferidor no texto da resposta antes de gravá-la: a conversa reaberta depois (com o índice
+ * ainda não carregado) já mostra o link corrigido, e o link inventado sem correspondência vira texto.
+ */
+export function fixRefLinksInMarkdown(md: string, refs: AiRefDiploma[]): string {
+  if (!md || !refs?.length) return md
+  return md.replace(
+    /\[([^\]]+)\]\(((?:\.\.?\/)*referencia-base\/[^)\s#]+?)(?:\.html|\.md)?(#[a-z0-9-]+)?\)/gi,
+    (all, label: string, path: string, hash: string | undefined) => {
+      const slug = path.replace(/^(?:\.\.?\/)+/, "")
+      const fixed = resolveRefSlug(slug, refs)
+      if (!fixed) return label
+      return fixed === slug ? all : `[${label}](${fixed}.html${hash ?? ""})`
+    },
+  )
 }
 
 /** Links das resoluções para dispositivos da referencia-base/ (gerados pelo ReferenciaLinker). */

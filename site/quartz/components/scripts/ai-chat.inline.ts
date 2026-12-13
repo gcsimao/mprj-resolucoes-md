@@ -1,14 +1,27 @@
-import { createSettingsModal } from "./ai-chat-settings"
+import { createSettingsModal, getEffectiveStrictMode } from "./ai-chat-settings"
+import { buildSystemPrompt, SECTION_NO_NORMS, SECTION_REF_TOPIC } from "./ai-chat-prompt"
+import {
+  type RefHit,
+  type RefRole,
+  asksForLaw,
+  buildRefTerms,
+  loadRefIndex,
+  REF_ROLE_LIMITS,
+  searchRefArticles,
+  selectRefHits,
+} from "./ai-chat-ref-search"
+import { USER_DATA_EVENT, browserUserDataStore } from "./user-data-store"
 import { setupAccountSettings } from "./account-settings"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 import { normalizeSlug } from "./acervo-filter"
 import { loadSharedAiIndex } from "./ai-index-cache"
-import { readLlmStream } from "./ai-chat-stream"
+import { extractFinishReason, readLlmStream, type FinishReason } from "./ai-chat-stream"
 import {
   type AiIndexItem,
   type AiIndexPayload,
   type QueryExpansionInfo,
   getActOriginLabel,
+  getPreparedIndex,
   resolveRelatedItem,
   searchIndex,
 } from "./ai-chat-search"
@@ -59,9 +72,15 @@ import {
   extractFrom,
   extractRefCitations,
   fetchRefBlocks,
+  fixRefLinksInMarkdown,
+  focusText,
   formatOutline,
+  pickRankedArticles,
+  rankArticles,
   rankCitations,
   refDisplayName,
+  refNameTokens,
+  resolveRefSlug,
   stripReferenceNumbers,
 } from "./ai-chat-referencia"
 
@@ -118,6 +137,8 @@ interface ChatMessage {
   expansions?: QueryExpansionInfo[]
   /** Resultado do turno (ausente em históricos antigos = concluído). */
   status?: "done" | "error" | "aborted"
+  /** O provedor encerrou antes do fim: "length" = limite de tamanho; "safety" = filtro do provedor. */
+  truncated?: "length" | "safety"
   /** Metadados do turno para feedback (nunca contém a chave de API). */
   meta?: TurnMeta
   /** Id único da resposta, usado pelo feedback para não duplicar entradas no registro. */
@@ -311,8 +332,12 @@ function sanitizeHref(rawHref: string, baseDir: string): { href: string; externa
       .replace(/^\.\//, "")
       .replace(/\.(?:md|html)$/i, "")
     if (!cleanSlug) return null
-    const href = `${resolveSiteUrl(baseDir, `${cleanSlug}.html`)}${hash}`
-    return { href, external: false, slug: cleanSlug }
+    // Diploma da referencia-base/ inexistente (slug "quase certo" escrito pela IA): corrige ou tira o link
+    const refs = cachedIndex?.referencias
+    const finalSlug = refs && refs.length > 0 ? resolveRefSlug(cleanSlug, refs) : cleanSlug
+    if (!finalSlug) return null
+    const href = `${resolveSiteUrl(baseDir, `${finalSlug}.html`)}${hash}`
+    return { href, external: false, slug: finalSlug }
   }
 
   return null
@@ -675,6 +700,7 @@ function sanitizeMessages(raw: any[]): ChatMessage[] {
   )
   for (const m of clean) {
     if (m.role === "assistant" && !m.messageId) m.messageId = newMessageId()
+    if ("truncated" in m && m.truncated !== "length" && m.truncated !== "safety") delete m.truncated
     if ("quote" in m) {
       const quote = m.role === "user" ? cleanQuote(m.quote) : null
       if (quote) m.quote = quote
@@ -721,6 +747,19 @@ function extractCurrentPageArticleText(maxChars = 14000): string {
   return text
 }
 
+/** Teto de saída por provedor (folga para minutas longas). */
+const GEMINI_MAX_OUTPUT_TOKENS = 8192
+const OPENAI_MAX_OUTPUT_TOKENS = 4096
+/** Raciocínio interno do Gemini 2.5 Flash/Pro: teto equilibrado (o Flash-Lite já vem sem raciocínio). */
+const GEMINI_THINKING_BUDGET = 2048
+const GEMINI_THINKING_BUDGET_RE = /gemini-2\.5-(?:flash|pro)(?!-lite)/i
+
+function emptyAnswerMessage(who: string, reason: FinishReason | null): string {
+  if (reason === "length") return `${who} usou todo o limite de tamanho antes de escrever a resposta. Tente de novo ou escolha outro modelo.`
+  if (reason === "safety") return `${who} bloqueou a resposta pelo filtro de segurança do provedor.`
+  return `${who} retornou uma resposta vazia.`
+}
+
 async function callLlmApi(params: {
   provider: string
   apiKey: string
@@ -730,11 +769,22 @@ async function callLlmApi(params: {
   messages: { role: "user" | "assistant"; content: string }[]
   maxTokens?: number
   signal?: AbortSignal
+  /** Motivo do fim informado pelo provedor (ex.: "length" quando bateu no limite de tamanho). */
+  onFinish?: (reason: FinishReason) => void
   /** Com callback, a resposta chega em streaming (SSE): `onDelta(texto acumulado)` a cada trecho. */
   onDelta?: (accumulated: string) => void
 }): Promise<string> {
-  const { provider, apiKey, model, baseUrl, systemPrompt, messages, maxTokens = 1400, signal, onDelta } = params
+  const { provider, apiKey, model, baseUrl, systemPrompt, messages, signal, onDelta } = params
+  let lastFinish: FinishReason | null = null
+  const userOnFinish = params.onFinish
+  const onFinishWrapped = (r: FinishReason) => {
+    lastFinish = r
+    userOnFinish?.(r)
+  }
   const streaming = typeof onDelta === "function"
+  // Folga ampla: minutas (ofícios, recomendações) passam fácil de 1.400 tokens. No Gemini o limite
+  // inclui o "raciocínio" (thinking) dos modelos 2.5+, por isso vai mais alto que nos demais.
+  const maxTokens = params.maxTokens ?? (provider === "gemini" ? GEMINI_MAX_OUTPUT_TOKENS : OPENAI_MAX_OUTPUT_TOKENS)
 
   if (provider === "gemini") {
     const modelId = normalizeGeminiModelId(model)
@@ -758,6 +808,10 @@ async function callLlmApi(params: {
         generationConfig: {
           temperature: 0.2,
           maxOutputTokens: maxTokens,
+          // Gemini 2.5 Flash/Pro: teto para o raciocínio interno, que nunca pode devorar a resposta visível
+          ...(maxTokens >= 1024 && GEMINI_THINKING_BUDGET_RE.test(modelId)
+            ? { thinkingConfig: { thinkingBudget: GEMINI_THINKING_BUDGET } }
+            : {}),
         },
       }),
     })
@@ -765,14 +819,16 @@ async function callLlmApi(params: {
       throw new Error(mapApiError(resp.status, await resp.text()))
     }
     if (streaming) {
-      const text = await readLlmStream(resp, "gemini", onDelta!)
-      if (!text) throw new Error("A API do Gemini retornou uma resposta vazia.")
+      const text = await readLlmStream(resp, "gemini", onDelta!, onFinishWrapped)
+      if (!text) throw new Error(emptyAnswerMessage("A API do Gemini", lastFinish))
       return text
     }
     const data = await resp.json()
+    const reason = extractFinishReason("gemini", data)
+    if (reason) onFinishWrapped(reason)
     const parts = data?.candidates?.[0]?.content?.parts
     const text = Array.isArray(parts) ? parts.map((p: any) => p.text || "").join("") : ""
-    if (!text) throw new Error("A API do Gemini retornou uma resposta vazia.")
+    if (!text) throw new Error(emptyAnswerMessage("A API do Gemini", lastFinish))
     return text
   }
 
@@ -801,13 +857,15 @@ async function callLlmApi(params: {
   }
   if (streaming) {
     // Provedor custom sem SSE responde em JSON: readLlmStream lê a resposta inteira
-    const text = await readLlmStream(resp, "openai", onDelta!)
-    if (!text) throw new Error("A API retornou uma resposta vazia.")
+    const text = await readLlmStream(resp, "openai", onDelta!, onFinishWrapped)
+    if (!text) throw new Error(emptyAnswerMessage("A API", lastFinish))
     return text
   }
   const data = await resp.json()
+  const reason = extractFinishReason("openai", data)
+  if (reason) onFinishWrapped(reason)
   const text = data?.choices?.[0]?.message?.content
-  if (!text) throw new Error("A API retornou uma resposta vazia.")
+  if (!text) throw new Error(emptyAnswerMessage("A API", lastFinish))
   return String(text)
 }
 
@@ -1532,26 +1590,64 @@ function initAiChat() {
     return row
   }
 
+  /** Respostas com as fontes abertas pela pessoa (sobrevive aos redesenhos da lista nesta página). */
+  const openSources = new Set<string>()
+
+  /**
+   * Fontes da resposta num bloco recolhido por padrão (<details>): o resumo mostra só a contagem e,
+   * ao abrir, vêm os Termos expandidos e as Normas consultadas. Sem nada para mostrar, não desenha.
+   */
   function renderSources(msg: ChatMessage, bubble: HTMLElement) {
-    if (!msg.sources || msg.sources.length === 0) return
+    const sources = msg.sources ?? []
+    const expansions = msg.expansions ?? []
+    if (sources.length === 0 && expansions.length === 0) return
+
+    const details = document.createElement("details")
+    details.className = "ai-msg-sources-details"
+    const key = msg.messageId
+    if (key && openSources.has(key)) details.open = true
+    details.addEventListener("toggle", () => {
+      if (!key) return
+      if (details.open) openSources.add(key)
+      else openSources.delete(key)
+    })
+
+    const summary = document.createElement("summary")
+    summary.className = "ai-msg-sources-summary"
+    const label = document.createElement("span")
+    label.textContent =
+      sources.length === 0
+        ? "Detalhes da busca"
+        : sources.length === 1
+          ? "Fontes (1 norma consultada)"
+          : `Fontes (${sources.length} normas consultadas)`
+    summary.appendChild(label)
+    summary.insertAdjacentHTML(
+      "beforeend",
+      '<svg class="ai-msg-sources-chevron" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">' +
+        '<path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    )
+    details.appendChild(summary)
+
     const srcBox = document.createElement("div")
     srcBox.className = "ai-msg-sources"
     let expHtml = ""
-    if (msg.expansions && msg.expansions.length > 0) {
-      const expLine = msg.expansions
+    if (expansions.length > 0) {
+      const expLine = expansions
         .map((e) => `${escapeHtml(e.trigger)} → ${escapeHtml(e.targets.join(", "))}`)
         .join(" · ")
       expHtml = `<div class="ai-msg-expansions"><span class="ai-expansions-label">Termos expandidos:</span> ${expLine}</div>`
     }
-    const links = msg.sources
+    const links = sources
       .map((s) => {
         const href = resolveSiteUrl(baseDir, `${s.slug}.html`)
         const badge = getShortCollectionBadge(s)
         return `<span class="ai-source-badge">${escapeHtml(badge)}</span> <a href="${escapeHtml(href)}" class="internal" data-slug="${escapeHtml(s.slug)}">${escapeHtml(s.titulo)}</a> (${escapeHtml(s.status)})`
       })
       .join(" · ")
-    srcBox.innerHTML = `${expHtml}<strong>Normas consultadas:</strong>${links}`
-    bubble.appendChild(srcBox)
+    srcBox.innerHTML = sources.length > 0 ? `${expHtml}<strong>Normas consultadas:</strong>${links}` : expHtml
+    details.appendChild(srcBox)
+    bubble.appendChild(details)
   }
 
   // ---- Streaming: bolha ao vivo com o texto parcial ----
@@ -1658,6 +1754,15 @@ function initAiChat() {
           const note = document.createElement("p")
           note.className = "ai-msg-partial-note"
           note.textContent = "Resposta interrompida: o texto acima ficou incompleto."
+          bubble.appendChild(note)
+        }
+        if (msg.role === "assistant" && msg.truncated && !partialAborted) {
+          const note = document.createElement("p")
+          note.className = "ai-msg-partial-note"
+          note.textContent =
+            msg.truncated === "safety"
+              ? "Resposta cortada pelo filtro de segurança do provedor: o texto acima pode estar incompleto."
+              : "A resposta atingiu o limite de tamanho do modelo: o texto acima ficou incompleto. Peça para continuar ou tente de novo."
           bubble.appendChild(note)
         }
       }
@@ -1973,9 +2078,41 @@ function initAiChat() {
   on(quoteExplainBtn, "click", () => sendQuoteShortcut("explain", quoteExplainBtn))
   on(quoteRelatedBtn, "click", () => sendQuoteShortcut("related", quoteRelatedBtn))
 
+  // Modo estrito (somente acervo) × Consultora Jurídica: preferência em preferences.aiStrictMode (Meus Dados)
+  const strictChk = document.getElementById("ai-strict-mode") as HTMLInputElement | null
+  const strictRow = document.getElementById("ai-strict-row") as HTMLElement | null
+  const strictBadge = document.getElementById("ai-strict-badge") as HTMLElement | null
+  const strictUserStore = browserUserDataStore()
+  const syncStrictUi = () => {
+    const mode = getEffectiveStrictMode(providerSel.value, Boolean(strictUserStore.get().preferences.aiStrictMode))
+    if (strictChk) {
+      strictChk.checked = mode.strict
+      strictChk.disabled = mode.locked
+    }
+    if (strictRow) {
+      strictRow.classList.toggle("is-disabled", mode.locked)
+      if (mode.locked) strictRow.title = "Este motor roda no próprio navegador e só responde no modo estrito"
+      else strictRow.removeAttribute("title")
+    }
+    if (strictBadge) strictBadge.hidden = !mode.strict
+  }
+  syncStrictUi()
+  on(strictChk, "change", () => {
+    const value = Boolean(strictChk?.checked)
+    // Grava false explícito: senão a cópia da nuvem com true voltaria na próxima sincronização
+    strictUserStore.update((draft) => {
+      draft.preferences.aiStrictMode = value
+    })
+    syncStrictUi()
+  })
+  // Preferência trocada em outra aba ou vinda da nuvem (Meus Dados)
+  document.addEventListener(USER_DATA_EVENT, syncStrictUi)
+  window.addCleanup(() => document.removeEventListener(USER_DATA_EVENT, syncStrictUi))
+
   on(providerSel, "change", () => {
     localStorage.setItem(STORAGE_KEYS.provider, providerSel.value)
     renderProviderOptions(providerSel.value, false)
+    syncStrictUi()
     if (looksLikePlausibleApiKey(providerSel.value, apiKeyInput.value)) {
       void syncModelsForCurrentProvider(true)
     }
@@ -2195,6 +2332,10 @@ function initAiChat() {
     const apiKey = apiKeyInput!.value.trim()
     const model = getActiveModel()
     const baseUrl = baseUrlInput?.value.trim() || ""
+    const strictMode = getEffectiveStrictMode(
+      provider,
+      Boolean(browserUserDataStore().get().preferences.aiStrictMode),
+    ).strict
 
     // Caminhos absolutos e estado da página capturados agora: a navegação SPA no meio do turno muda a pasta
     const turnBase = new URL(`${baseDir.replace(/\/+$/, "") || "."}/`, window.location.href).href.replace(/\/+$/, "")
@@ -2346,17 +2487,48 @@ function initAiChat() {
       const refById = new Map(referencias.map((r) => [r.id, r] as const))
       if (quotedRef) refById.set(quotedRef.id, quotedRef) // pode estar fora do filtro: entra mesmo assim
 
+      // Busca temática por artigo na referencia-base/ (índice baixado só na 1ª pergunta que precisa dele)
+      const prepared = getPreparedIndex(idx)
+      let refTopicRole: RefRole = "none"
+      let refTopicHits: RefHit[] = []
+      if (referencias.length > 0 && !hasExplicitRefs && !quoted && !refersToPage && search.mode === "lexical") {
+        try {
+          const refIndex = await loadRefIndex(resolveSiteUrl(turnBase, "static/ai-ref-index.json"))
+          if (signal.aborted) throw makeAbortError()
+          const terms = buildRefTerms(question, { prepared })
+          const hits = searchRefArticles(refIndex, terms, {
+            allowedIds: new Set(referencias.map((r) => r.id)),
+            ...REF_ROLE_LIMITS.lead,
+          })
+          const picked = selectRefHits(hits, {
+            lawQuestion: asksForLaw(question),
+            literalCount: terms.filter((t) => t.literal).length,
+            resolutionCount: filteredPrimary.length,
+            resolutionTopScore: search.topScore,
+          })
+          refTopicRole = picked.role
+          refTopicHits = picked.hits.filter((h) => refById.has(h.id))
+        } catch (err) {
+          if (signal.aborted) throw makeAbortError()
+          console.debug("[Assistente IA] Índice de artigos da referência indisponível:", err)
+        }
+      }
+
       meta.expansions = expansions.map((ex) => ({ trigger: ex.trigger, targets: [...ex.targets] }))
       meta.retrievedSlugs = {
         primary: [
           ...(currentItem ? [currentItem.slug] : []),
           ...refRequests.map((r) => r.ref.slug),
+          ...refTopicHits.map((h) => `${refById.get(h.id)!.slug}#${h.anchor}`),
           ...filteredPrimary.map((it) => it.slug),
         ],
         related: allRelated.map((it) => it.slug),
       }
 
-      if (!currentItem && filteredPrimary.length === 0 && !hasExplicitRefs && !quoted) {
+      // Nada recuperado: o modo estrito para aqui; a Consultora segue para a IA, avisando no contexto
+      const nothingFound =
+        !currentItem && filteredPrimary.length === 0 && !hasExplicitRefs && !quoted && refTopicHits.length === 0
+      if (nothingFound && strictMode) {
         finish({
           role: "assistant",
           content: allowedSlugs
@@ -2370,7 +2542,7 @@ function initAiChat() {
 
       const CURRENT_PAGE_MAX_CHARS = 14000
       // Com diploma citado na pergunta, as resoluções viram complemento (texto mais curto)
-      const TOP_PRIMARY_FULL_COUNT = hasExplicitRefs ? 0 : 2
+      const TOP_PRIMARY_FULL_COUNT = hasExplicitRefs || refTopicRole === "lead" ? 0 : 2
       const TOP_PRIMARY_MAX_CHARS = 14000
       const MID_PRIMARY_FULL_COUNT = 5
       const MID_PRIMARY_MAX_CHARS = 4500
@@ -2419,17 +2591,35 @@ function initAiChat() {
             )
           }
         } else {
-          const outline = formatOutline(ref, heading ? 1500 : 3000)
-          if (outline) lines.push(`- Sumário estrutural (para orientar a resposta):
+          // Sem artigo pedido: os artigos que casam com a pergunta (não mais o texto a partir do Art. 1º)
+          const terms = buildRefTerms(question, { prepared, exclude: refNameTokens(ref) })
+          const ranked = blocks.length ? rankArticles(blocks, terms, heading) : []
+          if (ranked.length > 0) {
+            const outline = formatOutline(ref, 1200)
+            if (outline) lines.push(`- Sumário estrutural (para orientar a resposta):\n${outline}`)
+            const used = lines.join("\n").length
+            const room = Math.max(1500, maxChars - used)
+            const chosen = pickRankedArticles(ranked, room, { maxArticles: 8, terms })
+            lines.push(
+              "- Artigos deste diploma mais pertinentes à pergunta (escolhidos pelo assunto; o texto completo está no link do diploma):",
+            )
+            for (const art of chosen) {
+              const label = articleLabel(art.anchor)
+              lines.push(`  - [${label}](${ref.slug}.html#${art.anchor})${art.sec ? ` — ${art.sec}` : ""}:\n${art.text}`)
+            }
+          } else {
+            const outline = formatOutline(ref, heading ? 1500 : 3000)
+            if (outline) lines.push(`- Sumário estrutural (para orientar a resposta):
 ${outline}`)
-          const used = lines.join("\n").length
-          const room = Math.max(1500, maxChars - used)
-          const txt = blocks.length ? extractFrom(blocks, heading ? heading[2] : null, room) : ""
-          if (txt) {
-            const from = heading ? `a partir de ${describeHeading(heading)}` : "do início do texto"
-            const anchor = heading ? heading[2] : ""
-            const link = anchor ? ` (link: [${articleLabel(anchor)}](${ref.slug}.html#${anchor}))` : ""
-            lines.push(`- Trecho ${from}${link}:\n${txt}`)
+            const used = lines.join("\n").length
+            const room = Math.max(1500, maxChars - used)
+            const txt = blocks.length ? extractFrom(blocks, heading ? heading[2] : null, room) : ""
+            if (txt) {
+              const from = heading ? `a partir de ${describeHeading(heading)}` : "do início do texto"
+              const anchor = heading ? heading[2] : ""
+              const link = anchor ? ` (link: [${articleLabel(anchor)}](${ref.slug}.html#${anchor}))` : ""
+              lines.push(`- Trecho ${from}${link}:\n${txt}`)
+            }
           }
         }
         return lines.join("\n")
@@ -2461,6 +2651,29 @@ ${outline}`)
       )
       if (signal.aborted) throw makeAbortError()
       const supportLines = supportTexts.filter(Boolean)
+
+      // Artigos achados pelo assunto (busca temática): texto vigente, focado nos incisos que casam
+      const REF_TOPIC_ARTICLE_MAX = refTopicRole === "lead" ? 4000 : 1800
+      const topicTerms = refTopicHits.length > 0 ? buildRefTerms(question, { prepared }) : []
+      const refTopicTexts = await Promise.all(
+        refTopicHits.map(async (h) => {
+          const ref = refById.get(h.id)!
+          try {
+            const blocks = await fetchRefBlocks(resolveSiteUrl(turnBase, `${ref.slug}.html`), signal)
+            const full = extractArticle(blocks, h.anchor, Number.MAX_SAFE_INTEGER, { vigenteOnly: true })
+            const txt = full ? focusText(full, topicTerms, REF_TOPIC_ARTICLE_MAX) : ""
+            if (!txt) return ""
+            const label = `${articleLabel(h.anchor)} — ${refDisplayName(ref)}`
+            return `- [${label}](${ref.slug}.html#${h.anchor})${h.sec ? ` (${h.sec})` : ""}:\n${txt}`
+          } catch {
+            if (signal.aborted) throw makeAbortError()
+            return ""
+          }
+        }),
+      )
+      if (signal.aborted) throw makeAbortError()
+      const refTopicLines = refTopicTexts.filter(Boolean)
+      if (refTopicLines.length === 0) refTopicRole = "none"
 
       const contextBlocks: string[] = []
       let totalContextChars = 0
@@ -2544,10 +2757,26 @@ ${outline}`)
         if (filteredPrimary.length > 0) {
           pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
         }
+      } else if (refTopicRole === "lead") {
+        pushContextBlock(
+          `## ${SECTION_REF_TOPIC} (artigos da referencia-base/ achados pelo assunto da pergunta — base principal quando pertinentes)\n\n` +
+            refTopicLines.join("\n\n"),
+        )
+        if (filteredPrimary.length > 0) {
+          pushContextBlock("## RESOLUÇÕES DO MPRJ/CNMP RECUPERADAS (complemento: use apenas se pertinentes à pergunta)")
+        }
+      } else if (nothingFound) {
+        pushContextBlock(
+          `## ${SECTION_NO_NORMS}\n` +
+            `- A busca no acervo (resoluções do MPRJ/CNMP e Legislação Estruturante) não encontrou norma específica para esta pergunta` +
+            (allowedSlugs ? ` dentro do filtro do acervo ativo (${scopeText}).` : ".") +
+            " Responda com o conhecimento jurídico geral, conforme as regras.",
+        )
       }
 
       // 2. Injeta as normas recuperadas pela busca (orçamento escalonado com teto global seguro)
-      const supportChars = supportLines.reduce((n, l) => n + l.length + 1, 0)
+      const topicSupportLines = refTopicRole === "support" ? refTopicLines : []
+      const supportChars = [...supportLines, ...topicSupportLines].reduce((n, l) => n + l.length + 1, 0)
       const relatedReserve = (allRelated.length > 0 ? 3500 : 0) + (supportChars ? Math.min(supportChars + 120, 6000) : 0)
       for (let i = 0; i < filteredPrimary.length; i++) {
         const item = filteredPrimary[i]
@@ -2581,6 +2810,15 @@ ${outline}`)
         }
       }
 
+      // 2c. Apoio normativo pelo assunto (busca temática), quando as resoluções já responderam bem
+      if (topicSupportLines.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 600) {
+        pushContextBlock(`\n## ${SECTION_REF_TOPIC} (apoio normativo complementar da referencia-base/):`)
+        for (const line of topicSupportLines) {
+          if (totalContextChars + line.length > MAX_TOTAL_CONTEXT_CHARS - 300) break
+          pushContextBlock(line)
+        }
+      }
+
       // 3. Injeta normas relacionadas (metadados completos + ementa + excerto curto quando couber)
       if (allRelated.length > 0 && totalContextChars < MAX_TOTAL_CONTEXT_CHARS - 300) {
         pushContextBlock("\n## Normas relacionadas (modificadoras, revogadoras e normas-mãe alteradas):")
@@ -2607,35 +2845,16 @@ ${outline}`)
         }
       }
 
-      const systemPrompt =
-        "Você é um assistente jurídico especializado nas normas do Ministério Público (Resoluções GPGJ do MPRJ, Resoluções Conjuntas GPGJ/CGMP do MPRJ e Resoluções/Atos do CNMP). O acervo também contém a Legislação Estruturante (referencia-base/): Constituição Federal de 1988 e leis estruturantes (ex.: LC estadual 106/2003 – LOMPRJ, Lei 8.625/1993 – LONMP, LGPD, LAI, ECA, LEP, Lei de Improbidade).\n\n" +
-        "REGRAS OBRIGATÓRIAS DE FIDELIDADE JURÍDICA:\n" +
-        "1. Responda em português, de forma clara, objetiva e fundamentada EXCLUSIVAMENTE nas normas fornecidas no contexto abaixo.\n" +
-        "2. Se houver uma seção 'NORMA ATUALMENTE ABERTA NA TELA PELO USUÁRIO', e o usuário perguntar sobre 'esta resolução', 'esta norma', 'este texto', um artigo específico ou pedir resumo/análise, responda com foco prioritário nessa norma.\n" +
-        "3. Sempre identifique explicitamente o tipo/origem de cada norma (Resolução GPGJ, Resolução Conjunta GPGJ/CGMP, Resolução CNMP ou Resolução Conjunta CNMP), nunca confundindo normas de mesmo número pertencentes a acervos diferentes.\n" +
-        "4. Sempre informe explicitamente o status de vigência de cada norma citada (vigente, alterada, revogada ou eficácia exaurida) e alerte caso exista alteração, revogação ou exaurimento posterior.\n" +
-        "5. Formate TODA citação de norma presente no contexto como link Markdown usando exatamente o caminho fornecido (ex.: [Resolução GPGJ nº 2.813/2026](resolucoes/2026/res-2813.html), [Resolução Conjunta GPGJ/CGMP nº 56/2025](conjuntas/2025/conj-0056.html), [Resolução CNMP nº 342/2026](cnmp/2026/cnmp-res-0342-2026.html)). Para normas apenas mencionadas no corpo do texto sem link no contexto, cite o nome sem inventar caminho.\n" +
-        "6. Se as normas recuperadas não responderem completamente à pergunta, diga isso claramente sem jamais inventar artigos, parágrafos, prazos ou dispositivos.\n" +
-        "7. Se houver a seção 'LEGISLAÇÃO DE REFERÊNCIA CITADA NA PERGUNTA', ela traz o texto oficial do diploma (CF/88 ou lei) que o acervo contém: responda com base nesse texto, citando os artigos como link Markdown com a âncora fornecida (ex.: [art. 5º da CF/88](referencia-base/ref-cf-1988.html#art-5)). NUNCA afirme que o acervo não contém esse diploma. Use as resoluções do MPRJ/CNMP só como complemento quando forem pertinentes; se não forem, ignore-as. Se o trecho recebido for parcial (truncado), diga que resumiu a parte disponível e indique o link do diploma para a leitura completa.\n" +
-        "8. A seção 'Dispositivos legais citados pelas resoluções' traz artigos de leis/CF mencionados nas resoluções recuperadas: use-os para explicar a base legal, com link na âncora fornecida, sem desviar o foco das resoluções.\n" +
-        (allowedSlugs
-          ? `9. A pesquisa desta conversa está RESTRITA ao recorte do filtro do acervo escolhido pelo usuário (${scopeText}): todas as normas do contexto pertencem a esse recorte${quotedOutOfFilter ? ", exceto a norma de origem do trecho citado (incluída por escolha expressa do usuário; avise em uma frase que ela está fora do filtro ativo)" : ""}. Se nada dentro dele tratar do assunto, diga isso claramente e sugira ampliar ou limpar o filtro do acervo; não presuma o conteúdo de normas fora do recorte.\n`
-          : "") +
-        (quoted
-          ? "11. Há a seção 'TRECHO CITADO PELO USUÁRIO': a pergunta é sobre esse trecho. Responda com foco nele, citando a norma de origem como link Markdown com o caminho fornecido, e use o restante do texto dessa norma (quando presente) para dar contexto. Se o texto da norma de origem não estiver no contexto, trabalhe apenas com o trecho e diga isso, sem inventar dispositivos.\n"
-          : "") +
-        (scopeLinesForPrompt(allowedSlugs, search.mode)
-          ? "10. Se houver a seção 'RECORTE E CRITÉRIO DA PESQUISA', use os totais e a ordenação dela para responder 'qual a última/primeira', 'quantas existem' e 'quais são': o total informado ali é o exato, mesmo que o contexto traga só parte das normas; nunca conte só as normas listadas quando o total for maior.\n"
-          : "") +
-        "\n" +
-        "DIRETRIZES DE SÍNTESE OPERACIONAL E ESTRUTURA:\n" +
-        "- Não se limite à ementa (estilo ficha catalográfica): quando o texto integral dos artigos estiver disponível no contexto, extraia regras concretas, prazos, exceções, vedações, requisitos e competências, citando os respectivos artigos, parágrafos e incisos.\n" +
-        "- Adaptação natural à pergunta: se a pergunta for pontual (ex.: 'qual o prazo de X?'), responda de forma direta logo na primeira frase (com o dispositivo correspondente) e utilize os blocos abaixo apenas no que agregar valor, sem prolixidade.\n" +
-        "- Estrutura recomendada quando houver norma(s) principal(is) sobre o tema:\n" +
-        "  1. **Norma(s) principal(is):** identifique a(s) resolução(ões) central(is) (ex.: âmbito estadual MPRJ e/ou nacional CNMP), informando **status de vigência**, **data de publicação** (quando constar nos metadados), link clicável e resumo direto do que disciplina.\n" +
-        "  2. **Principais regras, prazos e vedações:** liste de forma objetiva os prazos (ex.: apreciação, prorrogação), limites, vedações, exceções e requisitos extraídos dos artigos da norma.\n" +
-        "  3. **Providências / fluxo prático (quando aplicável):** resuma as medidas, diligências ou encaminhamentos previstos durante ou ao final do procedimento.\n" +
-        "  4. **Outras normas relacionadas:** destaque brevemente outras normas relevantes presentes no pacote recuperado OU expressamente citadas no corpo da norma principal (ex.: normas de arquivamento, sistemas como Integra Extrajudicial, procedimentos conexos), explicando em 1 linha como se relacionam com a dúvida."
+      const systemPrompt = buildSystemPrompt({
+        strict: strictMode,
+        restricted: Boolean(allowedSlugs),
+        scopeText,
+        quoted: Boolean(quoted),
+        quotedOutOfFilter,
+        scopeSection: scopeLinesForPrompt(allowedSlugs, search.mode),
+        refTopicRole,
+        noNormsFound: nothingFound,
+      })
 
       const augmentedMessages = [
         ...cleanTurnsForContext(msgs),
@@ -2657,6 +2876,7 @@ ${outline}`)
       const refSourceIds = [
         ...(quotedRef ? [quotedRef.id] : []),
         ...refRequests.map((r) => r.ref.id),
+        ...refTopicHits.map((h) => h.id),
         ...supportCitations.map((c) => c.id),
       ]
       const refSources = [...new Set(refSourceIds)].map((id) => {
@@ -2664,7 +2884,7 @@ ${outline}`)
         return { titulo: refDisplayName(ref), slug: ref.slug, status: "vigente", tipo_ato: ref.tipo_ato, colecao: "referencia" }
       })
       const sources = [
-        ...refSources.slice(0, hasExplicitRefs || quotedRef ? 3 : 2),
+        ...refSources.slice(0, hasExplicitRefs || quotedRef || refTopicRole === "lead" ? 3 : 2),
         ...sourcesRaw.map((it) => ({
           titulo: it.titulo,
           slug: it.slug,
@@ -2676,7 +2896,11 @@ ${outline}`)
       turnExtras = { sources, ...(expansions.length > 0 ? { expansions } : {}) }
 
       // Streaming: cada trecho atualiza o texto do turno (módulo) e a bolha da página montada agora
+      let truncated: ChatMessage["truncated"]
       const answer = await callLlmApi({
+        onFinish: (reason) => {
+          truncated = reason === "length" || reason === "safety" ? reason : undefined
+        },
         provider,
         apiKey,
         model,
@@ -2693,8 +2917,9 @@ ${outline}`)
 
       finish({
         role: "assistant",
-        content: answer,
+        content: fixRefLinksInMarkdown(answer, idx.referencias ?? []),
         ...turnExtras,
+        ...(truncated ? { truncated } : {}),
         status: "done",
         meta,
       })

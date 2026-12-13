@@ -99,6 +99,29 @@ export function extractFullText(format: StreamFormat, json: any): string {
   return extractDelta(format, json)
 }
 
+/**
+ * Motivo do fim da resposta, igual para todos os provedores: "length" = bateu no limite de tamanho
+ * (Gemini MAX_TOKENS, OpenAI/Groq "length"); "safety" = cortada por filtro do provedor
+ * (SAFETY, RECITATION, PROHIBITED_CONTENT, content_filter…); "stop" = terminou normalmente.
+ */
+export type FinishReason = "stop" | "length" | "safety" | "other"
+
+export function extractFinishReason(format: StreamFormat, json: any): FinishReason | null {
+  if (Array.isArray(json)) {
+    let last: FinishReason | null = null
+    for (const item of json) last = extractFinishReason(format, item) ?? last
+    return last
+  }
+  const raw =
+    format === "gemini" ? json?.candidates?.[0]?.finishReason : json?.choices?.[0]?.finish_reason
+  if (typeof raw !== "string" || !raw) return null
+  const r = raw.toUpperCase()
+  if (r === "STOP" || r === "END_TURN" || r === "TOOL_CALLS" || r === "FUNCTION_CALL") return "stop"
+  if (r === "MAX_TOKENS" || r === "LENGTH") return "length"
+  if (/SAFETY|RECITATION|PROHIBITED|BLOCKLIST|SPII|CONTENT_FILTER/.test(r)) return "safety"
+  return "other"
+}
+
 function isPlainJson(contentType: string): boolean {
   return /\bjson\b/i.test(contentType) && !/event-stream/i.test(contentType)
 }
@@ -111,7 +134,17 @@ export async function readLlmStream(
   resp: StreamResponseLike,
   format: StreamFormat,
   onDelta: (accumulated: string) => void,
+  /** Chamado com o último motivo de fim informado pelo provedor (se houver). */
+  onFinish?: (reason: FinishReason) => void,
 ): Promise<string> {
+  let finishReason: FinishReason | null = null
+  const noteFinish = (json: any) => {
+    const r = extractFinishReason(format, json)
+    if (r) finishReason = r
+  }
+  const reportFinish = () => {
+    if (finishReason && onFinish) onFinish(finishReason)
+  }
   const contentType = resp.headers.get("content-type") || ""
 
   const fromFullBody = (raw: string): string => {
@@ -124,12 +157,15 @@ export async function readLlmStream(
       return ""
     }
     const text = extractFullText(format, json)
+    noteFinish(json)
     if (text) onDelta(text)
     return text
   }
 
   if (!resp.body || typeof resp.body.getReader !== "function" || isPlainJson(contentType)) {
-    return fromFullBody(await resp.text())
+    const text = fromFullBody(await resp.text())
+    reportFinish()
+    return text
   }
 
   let accumulated = ""
@@ -149,6 +185,7 @@ export async function readLlmStream(
     }
     const message = apiErrorMessage(json)
     if (message) throw new StreamApiError(message)
+    noteFinish(json)
     const piece = extractDelta(format, json)
     if (piece) {
       accumulated += piece
@@ -179,6 +216,7 @@ export async function readLlmStream(
     if (!drained) void reader.cancel().catch(() => {})
   }
 
-  if (!accumulated) return fromFullBody(raw)
-  return accumulated
+  const result = accumulated || fromFullBody(raw)
+  reportFinish()
+  return result
 }

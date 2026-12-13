@@ -70,6 +70,20 @@ describe("sanitizeUserData", () => {
     assert.strictEqual(d.bookmarks[0].updatedAt, "2026-12-01T09:00:00.000Z")
   })
 
+  test("guarda o Modo estrito da IA só como booleano e nunca uma chave de API", () => {
+    const d = sanitizeUserData({
+      version: 1,
+      preferences: { theme: "light", aiStrictMode: true, apiKey: "chave-sintetica-123" },
+    })
+    assert.ok(d)
+    assert.strictEqual(d.preferences.aiStrictMode, true)
+    assert.deepStrictEqual(Object.keys(d.preferences).sort(), ["aiStrictMode", "theme"])
+    const off = sanitizeUserData({ version: 1, preferences: { aiStrictMode: false } })
+    assert.strictEqual(off?.preferences.aiStrictMode, false)
+    const junk = sanitizeUserData({ version: 1, preferences: { aiStrictMode: "sim" } })
+    assert.strictEqual(junk?.preferences.aiStrictMode, undefined)
+  })
+
   test("recusa versão errada, lixo e tipos inválidos", () => {
     assert.strictEqual(sanitizeUserData({ version: 2 }), null)
     assert.strictEqual(sanitizeUserData({}), null)

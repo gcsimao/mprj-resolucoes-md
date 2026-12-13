@@ -11,6 +11,7 @@ import gzip
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,8 @@ from common import (
 )
 
 AI_INDEX_PATH = ROOT_DIR / "site" / "quartz" / "static" / "ai-index.json"
+# Índice por artigo da referencia-base/, baixado pelo Chat IA só na hora da pergunta (fora do Git)
+AI_REF_INDEX_PATH = ROOT_DIR / "site" / "quartz" / "static" / "ai-ref-index.json"
 SYNONYMS_PATH = DATA_DIR / "synonyms.json"
 MAX_EXCERTO_CHARS = 380
 
@@ -165,6 +168,75 @@ def build_referencias() -> list[dict[str, Any]]:
     return refs
 
 
+REF_STRUCK_RE = re.compile(r"~~.*?~~")
+REF_TOKEN_RE = re.compile(r"[a-z]{4,}")
+# Palavras de 4+ letras que aparecem em quase todo artigo e não ajudam a achar o dispositivo
+REF_TOKEN_STOP = frozenset(
+    "para pela pelo pelas pelos como quando onde qual quais sobre entre ante este esta estes estas esse essa "
+    "isso isto aquele aquela seus suas mesmo mesma ainda apos desde cada todo toda todos todas outro outra "
+    "outros outras deste desta neste nesta caso forma artigo inciso paragrafo alinea termos sera serao".split()
+)
+
+
+def _ref_plain(line: str) -> str:
+    """Linha da referencia-base/ sem trechos tachados (revogados), links e marcação."""
+    line = REF_STRUCK_RE.sub(" ", line)
+    line = MD_LINK_RE.sub(lambda m: m.group(1), line)
+    line = re.sub(r"<[^>]+>", " ", line)
+    return line.replace("\\", "").replace("**", "").replace("*", " ").replace("~~", " ")
+
+
+def _ref_tokens(text: str) -> str:
+    folded = unicodedata.normalize("NFD", text.lower())
+    folded = "".join(c for c in folded if unicodedata.category(c) != "Mn")
+    return " ".join(sorted({t for t in REF_TOKEN_RE.findall(folded) if t not in REF_TOKEN_STOP}))
+
+
+def build_ref_article_index(referencias: list[dict[str, Any]]) -> dict[str, Any]:
+    """Índice por artigo da referencia-base/ (só palavras distintas por artigo vigente; o texto vem do HTML).
+
+    Formato compacto: {"version", "slugs": [id], "secs": ["Título … > Capítulo …"], "a": [[slug, âncora, seção, palavras]]}.
+    A âncora é o id exato da página (`art-35`, `art-130-a`, `adct-art-2`).
+    """
+    ref_dir = ROOT_DIR / COLLECTIONS["referencia"]["dir"]
+    slugs: list[str] = []
+    secs: list[str] = []
+    sec_idx: dict[str, int] = {}
+    rows: list[list[Any]] = []
+    for ref in referencias:
+        rid = str(ref["id"])
+        path = ref_dir / f"{rid}.md"
+        if not path.exists():
+            continue
+        _fm, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+        heads: list[str | None] = [None, None, None]
+        arts: list[tuple[str, str, list[str]]] = []
+        for line in body.splitlines():
+            m = REF_HEADING_RE.match(line)
+            if m:
+                level = len(m.group(1))
+                heads[level - 2] = _ref_plain(m.group(2)).strip()
+                for k in range(level - 1, 3):
+                    heads[k] = None
+                continue
+            anchors = REF_ANCHOR_RE.findall(line)
+            if anchors:
+                arts.append((anchors[0], " > ".join(h for h in heads if h), []))
+            if arts:
+                arts[-1][2].append(_ref_plain(REF_ANCHOR_RE.sub("", line)))
+        si = len(slugs)
+        slugs.append(rid)
+        for anchor, sec, parts in arts:
+            text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+            if len(text) <= 15:  # artigo inteiramente revogado (tachado)
+                continue
+            if sec not in sec_idx:
+                sec_idx[sec] = len(secs)
+                secs.append(sec)
+            rows.append([si, anchor, sec_idx[sec], _ref_tokens(text)])
+    return {"version": 1, "slugs": slugs, "secs": secs, "a": rows}
+
+
 def build_ai_index() -> int:
     collection_files = iter_collection_md_files(active_collections())
     if not collection_files:
@@ -235,6 +307,11 @@ def build_ai_index() -> int:
     AI_INDEX_PATH.write_bytes(raw_bytes)
     gz_bytes = gzip.compress(raw_bytes, compresslevel=9)
 
+    ref_index = build_ref_article_index(referencias)
+    ref_raw = json.dumps(ref_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    AI_REF_INDEX_PATH.write_bytes(ref_raw)
+    ref_gz = gzip.compress(ref_raw, compresslevel=9)
+
     print(
         f"Índice IA gerado em {AI_INDEX_PATH.relative_to(ROOT_DIR)}: "
         f"{len(entries)} normas ({counts_by_col}) | "
@@ -242,6 +319,12 @@ def build_ai_index() -> int:
         f"referência: {len(referencias)} diplomas | "
         f"bruto={len(raw_bytes) / (1024 * 1024):.2f} MB ({len(raw_bytes)} bytes) | "
         f"gzip={len(gz_bytes) / (1024 * 1024):.2f} MB ({len(gz_bytes)} bytes)",
+        flush=True,
+    )
+    print(
+        f"Índice de artigos da referência em {AI_REF_INDEX_PATH.relative_to(ROOT_DIR)}: "
+        f"{len(ref_index['slugs'])} diplomas, {len(ref_index['a'])} artigos vigentes | "
+        f"bruto={len(ref_raw) / 1024:.0f} KB | gzip={len(ref_gz) / 1024:.0f} KB",
         flush=True,
     )
     return 0
