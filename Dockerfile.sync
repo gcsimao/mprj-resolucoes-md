@@ -1,0 +1,21 @@
+# Imagem do Cloud Run Job de sync diário (ver scripts/cloud_sync.sh).
+# Só precisa ser reconstruída se mudar requirements.txt ou scripts/cloud_sync.sh:
+# o código do pipeline é clonado da main a cada execução.
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    TZ=America/Sao_Paulo
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY scripts/cloud_sync.sh /usr/local/bin/cloud_sync.sh
+RUN sed -i 's/\r$//' /usr/local/bin/cloud_sync.sh \
+    && chmod +x /usr/local/bin/cloud_sync.sh
+
+ENTRYPOINT ["/usr/local/bin/cloud_sync.sh"]

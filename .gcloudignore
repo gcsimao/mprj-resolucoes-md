@@ -1,0 +1,9 @@
+# gcloud builds submit: envia só o necessário para o Dockerfile.sync
+# (o acervo é clonado do GitHub dentro do container).
+*
+!requirements.txt
+!Dockerfile.sync
+!cloudbuild.sync.yaml
+!scripts/
+scripts/*
+!scripts/cloud_sync.sh

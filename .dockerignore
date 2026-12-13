@@ -1,0 +1,4 @@
+# Contexto mínimo para Dockerfile.sync (o acervo é clonado dentro do container).
+*
+!requirements.txt
+!scripts/cloud_sync.sh

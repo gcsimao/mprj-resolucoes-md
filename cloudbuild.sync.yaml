@@ -1,0 +1,15 @@
+# Build da imagem do sync diário e envio ao Artifact Registry.
+# Uso: gcloud builds submit --config cloudbuild.sync.yaml --region southamerica-east1 .
+# (opcional) --substitutions _IMAGE=southamerica-east1-docker.pkg.dev/<projeto>/<repo>/mprj-sync:latest
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "Dockerfile.sync", "-t", "${_IMAGE}", "."]
+
+images: ["${_IMAGE}"]
+
+substitutions:
+  _IMAGE: southamerica-east1-docker.pkg.dev/${PROJECT_ID}/mprj-sync/mprj-sync:latest
+
+options:
+  dynamicSubstitutions: true
+  logging: CLOUD_LOGGING_ONLY
