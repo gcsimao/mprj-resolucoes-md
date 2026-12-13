@@ -564,6 +564,9 @@ def build_referencia_markdown(only_slugs: set[str] | None = None) -> tuple[int, 
     """Gera `referencia-base/<slug>.md` a partir do HTML bruto. Retorna (gerados, inalterados, sem_raw).
 
     Diplomas sem HTML bruto (ex.: falha de rede na coleta) preservam o `.md` existente.
+    HTML bruto desatualizado também: se o hash do texto convertido diferir do `hash_conteudo`
+    versionado em `data/state_referencia.json` (ex.: o sync da nuvem baixou versão nova e o
+    `data/raw/` local, fora do Git, ficou com a antiga), o `.md` não é regravado (BUG-013).
     """
     from common import collection_dir, dump_frontmatter, raw_dir_for, state_path_for, write_text_if_changed
 
@@ -571,7 +574,7 @@ def build_referencia_markdown(only_slugs: set[str] | None = None) -> tuple[int, 
     out_dir = collection_dir("referencia")
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = raw_dir_for("referencia")
-    built = same = missing = 0
+    built = same = missing = stale = 0
     for d in load_catalog():
         slug = d["slug"]
         if only_slugs and slug not in only_slugs:
@@ -582,6 +585,15 @@ def build_referencia_markdown(only_slugs: set[str] | None = None) -> tuple[int, 
             missing += 1
             continue
         conv = convert_reference_html(raw_path.read_bytes(), str(st.get("content_type") or ""), d["fonte_orgao"])
+        expected = str(st.get("hash_conteudo") or "")
+        if expected and conv["hash"] != expected:
+            stale += 1
+            print(
+                f"  [referencia aviso] HTML bruto local desatualizado para {slug} "
+                "(difere do state versionado): .md preservado. Rode o sync para atualizar data/raw/.",
+                flush=True,
+            )
+            continue
         ementa = str(d.get("ementa") or conv["ementa"] or d["titulo"])
         fm = {
             "colecao": "referencia",
@@ -610,5 +622,9 @@ def build_referencia_markdown(only_slugs: set[str] | None = None) -> tuple[int, 
             built += 1
         else:
             same += 1
-    print(f"Resumo build_md [referencia]: gerados_ou_atualizados={built}, inalterados={same}, raw_ausente={missing}", flush=True)
-    return built, same, missing
+    print(
+        f"Resumo build_md [referencia]: gerados_ou_atualizados={built}, inalterados={same}, "
+        f"raw_ausente={missing}, raw_desatualizado={stale}",
+        flush=True,
+    )
+    return built, same, missing + stale
