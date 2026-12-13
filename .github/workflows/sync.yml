@@ -1,9 +1,8 @@
 name: Sincronizar Resoluções MPRJ
 
+# O agendamento diário agora roda no Google Cloud Run Jobs (southamerica-east1,
+# scripts/cloud_sync.sh). Este workflow fica só para disparo manual eventual.
 on:
-  schedule:
-    # 09:00 BRT (12:00 UTC), de segunda a sexta-feira
-    - cron: "0 12 * * 1-5"
   workflow_dispatch:
 
 permissions:

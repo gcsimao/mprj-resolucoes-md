@@ -2,7 +2,7 @@
 
 > **AVISO LEGAL:** Este repositório é uma **iniciativa independente** de organização de dados públicos em formato aberto, **sem qualquer vínculo oficial com o Ministério Público do Estado do Rio de Janeiro (MPRJ) nem com o Conselho Nacional do Ministério Público (CNMP)**, desenvolvido por **Gustavo C. Simão**. O texto oficial com validade jurídica é **sempre** o publicado nos portais oficiais do [MPRJ](https://www.mprj.mp.br/servicos/consulta-juridica/resolucoes/consulta-de-resolucoes), do [CNMP](https://www.cnmp.mp.br/portal/atos-e-normas-separador/atos-e-normas) e nos respectivos Diários Oficiais. Os textos das normas são atos oficiais de domínio público (Lei nº 9.610/1998, art. 8º, IV); a licença [MIT](./LICENSE) aplica-se exclusivamente aos scripts e à infraestrutura de automação deste projeto.
 
-Base pública, estruturada e autoatualizável reunindo **três acervos oficiais integrados** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações sem falsos positivos entre coleções, **wiki interativa em Quartz 4 com links internos cruzados e Assistente IA (BYOK)** e pipelines de atualização diária via GitHub Actions:
+Base pública, estruturada e autoatualizável reunindo **três acervos oficiais integrados** em arquivos Markdown individuais com frontmatter YAML, grafo bidirecional de alterações/revogações sem falsos positivos entre coleções, **wiki interativa em Quartz 4 com links internos cruzados e Assistente IA (BYOK)** atualização diária automática no Google Cloud Run Jobs (`southamerica-east1`) e publicação via GitHub Actions:
 
 - **Wiki navegável (GitHub Pages):** https://gcsimao.github.io/mprj-resolucoes-md/ *(busca full-text, grafo local otimizado, backlinks limpos, filtros por acervo/status/área/tema/ano e Chat IA com chave própria)*
 
@@ -22,7 +22,7 @@ Base pública, estruturada e autoatualizável reunindo **três acervos oficiais 
 ```text
 .
 ├── .github/workflows/
-│   ├── sync.yml                 # Sincronização diária unificada (seg–sex às 09:00 BRT, --collection all)
+│   ├── sync.yml                 # Sincronização unificada sob demanda (workflow_dispatch, --collection all)
 │   └── deploy.yml               # Build otimizado do Quartz 4 + deploy no GitHub Pages
 ├── docs/DISCOVERY.md            # Diagnóstico técnico das APIs/portais do MPRJ e do CNMP
 ├── data/
@@ -40,6 +40,8 @@ Base pública, estruturada e autoatualizável reunindo **três acervos oficiais 
 ├── site/                        # Quartz 4 (Design System MGP Pro, Graph Local, Chat IA BYOK)
 ├── iniciar.bat                  # Atalho Windows para abrir a wiki em http://localhost:8080
 ├── sincronizar.bat              # Atalho Windows para sincronizar os 3 acervos e fazer push
+├── Dockerfile.sync              # Imagem do Cloud Run Job de sync diário (entrypoint scripts/cloud_sync.sh)
+├── cloudbuild.sync.yaml         # Build da imagem no Cloud Build / Artifact Registry
 └── scripts/
     ├── common.py                # Registro central COLLECTIONS, YAML, slugs e parsers de datas
     ├── 1_sync.py                # Coleta multi-acervo (--collection gpgj|conjuntas|cnmp|all)
@@ -100,8 +102,14 @@ python scripts/4_build_wiki.py
 cd site && npm ci && NODE_OPTIONS="--max-old-space-size=4096" node ./quartz/bootstrap-cli.mjs build --serve
 ```
 
+### Sincronização diária no Google Cloud Run
+
+- **Cloud Run Job `mprj-sync` (`southamerica-east1`):** agendado pelo Cloud Scheduler (`mprj-sync-scheduler-trigger`, fuso `America/Sao_Paulo`). A cada execução, [`scripts/cloud_sync.sh`](./scripts/cloud_sync.sh) clona a `main` atualizada e roda o mesmo pipeline do `sincronizar.bat` (`1_sync.py --collection all --incremental` → `2_build_md.py --collection all` → `3_link_graph.py` → `4_build_ai_index.py` → `validate.py`), com isolamento de falhas entre MPRJ e CNMP. Se houver alterações reais no acervo, faz commit e `git push` na `main` com um token próprio (Fine-grained PAT), o que dispara a publicação da wiki.
+- **Imagem:** [`Dockerfile.sync`](./Dockerfile.sync) + [`cloudbuild.sync.yaml`](./cloudbuild.sync.yaml). Só precisa ser reconstruída se mudar `requirements.txt` ou `scripts/cloud_sync.sh`; os scripts Python são lidos da `main` a cada execução.
+- **Por que no Brasil:** o firewall GeoIP de `www.mprj.mp.br` bloqueia os runners do GitHub (EUA); rodando em São Paulo, os três acervos sincronizam diariamente na nuvem.
+
 ### Workflows no GitHub Actions
 
-- **Sincronização diária unificada ([`sync.yml`](./.github/workflows/sync.yml)):** agendado de segunda a sexta às **09:00 BRT** (`cron: "0 12 * * 1-5"`) + `workflow_dispatch`. Executa `--collection all --incremental` com **isolamento de falhas**:
-  > **Nota operacional (GeoIP do MPRJ):** o firewall de `www.mprj.mp.br` (`177.47.117.39`) bloqueia conexões TCP dos runners padrão `ubuntu-latest` do GitHub (Azure EUA). Com o isolamento de falhas ativo, o **CNMP sincroniza diariamente na nuvem automaticamente** mesmo quando o MPRJ dá timeout no runner. Para manter também os acervos do MPRJ 100% atualizados diariamente: execute **`sincronizar.bat`** localmente (ou via Agendador de Tarefas do Windows) ou configure o secret opcional **`MPRJ_PROXY_URL`** com um proxy brasileiro.
-- **Publicação da Wiki ([`deploy.yml`](./.github/workflows/deploy.yml)):** disparado em `push` na `main`, `workflow_dispatch` e após conclusão bem-sucedida de `Sincronizar Resoluções MPRJ`. Gera `ai-index.json`, constrói o Quartz com `NODE_OPTIONS="--max-old-space-size=4096"` e publica no GitHub Pages (`https://gcsimao.github.io/mprj-resolucoes-md/`).
+- **Sincronização manual unificada ([`sync.yml`](./.github/workflows/sync.yml)):** apenas `workflow_dispatch` (disparo manual eventual; o agendamento diário passou para o Cloud Run). Executa `--collection all --incremental` com **isolamento de falhas**:
+  > **Nota operacional (GeoIP do MPRJ):** o firewall de `www.mprj.mp.br` (`177.47.117.39`) bloqueia conexões TCP dos runners padrão `ubuntu-latest` do GitHub (Azure EUA). Com o isolamento de falhas ativo, o CNMP sincroniza mesmo quando o MPRJ dá timeout no runner. Por isso o sync diário roda no Cloud Run (Brasil); em disparos manuais por aqui, use **`sincronizar.bat`** localmente ou o secret opcional **`MPRJ_PROXY_URL`** para o MPRJ.
+- **Publicação da Wiki ([`deploy.yml`](./.github/workflows/deploy.yml)):** disparado em `push` na `main` (inclusive os commits do Cloud Run), `workflow_dispatch` e após conclusão bem-sucedida de `Sincronizar Resoluções MPRJ`. Gera `ai-index.json`, constrói o Quartz com `NODE_OPTIONS="--max-old-space-size=4096"` e publica no GitHub Pages (`https://gcsimao.github.io/mprj-resolucoes-md/`).
