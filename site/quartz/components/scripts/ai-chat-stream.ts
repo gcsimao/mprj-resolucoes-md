@@ -91,6 +91,19 @@ export function extractDelta(format: StreamFormat, json: any): string {
   return typeof piece === "string" ? piece : ""
 }
 
+/**
+ * Raciocínio interno devolvido à parte por modelos que "pensam" antes de responder (Groq gpt-oss/qwen3:
+ * `reasoning`; outros: `reasoning_content`). Só serve para diagnosticar resposta vazia: nunca é exibido.
+ */
+export function extractReasoning(format: StreamFormat, json: any): string {
+  if (Array.isArray(json)) return json.map((item) => extractReasoning(format, item)).join("")
+  if (format !== "openai") return ""
+  const choice = json?.choices?.[0]
+  const src = choice?.delta ?? choice?.message
+  const piece = src?.reasoning ?? src?.reasoning_content
+  return typeof piece === "string" ? piece : ""
+}
+
 /** Texto de uma resposta completa em JSON (sem streaming). O Gemini pode mandar uma lista de pedaços. */
 export function extractFullText(format: StreamFormat, json: any): string {
   if (Array.isArray(json)) return json.map((item) => extractFullText(format, item)).join("")
@@ -136,6 +149,8 @@ export async function readLlmStream(
   onDelta: (accumulated: string) => void,
   /** Chamado com o último motivo de fim informado pelo provedor (se houver). */
   onFinish?: (reason: FinishReason) => void,
+  /** Chamado quando chega raciocínio interno (sem o texto, que não é exibido). */
+  onReasoning?: () => void,
 ): Promise<string> {
   let finishReason: FinishReason | null = null
   const noteFinish = (json: any) => {
@@ -158,6 +173,7 @@ export async function readLlmStream(
     }
     const text = extractFullText(format, json)
     noteFinish(json)
+    if (onReasoning && extractReasoning(format, json)) onReasoning()
     if (text) onDelta(text)
     return text
   }
@@ -186,6 +202,7 @@ export async function readLlmStream(
     const message = apiErrorMessage(json)
     if (message) throw new StreamApiError(message)
     noteFinish(json)
+    if (onReasoning && extractReasoning(format, json)) onReasoning()
     const piece = extractDelta(format, json)
     if (piece) {
       accumulated += piece

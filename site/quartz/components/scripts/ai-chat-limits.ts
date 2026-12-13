@@ -17,8 +17,6 @@ export const MAX_TOKENS_MAX = 32768
 /** Acima disto, no Groq, a conta não é a gratuita (Dev Tier): volta o contexto amplo. */
 export const GROQ_FREE_OUTPUT_CEILING = 1000
 
-/** Chave do limite manual no localStorage (só neste dispositivo; nunca vai para a nuvem). */
-export const MAX_TOKENS_STORAGE_KEY = "mprj_ai_max_tokens"
 
 /** Raciocínio interno do Gemini 2.5 Flash/Pro (o Flash-Lite já vem sem raciocínio). */
 export const GEMINI_THINKING_BUDGET = 2048
@@ -156,20 +154,23 @@ export const WIDE_CONTEXT_BUDGET: Readonly<ContextBudget> = {
   total: 54000,
 }
 
-/** Groq gratuito (TPM de 6–12 mil tokens): ~16 mil caracteres, com prioridade à norma em tela e às top 2. */
+/**
+ * Groq gratuito (6–7 mil tokens de entrada por minuto): ~11,5 mil caracteres, para prompt do sistema +
+ * histórico + normas caberem de primeira. Prioridade à norma em tela e às top 2.
+ */
 export const LEAN_CONTEXT_BUDGET: Readonly<ContextBudget> = {
-  currentPage: 7000,
-  topPrimary: 3500,
-  midPrimary: 1200,
-  refFirst: 6000,
-  refOther: 2500,
-  supportArticle: 900,
-  refTopicLead: 2000,
-  refTopicSupport: 900,
-  relatedExcerpt: 160,
-  relatedReserve: 1200,
-  supportReserveCap: 2000,
-  total: 16000,
+  currentPage: 5500,
+  topPrimary: 2600,
+  midPrimary: 900,
+  refFirst: 4500,
+  refOther: 1800,
+  supportArticle: 700,
+  refTopicLead: 1500,
+  refTopicSupport: 700,
+  relatedExcerpt: 140,
+  relatedReserve: 900,
+  supportReserveCap: 1500,
+  total: 11500,
 }
 
 export function contextBudgetFor(profile: ContextProfile): ContextBudget {
@@ -200,7 +201,8 @@ export function shrinkContextBudget(base: ContextBudget, totalChars: number): Co
 
 // ---------- Erro 429 do Groq ----------
 
-export type GroqLimitKind = "otpm" | "tpm" | "rpm" | "rpd" | "tpd" | "unknown"
+/** "itpm" = só entrada (input tokens per minute); "tpm" = entrada + saída; "otpm" = só saída. */
+export type GroqLimitKind = "otpm" | "itpm" | "tpm" | "rpm" | "rpd" | "tpd" | "unknown"
 
 export interface GroqRateLimitInfo {
   kind: GroqLimitKind
@@ -213,6 +215,7 @@ export interface GroqRateLimitInfo {
 
 const KIND_PATTERNS: [GroqLimitKind, RegExp][] = [
   ["otpm", /\(OTPM\)|output tokens per minute/i],
+  ["itpm", /\(ITPM\)|input tokens per minute/i],
   ["tpd", /\(TPD\)|tokens per day/i],
   ["rpd", /\(RPD\)|requests per day/i],
   ["rpm", /\(RPM\)|requests per minute/i],
@@ -242,7 +245,7 @@ function parseRetryAfter(message: string): number | null {
 /** Lê a mensagem de erro 429 do Groq (null se não parece um limite de uso). */
 export function parseGroqRateLimitError(message: string): GroqRateLimitInfo | null {
   const msg = String(message || "")
-  if (!/rate limit|request too large|per (?:minute|day)|\((?:O?TPM|RPM|RPD|TPD)\)|reduce max_tokens/i.test(msg)) {
+  if (!/rate limit|request too large|per (?:minute|day)|\((?:[OI]?TPM|RPM|RPD|TPD)\)|reduce max_tokens/i.test(msg)) {
     return null
   }
   let kind: GroqLimitKind = "unknown"
@@ -269,6 +272,8 @@ export interface GroqAdjustment {
   maxTokens: number
   /** Novo teto global de caracteres do contexto (só quando o contexto foi reduzido). */
   contextChars: number | null
+  /** Caracteres a tirar das mensagens mais antigas do histórico (0 = histórico intacto). */
+  historyCharsToDrop: number
 }
 
 /** Caracteres por token em português (margem conservadora). */
@@ -285,28 +290,51 @@ export function computeAdjustedGroqParams(p: {
   maxTokens: number
   contextChars: number
   fixedChars: number
+  /** Parte de fixedChars que vem do histórico da conversa (pode ser cortada, da mais antiga para a mais nova). */
+  historyChars?: number
 }): GroqAdjustment | null {
   const { info, maxTokens, contextChars, fixedChars } = p
+  const historyChars = p.historyChars ?? 0
   if (info.kind === "otpm") {
     if (!info.limit || info.limit <= 0) return null
     const next = Math.max(MAX_TOKENS_MIN, Math.floor(info.limit * 0.9))
     if (next >= maxTokens || next >= info.limit) return null
-    return { kind: "output", maxTokens: next, contextChars: null }
+    return { kind: "output", maxTokens: next, contextChars: null, historyCharsToDrop: 0 }
   }
-  if (info.kind === "tpm") {
+  if (info.kind === "tpm" || info.kind === "itpm") {
     const { limit, requested } = info
     // Sem "Requested" acima do limite, é a janela de 1 minuto cheia: esperar resolve, encolher não
     if (!limit || !requested || requested <= limit) return null
-    const usable = Math.floor(limit * 0.9)
     let nextMax = maxTokens
-    // Teto de saída que sozinho come mais de 60% da cota: encolhe também (contas Dev Tier com limite manual alto)
-    if (usable - nextMax < usable * 0.4) nextMax = Math.max(MAX_TOKENS_MIN, Math.floor(usable * 0.2))
-    const fixedTokens = Math.ceil(fixedChars / CHARS_PER_TOKEN)
-    const byTokens = (usable - nextMax - fixedTokens) * CHARS_PER_TOKEN
-    const byRatio = Math.floor(contextChars * (limit / requested) * 0.9)
-    const next = Math.min(byTokens, byRatio)
-    if (next < MIN_CONTEXT_CHARS || next >= contextChars) return null
-    return { kind: nextMax < maxTokens ? "both" : "context", maxTokens: nextMax, contextChars: next }
+    // TPM conta também o max_tokens; ITPM só a entrada
+    const countsOutput = info.kind === "tpm"
+    if (countsOutput) {
+      const usable = Math.floor(limit * 0.9)
+      // Teto de saída que sozinho come mais de 60% da cota: encolhe também (Dev Tier com limite manual alto)
+      if (usable - nextMax < usable * 0.4) nextMax = Math.max(MAX_TOKENS_MIN, Math.floor(usable * 0.2))
+    }
+    const inputRequested = Math.max(1, requested - (countsOutput ? maxTokens : 0))
+    const inputLimit = limit - (countsOutput ? nextMax : 0)
+    if (inputLimit <= 0) return null
+    // Proporção real Limit/Requested com folga de 80% sobre tudo o que vai na entrada
+    const totalChars = contextChars + fixedChars
+    const targetTotal = Math.floor(totalChars * Math.min(1, inputLimit / inputRequested) * 0.8)
+    const excess = totalChars - targetTotal
+    let next = contextChars - excess
+    let historyCharsToDrop = 0
+    if (next < MIN_CONTEXT_CHARS) {
+      // As normas sozinhas não bastam: o resto sai das mensagens mais antigas da conversa
+      next = Math.min(contextChars, MIN_CONTEXT_CHARS)
+      historyCharsToDrop = excess - (contextChars - next)
+      if (historyCharsToDrop > historyChars) return null
+    }
+    if (next >= contextChars && historyCharsToDrop === 0 && nextMax >= maxTokens) return null
+    return {
+      kind: nextMax < maxTokens ? "both" : "context",
+      maxTokens: nextMax,
+      contextChars: next < contextChars ? next : null,
+      historyCharsToDrop,
+    }
   }
   return null
 }
@@ -329,6 +357,7 @@ export function describeGroqRateLimit(info: GroqRateLimitInfo): string {
     case "tpd":
       return `Erro 429 (Groq): a cota diária de tokens deste modelo acabou. Escolha outro modelo na aba API ou tente de novo em ${wait}.`
     case "tpm":
+    case "itpm":
       return `Erro 429 (Groq): o limite de tokens por minuto do modelo está ocupado pelas perguntas anteriores. Aguarde ${wait} e tente de novo.`
     case "otpm":
       return `Erro 429 (Groq): o limite de texto gerado por minuto do modelo está ocupado. Aguarde ${wait} e tente de novo.`
@@ -359,4 +388,32 @@ export class LlmHttpError extends Error {
     this.status = status
     this.detail = detail
   }
+}
+
+// ---------- Modelos de raciocínio no Groq (gpt-oss, qwen3) ----------
+
+/** Até este teto, o Groq gratuito reduz o raciocínio interno para sobrar espaço para a resposta. */
+export const GROQ_REASONING_CEILING = 1500
+
+export interface GroqReasoningParams {
+  reasoning_effort?: "low" | "none"
+}
+
+/**
+ * Campos extras do /chat/completions do Groq para modelos que "pensam" antes de responder:
+ * com teto baixo, gpt-oss vai com esforço "low" e qwen3 sem raciocínio ("none").
+ * Modelos comuns (ex.: Llama 3.3) e tetos acima de 1.500 (Dev Tier) não recebem nada.
+ */
+export function getGroqReasoningParams(model: string, maxTokens: number): GroqReasoningParams {
+  if (maxTokens > GROQ_REASONING_CEILING) return {}
+  if (/gpt-oss/i.test(model)) return { reasoning_effort: "low" }
+  if (/qwen3/i.test(model)) return { reasoning_effort: "none" }
+  return {}
+}
+
+/** Resposta vazia depois de gastar o limite inteiro no raciocínio interno. */
+export function reasoningExhaustedMessage(provider: string): string {
+  return provider === "groq"
+    ? "O modelo usou todo o limite de tokens no raciocínio interno antes de escrever a resposta. No plano gratuito do Groq, prefira modelos sem raciocínio (como Llama 3.3) ou aumente o limite de tokens se usar Dev Tier."
+    : "O modelo usou todo o limite de tokens no raciocínio interno antes de escrever a resposta. Aumente o limite de tokens na aba API ou escolha um modelo sem raciocínio."
 }

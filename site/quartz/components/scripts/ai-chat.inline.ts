@@ -1,5 +1,15 @@
 import { bindMaxTokensField, createSettingsModal, getEffectiveStrictMode, readCustomMaxTokens } from "./ai-chat-settings"
 import {
+  forgetApiKey,
+  getSavedApiKey,
+  getSavedModel,
+  getSavedModelCustom,
+  isApiKeyRemembered,
+  saveApiKey,
+  saveModel,
+  saveModelCustom,
+} from "./ai-chat-keys"
+import {
   LlmHttpError,
   autoAdjustNote,
   computeAdjustedGroqParams,
@@ -7,7 +17,9 @@ import {
   defaultMaxTokens,
   describeGroqRateLimit,
   geminiThinkingBudget,
+  getGroqReasoningParams,
   parseGroqRateLimitError,
+  reasoningExhaustedMessage,
   resolveTokenLimits,
   shrinkContextBudget,
   type AutoAdjustKind,
@@ -29,7 +41,7 @@ import { setupAccountSettings } from "./account-settings"
 import { FILTER_CHANGE_EVENT, getAcervoFilter } from "./acervo-filter-engine"
 import { normalizeSlug } from "./acervo-filter"
 import { loadSharedAiIndex } from "./ai-index-cache"
-import { extractFinishReason, readLlmStream, type FinishReason } from "./ai-chat-stream"
+import { extractFinishReason, extractReasoning, readLlmStream, type FinishReason } from "./ai-chat-stream"
 import {
   type AiIndexItem,
   type AiIndexPayload,
@@ -240,13 +252,17 @@ const PROVIDERS: Record<string, ProviderPreset> = {
   },
 }
 
+/** Nome curto do provedor nas mensagens ("Chave do Groq removida"). */
+const PROVIDER_SHORT_NAMES: Record<string, string> = {
+  gemini: "Gemini",
+  openai: "OpenAI",
+  groq: "Groq",
+  custom: "provedor OpenAI-Compatível / Local",
+}
+
 const STORAGE_KEYS = {
   provider: "mprj_ai_provider",
-  modelSelect: "mprj_ai_model_select",
-  modelCustom: "mprj_ai_model_custom",
   baseUrl: "mprj_ai_base_url",
-  remember: "mprj_ai_remember_key",
-  apiKey: "mprj_ai_api_key",
   history: "mprj_ai_chat_history_v1",
   isOpen: "mprj_ai_chat_open_v1",
   /** Aviso pendente no botão flutuante ("ready" | "error"), mantido entre navegações SPA. */
@@ -664,28 +680,6 @@ async function fetchFullArticleText(
   return { text: "", citations: [] }
 }
 
-function getSavedApiKey(): string {
-  return sessionStorage.getItem(STORAGE_KEYS.apiKey) || localStorage.getItem(STORAGE_KEYS.apiKey) || ""
-}
-
-function saveApiKey(key: string, remember: boolean): void {
-  sessionStorage.setItem(STORAGE_KEYS.apiKey, key)
-  if (remember) {
-    localStorage.setItem(STORAGE_KEYS.remember, "1")
-    localStorage.setItem(STORAGE_KEYS.apiKey, key)
-  } else {
-    localStorage.removeItem(STORAGE_KEYS.remember)
-    localStorage.removeItem(STORAGE_KEYS.apiKey)
-  }
-}
-
-function forgetApiKey(): void {
-  sessionStorage.removeItem(STORAGE_KEYS.apiKey)
-  localStorage.removeItem(STORAGE_KEYS.apiKey)
-  localStorage.removeItem(STORAGE_KEYS.remember)
-  clearCachedModels()
-}
-
 /**
  * Limpa as mensagens de uma conversa salva: remove "carregando" e lixo, garante messageId nas respostas
  * e marca pergunta sem resposta (navegação durante o envio) como interrompida, para permitir "Tentar de novo".
@@ -776,6 +770,11 @@ async function callLlmApi(params: {
   onFinish?: (reason: FinishReason) => void
   /** Com callback, a resposta chega em streaming (SSE): `onDelta(texto acumulado)` a cada trecho. */
   onDelta?: (accumulated: string) => void
+  /**
+   * Testar conexão: resposta vazia por limite de tamanho ou só com raciocínio interno devolve ""
+   * em vez de erro (HTTP 200 já prova que chave e modelo funcionam).
+   */
+  acceptEmptyAnswer?: boolean
 }): Promise<string> {
   const { provider, apiKey, model, baseUrl, systemPrompt, messages, signal, onDelta } = params
   let lastFinish: FinishReason | null = null
@@ -785,6 +784,16 @@ async function callLlmApi(params: {
     userOnFinish?.(r)
   }
   const streaming = typeof onDelta === "function"
+  let sawReasoning = false
+  const onReasoning = () => {
+    sawReasoning = true
+  }
+  /** Resposta vazia: no teste de conexão vale como OK; no chat, explica o motivo. */
+  const emptyAnswer = (who: string): string => {
+    if (params.acceptEmptyAnswer && (sawReasoning || lastFinish === "length")) return ""
+    if (sawReasoning && lastFinish !== "safety") throw new Error(reasoningExhaustedMessage(provider))
+    throw new Error(emptyAnswerMessage(who, lastFinish))
+  }
   // Folga ampla: minutas (ofícios, recomendações) passam fácil de 1.400 tokens. No Gemini o limite
   // inclui o "raciocínio" (thinking) dos modelos 2.5+, por isso vai mais alto que nos demais.
   // Groq gratuito: 900, dentro do limite de 1.000 tokens de saída por minuto (ai-chat-limits.ts).
@@ -825,16 +834,14 @@ async function callLlmApi(params: {
     }
     if (streaming) {
       const text = await readLlmStream(resp, "gemini", onDelta!, onFinishWrapped)
-      if (!text) throw new Error(emptyAnswerMessage("A API do Gemini", lastFinish))
-      return text
+      return text || emptyAnswer("A API do Gemini")
     }
     const data = await resp.json()
     const reason = extractFinishReason("gemini", data)
     if (reason) onFinishWrapped(reason)
     const parts = data?.candidates?.[0]?.content?.parts
     const text = Array.isArray(parts) ? parts.map((p: any) => p.text || "").join("") : ""
-    if (!text) throw new Error(emptyAnswerMessage("A API do Gemini", lastFinish))
-    return text
+    return text || emptyAnswer("A API do Gemini")
   }
 
   const rootUrl = getProviderBaseUrl(provider, baseUrl)
@@ -842,36 +849,49 @@ async function callLlmApi(params: {
     throw new Error("Informe a Base URL do provedor OpenAI-Compatível.")
   }
 
-  const resp = await fetch(`${rootUrl}/chat/completions`, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-    },
-    body: JSON.stringify({
-      model: model.trim(),
-      temperature: 0.2,
-      max_tokens: maxTokens,
-      messages: [{ role: "system", content: systemPrompt }, ...messages],
-      ...(streaming ? { stream: true } : {}),
-    }),
-  })
+  // Groq + modelo de raciocínio (gpt-oss, qwen3) com teto baixo: menos raciocínio, mais resposta
+  let reasoningParams = provider === "groq" ? getGroqReasoningParams(model, maxTokens) : {}
+  let resp: Response
+  for (;;) {
+    resp = await fetch(`${rootUrl}/chat/completions`, {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: model.trim(),
+        temperature: 0.2,
+        max_tokens: maxTokens,
+        ...reasoningParams,
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+        ...(streaming ? { stream: true } : {}),
+      }),
+    })
+    // Modelo que recusa reasoning_effort (HTTP 400): repete 1 vez sem o campo
+    if (resp.status === 400 && Object.keys(reasoningParams).length > 0) {
+      console.debug("[Assistente IA] Groq recusou reasoning_effort; repetindo sem o campo.")
+      reasoningParams = {}
+      void resp.body?.cancel().catch(() => {})
+      continue
+    }
+    break
+  }
   if (!resp.ok) {
     throw apiHttpError(resp.status, await resp.text())
   }
   if (streaming) {
     // Provedor custom sem SSE responde em JSON: readLlmStream lê a resposta inteira
-    const text = await readLlmStream(resp, "openai", onDelta!, onFinishWrapped)
-    if (!text) throw new Error(emptyAnswerMessage("A API", lastFinish))
-    return text
+    const text = await readLlmStream(resp, "openai", onDelta!, onFinishWrapped, onReasoning)
+    return text || emptyAnswer("A API")
   }
   const data = await resp.json()
   const reason = extractFinishReason("openai", data)
   if (reason) onFinishWrapped(reason)
+  if (extractReasoning("openai", data)) onReasoning()
   const text = data?.choices?.[0]?.message?.content
-  if (!text) throw new Error(emptyAnswerMessage("A API", lastFinish))
-  return String(text)
+  return text ? String(text) : emptyAnswer("A API")
 }
 
 function looksLikePlausibleApiKey(provider: string, key: string): boolean {
@@ -1174,7 +1194,7 @@ function initAiChat() {
             const provider = providerSel.value
             return {
               provider,
-              apiKey: apiKeyInput.value.trim() || getSavedApiKey(),
+              apiKey: apiKeyInput.value.trim() || getSavedApiKey(provider),
               model: getActiveModel(),
               baseUrl: getProviderBaseUrl(provider, baseUrlInput?.value.trim() || ""),
             }
@@ -1526,7 +1546,7 @@ function initAiChat() {
       modelSel!.value = ""
     }
 
-    localStorage.setItem(STORAGE_KEYS.modelSelect, modelSel!.value)
+    saveModel(providerKey, modelSel!.value)
     modelCustomInput!.hidden = modelSel!.value !== "__custom__"
 
     if (isSynced) {
@@ -1543,6 +1563,13 @@ function initAiChat() {
     updateStatusBadge()
   }
 
+  /** Preenche chave, "Lembrar chave" e modelo digitado com o que está salvo para este provedor. */
+  function loadProviderCredentials(providerKey: string) {
+    apiKeyInput!.value = getSavedApiKey(providerKey)
+    if (rememberChk) rememberChk.checked = isApiKeyRemembered(providerKey)
+    modelCustomInput!.value = getSavedModelCustom(providerKey)
+  }
+
   function renderProviderOptions(providerKey: string, preserveSaved = false) {
     const preset = PROVIDERS[providerKey] || PROVIDERS.gemini
     if (baseUrlWrap) baseUrlWrap.hidden = providerKey !== "custom"
@@ -1556,7 +1583,7 @@ function initAiChat() {
     }
 
     const cached = loadCachedModels(providerKey)
-    const savedModel = preserveSaved ? localStorage.getItem(STORAGE_KEYS.modelSelect) || "" : ""
+    const savedModel = preserveSaved ? getSavedModel(providerKey) : ""
 
     if (cached && cached.length > 0) {
       populateModelSelect(providerKey, cached, { preferredId: savedModel || undefined, isSynced: true })
@@ -1931,7 +1958,7 @@ function initAiChat() {
         .catch(() => {})
       refreshIndexStatus()
       // Se já existe chave salva mas os modelos ainda não estão no cache, sincroniza automaticamente
-      if (!loadCachedModels(providerSel!.value) && getSavedApiKey()) {
+      if (!loadCachedModels(providerSel!.value) && getSavedApiKey(providerSel!.value)) {
         void syncModelsForCurrentProvider(true)
       }
     }
@@ -1941,9 +1968,7 @@ function initAiChat() {
   const savedProvider = localStorage.getItem(STORAGE_KEYS.provider) || "gemini"
   providerSel.value = PROVIDERS[savedProvider] ? savedProvider : "gemini"
   if (baseUrlInput) baseUrlInput.value = localStorage.getItem(STORAGE_KEYS.baseUrl) || ""
-  modelCustomInput.value = localStorage.getItem(STORAGE_KEYS.modelCustom) || ""
-  apiKeyInput.value = getSavedApiKey()
-  if (rememberChk) rememberChk.checked = localStorage.getItem(STORAGE_KEYS.remember) === "1"
+  loadProviderCredentials(providerSel.value)
   if (includeRevokedChk) {
     includeRevokedChk.checked = sessionStorage.getItem(STORAGE_KEYS.includeRevoked) === "1"
   }
@@ -2136,8 +2161,14 @@ function initAiChat() {
   window.addCleanup(() => document.removeEventListener(USER_DATA_EVENT, syncStrictUi))
 
   on(providerSel, "change", () => {
+    // Os dados do provedor anterior já estão salvos (cada campo grava ao digitar); traz os do novo
+    if (keyDebounceTimer !== null) window.clearTimeout(keyDebounceTimer)
+    keyDebounceTimer = null
     localStorage.setItem(STORAGE_KEYS.provider, providerSel.value)
-    renderProviderOptions(providerSel.value, false)
+    loadProviderCredentials(providerSel.value)
+    if (testResult) testResult.hidden = true
+    renderProviderOptions(providerSel.value, true)
+    updateStatusBadge()
     syncStrictUi()
     if (looksLikePlausibleApiKey(providerSel.value, apiKeyInput.value)) {
       void syncModelsForCurrentProvider(true)
@@ -2145,13 +2176,13 @@ function initAiChat() {
   })
 
   on(modelSel, "change", () => {
-    localStorage.setItem(STORAGE_KEYS.modelSelect, modelSel.value)
+    saveModel(providerSel.value, modelSel.value)
     modelCustomInput.hidden = modelSel.value !== "__custom__"
     updateStatusBadge()
   })
 
   on(modelCustomInput, "input", () => {
-    localStorage.setItem(STORAGE_KEYS.modelCustom, modelCustomInput.value.trim())
+    saveModelCustom(providerSel.value, modelCustomInput.value)
     updateStatusBadge()
   })
 
@@ -2165,7 +2196,7 @@ function initAiChat() {
 
   on(apiKeyInput, "input", () => {
     const val = apiKeyInput.value.trim()
-    saveApiKey(val, Boolean(rememberChk?.checked))
+    saveApiKey(providerSel.value, val, Boolean(rememberChk?.checked))
     updateStatusBadge()
 
     if (keyDebounceTimer !== null) window.clearTimeout(keyDebounceTimer)
@@ -2177,7 +2208,7 @@ function initAiChat() {
   })
 
   on(rememberChk, "change", () => {
-    saveApiKey(apiKeyInput.value.trim(), Boolean(rememberChk?.checked))
+    saveApiKey(providerSel.value, apiKeyInput.value.trim(), Boolean(rememberChk?.checked))
   })
 
   on(includeRevokedChk, "change", () => {
@@ -2227,15 +2258,18 @@ function initAiChat() {
   })
 
   on(forgetBtn, "click", () => {
-    forgetApiKey()
+    // Só a chave do provedor selecionado; as dos outros provedores ficam intactas
+    const provider = providerSel.value
+    forgetApiKey(provider)
+    clearCachedModels(provider)
     clearFeedbackLog()
     apiKeyInput.value = ""
     if (rememberChk) rememberChk.checked = false
-    renderProviderOptions(providerSel.value, false)
+    renderProviderOptions(provider, true)
     if (testResult) {
       testResult.hidden = false
       testResult.className = "ai-test-result ok"
-      testResult.textContent = "Chave removida da memória deste navegador."
+      testResult.textContent = `Chave do ${PROVIDER_SHORT_NAMES[provider] ?? provider} removida deste navegador. As chaves dos outros provedores continuam salvas.`
     }
     updateStatusBadge()
   })
@@ -2272,21 +2306,27 @@ function initAiChat() {
         throw new Error("Selecione ou digite um modelo válido antes de testar.")
       }
 
-      await callLlmApi({
+      // 256 (não 16): modelos de raciocínio gastam tokens "pensando" antes de escrever o "OK".
+      // No Groq, callLlmApi ainda reduz o raciocínio (reasoning_effort) com esse teto baixo.
+      const reply = await callLlmApi({
         provider,
         apiKey,
         model,
         baseUrl,
         systemPrompt: "Responda apenas: OK",
         messages: [{ role: "user", content: "Teste de conexão." }],
-        maxTokens: 16,
+        maxTokens: 256,
+        acceptEmptyAnswer: true,
       })
 
       if (testResult) {
         testResult.className = "ai-test-result ok"
-        testResult.textContent = `Conexão validada com sucesso (${PROVIDERS[provider]?.label ?? provider} · ${model})!`
+        const label = `${PROVIDERS[provider]?.label ?? provider} · ${model}`
+        testResult.textContent = reply
+          ? `Conexão validada com sucesso (${label})!`
+          : `Conexão OK (modelo de raciocínio): a chave e o modelo responderam (${label}). O teste curto não chegou a escrever o texto, o que é normal nesses modelos.`
       }
-      saveApiKey(apiKey, Boolean(rememberChk?.checked))
+      saveApiKey(provider, apiKey, Boolean(rememberChk?.checked))
       updateStatusBadge()
     } catch (err: any) {
       if (testResult) {
@@ -2363,7 +2403,7 @@ function initAiChat() {
       Boolean(browserUserDataStore().get().preferences.aiStrictMode),
     ).strict
     // Teto de saída (automático ou o da aba API) e perfil de contexto: enxuto no Groq gratuito
-    const limits = resolveTokenLimits(provider, model, readCustomMaxTokens())
+    const limits = resolveTokenLimits(provider, model, readCustomMaxTokens(provider))
     const baseBudget = contextBudgetFor(limits.contextProfile)
 
     // Caminhos absolutos e estado da página capturados agora: a navegação SPA no meio do turno muda a pasta
@@ -2571,7 +2611,7 @@ function initAiChat() {
       }
 
       // Orçamentos em ai-chat-limits.ts: amplo (14.000 nas top 2 + 4.500 nas demais, teto 54.000)
-      // ou enxuto no Groq gratuito (~16.000 no total)
+      // ou enxuto no Groq gratuito (~11.500 no total)
       // Com diploma citado na pergunta, as resoluções viram complemento (texto mais curto)
       const TOP_PRIMARY_FULL_COUNT = hasExplicitRefs || refTopicRole === "lead" ? 0 : 2
       const MID_PRIMARY_FULL_COUNT = 5
@@ -2900,7 +2940,7 @@ ${outline}`)
         noNormsFound: nothingFound,
       })
 
-      const priorTurns = cleanTurnsForContext(msgs)
+      let priorTurns = cleanTurnsForContext(msgs)
       const questionPart =
         `Pergunta do usuário:\n${question}` +
         (quoted ? `\n\nTrecho citado pelo usuário (${quoteReference(quoted)}):\n“${quoted.text}”` : "") +
@@ -2945,7 +2985,7 @@ ${outline}`)
       let maxTokens = limits.maxTokens
       let autoAdjusted: AutoAdjustKind | undefined
       let answer = ""
-      // Groq: um 429 de tamanho (OTPM/TPM) ganha 1 única nova tentativa com teto/contexto reduzido
+      // Groq: um 429/413 de tamanho (OTPM, ITPM ou TPM) ganha 1 única nova tentativa com teto/contexto reduzido
       for (let attempt = 0; ; attempt++) {
         try {
           answer = await callLlmApi({
@@ -2969,21 +3009,27 @@ ${outline}`)
           })
           break
         } catch (err) {
-          if (signal.aborted || provider !== "groq" || !(err instanceof LlmHttpError) || err.status !== 429) throw err
+          if (signal.aborted || provider !== "groq" || !(err instanceof LlmHttpError) || (err.status !== 429 && err.status !== 413)) throw err
           const info = parseGroqRateLimitError(err.detail)
           if (!info) throw err
-          const fixedChars =
-            systemPrompt.length + questionPart.length + priorTurns.reduce((n, m) => n + m.content.length, 0)
+          const historyChars = priorTurns.reduce((n, m) => n + m.content.length, 0)
+          const fixedChars = systemPrompt.length + questionPart.length + historyChars
           const adj =
             attempt === 0
-              ? computeAdjustedGroqParams({ info, maxTokens, contextChars: contextText.length, fixedChars })
+              ? computeAdjustedGroqParams({ info, maxTokens, contextChars: contextText.length, fixedChars, historyChars })
               : null
           if (!adj) throw new Error(describeGroqRateLimit(info))
-          console.debug("[Assistente IA] Groq 429: nova tentativa com limites reduzidos", info, adj)
+          console.debug(`[Assistente IA] Groq ${err.status}: nova tentativa com limites reduzidos`, info, adj)
           maxTokens = adj.maxTokens
           if (adj.contextChars !== null) {
             budget = shrinkContextBudget(budget, adj.contextChars)
             contextText = assembleContext(budget, true).join("\n\n")
+          }
+          // Normas sozinhas não bastaram: tira pares pergunta/resposta mais antigos da conversa
+          let toDrop = adj.historyCharsToDrop
+          while (toDrop > 0 && priorTurns.length >= 2) {
+            toDrop -= priorTurns[0].content.length + priorTurns[1].content.length
+            priorTurns = priorTurns.slice(2)
           }
           autoAdjusted = adj.kind
           activeTurn.partialText = ""
