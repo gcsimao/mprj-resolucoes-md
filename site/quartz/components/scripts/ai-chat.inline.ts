@@ -1645,7 +1645,7 @@ function initAiChat() {
     cursor.setAttribute("aria-hidden", "true")
     let target: Element = bubble
     const last = bubble.lastElementChild
-    if (last) target = last.matches("ul, ol") ? (last.lastElementChild ?? last) : last
+    if (last) target = last.matches("ul, ol, blockquote") ? (last.lastElementChild ?? last) : last
     // Bloco cercado ainda aberto: o cursor fica no fim do texto do bloco
     if (target.matches(".ai-code-block")) target = target.querySelector("code") ?? bubble
     else if (target.matches("pre, table, hr, .ai-table-wrap")) target = bubble

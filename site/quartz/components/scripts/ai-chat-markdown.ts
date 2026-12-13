@@ -4,6 +4,7 @@
 // - blocos cercados (```lang … ```), inclusive abertos durante o streaming, com conteúdo literal
 //   (sem negrito/links lá dentro) e botão Copiar (o clique é tratado por delegação em ai-chat.inline.ts);
 // - subtítulos (# a ####), divisores (---, ***, ___), tabelas GFM com alinhamento;
+// - citações em bloco (> …), com parágrafos, listas e formatação inline dentro;
 // - listas com marcador, parágrafos com quebra de linha, negrito, itálico, `código` e links
 //   (só https:// e links internos da wiki; javascript:, data: e vbscript: nunca viram link).
 
@@ -96,6 +97,7 @@ const FENCE_OPEN = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/
 const HEADING = /^\s{0,3}(#{1,4})\s+(.+?)\s*#*\s*$/
 const HR = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/
 const BULLET = /^\s*[-*•+]\s+/
+const QUOTE = /^\s{0,3}>\s?(.*)$/
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
 
 /** Linguagens de texto corrido: quebram linha no balão (modelos de ofício, notificação…). */
@@ -272,7 +274,24 @@ export function formatSafeMarkdown(rawText: string, resolve: LinkResolver = defa
       continue
     }
 
-    // 2) Subtítulos: # e ## → h2, ### → h3, #### → h4
+    // 2) Citação em bloco: linhas seguidas com ">" viram um só <blockquote>; o miolo é Markdown
+    //    de novo (linha ">" vazia separa parágrafos; listas e negrito/links funcionam lá dentro)
+    if (QUOTE.test(line)) {
+      flushAll()
+      const inner: string[] = []
+      let j = i
+      while (j < lines.length) {
+        const m = QUOTE.exec(lines[j])
+        if (!m) break
+        inner.push(m[1])
+        j++
+      }
+      out.push(`<blockquote class="ai-md-quote">${formatSafeMarkdown(inner.join("\n"), resolve)}</blockquote>`)
+      i = j - 1
+      continue
+    }
+
+    // 3) Subtítulos: # e ## → h2, ### → h3, #### → h4
     const heading = HEADING.exec(line)
     if (heading) {
       flushAll()
@@ -281,14 +300,14 @@ export function formatSafeMarkdown(rawText: string, resolve: LinkResolver = defa
       continue
     }
 
-    // 3) Divisor
+    // 4) Divisor
     if (HR.test(line)) {
       flushAll()
       out.push('<hr class="ai-md-hr">')
       continue
     }
 
-    // 4) Tabela GFM: cabeçalho + separador + linhas seguidas com "|"
+    // 5) Tabela GFM: cabeçalho + separador + linhas seguidas com "|"
     if (isTableStart(lines, i)) {
       flushAll()
       const body: string[] = []
@@ -302,14 +321,14 @@ export function formatSafeMarkdown(rawText: string, resolve: LinkResolver = defa
       continue
     }
 
-    // 5) Lista com marcador
+    // 6) Lista com marcador
     if (BULLET.test(line)) {
       flushPara()
       list.push(trimmed.replace(BULLET, ""))
       continue
     }
 
-    // 6) Parágrafo
+    // 7) Parágrafo
     flushList()
     para.push(trimmed)
   }

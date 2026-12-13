@@ -109,6 +109,50 @@ describe("Markdown do chat — blocos cercados", () => {
   })
 })
 
+describe("Markdown do chat — citações em bloco", () => {
+  test("citação de uma linha, com e sem espaço depois do >", () => {
+    assert.strictEqual(formatSafeMarkdown("> Art. 1º Texto."), '<blockquote class="ai-md-quote"><p>Art. 1º Texto.</p></blockquote>')
+    assert.strictEqual(formatSafeMarkdown(">colado"), '<blockquote class="ai-md-quote"><p>colado</p></blockquote>')
+  })
+
+  test("linhas seguidas viram um só blockquote; > vazio separa parágrafos", () => {
+    const html = formatSafeMarkdown("Antes:\n> linha 1\n> linha 2\n>\n> outro parágrafo\n\nDepois.")
+    assert.strictEqual(
+      html,
+      '<p>Antes:</p><blockquote class="ai-md-quote"><p>linha 1<br>linha 2</p><p>outro parágrafo</p></blockquote><p>Depois.</p>',
+    )
+    assert.strictEqual((html.match(/<blockquote/g) ?? []).length, 1)
+  })
+
+  test("lista dentro da citação", () => {
+    assert.strictEqual(
+      formatSafeMarkdown("> Requisitos:\n> - um\n> - dois"),
+      '<blockquote class="ai-md-quote"><p>Requisitos:</p><ul><li>um</li><li>dois</li></ul></blockquote>',
+    )
+  })
+
+  test("negrito, itálico, código e link interno dentro da citação", () => {
+    const html = formatSafeMarkdown("> **Art. 9º** *caput* `§ 5º` da [Res. 1](resolucoes/2020/res-0001)")
+    assert.match(html, /^<blockquote class="ai-md-quote"><p><strong>Art\. 9º<\/strong> <em>caput<\/em> <code>§ 5º<\/code> da <a href="\.\/resolucoes\/2020\/res-0001\.html" class="internal"[^>]*>Res\. 1<\/a><\/p><\/blockquote>$/)
+  })
+
+  test("HTML e link perigoso na citação são neutralizados (XSS)", () => {
+    const html = formatSafeMarkdown('> <script>alert(1)</script> [x](javascript:void) <img src=x onerror="y">')
+    assert.ok(!/<script|<img|href="javascript/i.test(html))
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; x &lt;img/)
+  })
+
+  test("> dentro de bloco cercado continua literal", () => {
+    const html = formatSafeMarkdown("```text\n> não é citação\n```")
+    assert.ok(!html.includes("<blockquote"))
+    assert.match(html, /<code>&gt; não é citação<\/code>/)
+  })
+
+  test("&gt; no meio da linha não vira citação", () => {
+    assert.strictEqual(formatSafeMarkdown("a > b"), "<p>a &gt; b</p>")
+  })
+})
+
 describe("Markdown do chat — regressão", () => {
   test("parágrafos com quebra de linha e listas", () => {
     assert.strictEqual(formatSafeMarkdown("linha 1\nlinha 2\n\nnovo"), "<p>linha 1<br>linha 2</p><p>novo</p>")
