@@ -6,7 +6,9 @@
 // - subtítulos (# a ####), divisores (---, ***, ___), tabelas GFM com alinhamento;
 // - citações em bloco (> …), com parágrafos, listas e formatação inline dentro;
 // - listas com marcador, parágrafos com quebra de linha, negrito, itálico, `código` e links
-//   (só https:// e links internos da wiki; javascript:, data: e vbscript: nunca viram link).
+//   (só http(s):// e links internos da wiki; qualquer outro esquema, "//host" e truques com entidades
+//   HTML ou caracteres de controle no esquema nunca viram link);
+// - imagens Markdown (![alt](url)) nunca viram <img>: fica só o texto alternativo.
 
 import { aiIcon } from "./ai-chat-icons"
 
@@ -29,53 +31,140 @@ export function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;")
 }
 
-const BLOCKED_SCHEME = /^\s*(?:javascript|data|vbscript):/i
-const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i
 const INTERNAL_PREFIX = /^(?:resolucoes|conjuntas|cnmp|referencia-base|areas|indice)\b/i
 
-/** Resolução simples (sem índice): https:// externo e caminhos internos da wiki como `./slug.html`. */
-export const defaultLinkResolver: LinkResolver = (rawUrl) => {
-  const trimmed = rawUrl.trim()
-  if (!trimmed || BLOCKED_SCHEME.test(trimmed)) return null
-  if (/^https:\/\//i.test(trimmed)) return { href: trimmed, external: true }
-  if (trimmed.startsWith("./") || trimmed.startsWith("../") || INTERNAL_PREFIX.test(trimmed)) {
-    const hashAt = trimmed.indexOf("#")
-    const rawHash = hashAt >= 0 ? trimmed.slice(hashAt) : ""
+/** Entidades HTML usadas para esconder esquemas (java&colon;, java&#x09;script…). */
+const NAMED_ENTITIES: Record<string, string> = {
+  colon: ":",
+  sol: "/",
+  tab: "\t",
+  newline: "\n",
+  nbsp: " ",
+  lpar: "(",
+  rpar: ")",
+  period: ".",
+  num: "#",
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+}
+
+function decodeEntitiesOnce(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (m, body: string) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? m
+  })
+}
+
+/**
+ * Forma "canônica" da URL para conferir o esquema: decodifica entidades HTML (até 3 camadas) e
+ * tira caracteres de controle (U+0000–U+001F, U+007F) e todo espaço/quebra de linha.
+ */
+export function normalizeUrl(raw: string): string {
+  let s = raw || ""
+  for (let i = 0; i < 3; i++) {
+    const next = decodeEntitiesOnce(s)
+    if (next === s) break
+    s = next
+  }
+  return s.replace(/[\u0000-\u0020\u007f\u00a0\u2000-\u200f\u2028\u2029\ufeff]+/g, "")
+}
+
+export type CheckedUrl =
+  | { kind: "external"; href: string }
+  | { kind: "internal"; slug: string; hash: string }
+
+/**
+ * Allowlist de links da IA: só http(s):// externo ou caminho interno da wiki (resolucoes/, conjuntas/,
+ * cnmp/, referencia-base/, areas/, indice, ./ e ../). Qualquer outro esquema (javascript:, data:,
+ * vbscript:, file:, blob:…), "//host" e "\\host" → null.
+ */
+export function checkUrl(raw: string): CheckedUrl | null {
+  const url = normalizeUrl(raw)
+  if (!url) return null
+  if (/^https?:\/\/[^/\\]/i.test(url)) {
+    // Sem barra invertida nem aspas/sinais que quebrem o atributo
+    if (/[\\<>"'`]/.test(url)) return null
+    return { kind: "external", href: url }
+  }
+  if (/^[\/\\]{2}/.test(url) || /^[a-z][a-z0-9+.-]*:/i.test(url) || url.includes("\\")) return null
+  if (url.startsWith("./") || url.startsWith("../") || INTERNAL_PREFIX.test(url)) {
+    const hashAt = url.indexOf("#")
+    const rawHash = hashAt >= 0 ? url.slice(hashAt) : ""
     const hash = /^#[a-z0-9-]+$/i.test(rawHash) ? rawHash : ""
-    const slug = (hashAt >= 0 ? trimmed.slice(0, hashAt) : trimmed)
+    const slug = (hashAt >= 0 ? url.slice(0, hashAt) : url)
       .replace(/^(?:\.\.\/)+/, "")
       .replace(/^\.\//, "")
       .replace(/\.(?:md|html)$/i, "")
-    if (!slug) return null
-    return { href: `./${slug}.html${hash}`, external: false, slug }
+    // Slug da wiki: letras, números, hífen, ponto, sublinhado e barras (nada de ":" ou "..")
+    if (!slug || !/^[\w./-]+$/.test(slug) || slug.includes("..") || slug.includes(":")) return null
+    return { kind: "internal", slug, hash }
   }
   return null
 }
 
-/** Última barreira: mesmo que o resolvedor erre, só https:// ou caminho sem esquema vira href. */
-function isSafeHref(href: string): boolean {
-  if (BLOCKED_SCHEME.test(href)) return false
-  return !ANY_SCHEME.test(href) || /^https:\/\//i.test(href)
+/** Resolução simples (sem índice): http(s):// externo e caminhos internos da wiki como `./slug.html`. */
+export const defaultLinkResolver: LinkResolver = (rawUrl) => {
+  const checked = checkUrl(rawUrl)
+  if (!checked) return null
+  if (checked.kind === "external") return { href: checked.href, external: true }
+  return { href: `./${checked.slug}.html${checked.hash}`, external: false, slug: checked.slug }
 }
+
+/** Última barreira: mesmo que o resolvedor erre, só http(s):// ou caminho relativo vira href. */
+export function isSafeHref(href: string): boolean {
+  const url = normalizeUrl(href)
+  if (!url || /^[\/\\]{2}/.test(url)) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return /^https?:\/\/[^/\\]/i.test(url)
+  return true
+}
+
+/** Caracteres de controle que nunca aparecem em texto legítimo (mantém \t e \n). */
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 
 // ---- Formatação inline ----
 
-function formatInlineSegment(raw: string, resolve: LinkResolver): string {
-  let safe = escapeHtml(raw)
-  safe = safe.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {
-    const decodedUrl = rawUrl.replace(/&amp;/g, "&")
-    if (BLOCKED_SCHEME.test(decodedUrl)) return label
-    const checked = resolve(decodedUrl)
-    if (!checked || !isSafeHref(checked.href)) return label
-    if (checked.external) {
-      return `<a href="${escapeHtml(checked.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    }
-    return `<a href="${escapeHtml(checked.href)}" class="internal" data-slug="${escapeHtml(checked.slug ?? "")}">${label}</a>`
-  })
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-  safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>")
-  safe = safe.replace(/(^|\s)_([^_\n]+)_(?=[\s.,;:!?)]|$)/g, "$1<em>$2</em>")
+/** Desfaz o escape do HTML (para conferir a URL como o modelo a escreveu). */
+function unescapeHtml(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+}
+
+/** Negrito e itálico sobre texto já escapado. */
+function emphasize(safe: string): string {
   return safe
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/(^|\s)_([^_\n]+)_(?=[\s.,;:!?)]|$)/g, "$1<em>$2</em>")
+}
+
+function formatInlineSegment(raw: string, resolve: LinkResolver): string {
+  let safe = escapeHtml(raw.replace(CONTROL_CHARS, ""))
+  // Imagem Markdown nunca vira <img> (pixel de rastreio, recurso externo): fica só o texto alternativo,
+  // antes da regra de links para que "[alt](url)" de dentro dela não vire link
+  safe = safe.replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_m, alt: string) => alt)
+  // Links saem do texto e voltam no fim: negrito/itálico nunca mexem dentro do href
+  const anchors: string[] = []
+  safe = safe.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {
+    const checked = resolve(unescapeHtml(rawUrl))
+    if (!checked || !isSafeHref(checked.href)) return label
+    const text = emphasize(label)
+    const anchor = checked.external
+      ? `<a href="${escapeHtml(checked.href)}" target="_blank" rel="noopener noreferrer">${text}</a>`
+      : `<a href="${escapeHtml(checked.href)}" class="internal" data-slug="${escapeHtml(checked.slug ?? "")}">${text}</a>`
+    anchors.push(anchor)
+    return `\u0000${anchors.length - 1}\u0000`
+  })
+  return emphasize(safe).replace(/\u0000(\d+)\u0000/g, (_m, i: string) => anchors[Number(i)] ?? "")
 }
 
 /** Negrito, itálico, `código` e links. O código inline é literal (sem negrito/links dentro). */
@@ -224,7 +313,7 @@ function renderTable(header: string, sep: string, body: string[], resolve: LinkR
  * da wiki); o padrão aceita só https:// e caminhos internos.
  */
 export function formatSafeMarkdown(rawText: string, resolve: LinkResolver = defaultLinkResolver): string {
-  const lines = (rawText || "").replace(/\r\n?/g, "\n").split("\n")
+  const lines = (rawText || "").replace(/\r\n?/g, "\n").replace(CONTROL_CHARS, "").split("\n")
   const out: string[] = []
   let para: string[] = []
   let list: string[] = []

@@ -1,6 +1,6 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
-import { formatInline, formatSafeMarkdown } from "./ai-chat-markdown"
+import { checkUrl, formatInline, formatSafeMarkdown, isSafeHref } from "./ai-chat-markdown"
 
 // Textos 100% sintéticos.
 
@@ -167,8 +167,8 @@ describe("Markdown do chat — regressão", () => {
     )
   })
 
-  test("javascript:, data: e http: não viram link", () => {
-    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "vbscript:x", "http://inseguro.org"]) {
+  test("javascript:, data: e vbscript: não viram link", () => {
+    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "vbscript:x"]) {
       const html = formatSafeMarkdown(`[clique](${url})`)
       assert.ok(!html.includes("<a"), `${url} → ${html}`)
       assert.ok(html.includes("clique"))
@@ -186,5 +186,115 @@ describe("Markdown do chat — regressão", () => {
 
   test("texto vazio", () => {
     assert.strictEqual(formatSafeMarkdown(""), "")
+  })
+})
+
+describe("Markdown do chat — endurecimento de segurança", () => {
+  const RAW_HTML = ["<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<svg/onload=alert(1)>", '<iframe src="https://x.test"></iframe>', '<a href="javascript:alert(1)">x</a>']
+  const NO_ELEMENT = /<(?:script|img|svg|iframe)\b|<a href="javascript/i
+
+  test("HTML cru vira texto em parágrafo, subtítulo, lista, tabela, citação e bloco cercado", () => {
+    for (const tag of RAW_HTML) {
+      const md = [
+        `Texto ${tag} fim`,
+        "",
+        `## Título ${tag}`,
+        "",
+        `- item ${tag}`,
+        "",
+        "| A | B |",
+        "|---|---|",
+        `| ${tag} | ok |`,
+        "",
+        `> citado ${tag}`,
+        "",
+        "```text",
+        tag,
+        "```",
+      ].join("\n")
+      // O ícone SVG do botão Copiar é do próprio módulo (estático): sai antes de procurar tags do modelo
+      const html = formatSafeMarkdown(md).replace(/<button type="button" class="ai-code-copy"[\s\S]*?<\/button>/g, "")
+      assert.ok(!NO_ELEMENT.test(html), `${tag} → ${html}`)
+      assert.ok(!/\son(?:error|load)=/i.test(html.replace(/&[a-z]+;|&#\d+;/g, "")) || html.includes("&lt;"), tag)
+      assert.ok(html.includes("&lt;"), "o texto da tag aparece escapado")
+    }
+  })
+
+  test("imagem Markdown nunca vira <img> nem link quebrado: fica só o texto alternativo", () => {
+    for (const md of ["![pixel](https://evil.test/p.png)", "![x](data:image/svg+xml,<svg onload=alert(1)>)", "Veja ![logo](resolucoes/2020/res-1) aqui"]) {
+      const html = formatSafeMarkdown(md)
+      assert.ok(!/<img|<a\b|<svg/i.test(html), `${md} → ${html}`)
+    }
+    assert.strictEqual(formatSafeMarkdown("![pixel](https://evil.test/p.png)"), "<p>pixel</p>")
+    assert.strictEqual(formatSafeMarkdown("Veja ![logo](x.png) e [site](https://exemplo.org)"),
+      '<p>Veja logo e <a href="https://exemplo.org" target="_blank" rel="noopener noreferrer">site</a></p>')
+  })
+
+  test("links com esquema perigoso, disfarçado ou protocol-relative ficam só texto", () => {
+    for (const url of [
+      "javascript:alert(1)",
+      "JaVaScRiPt:alert(1)",
+      "java&#x09;script:alert(1)",
+      "java&#9;script:alert(1)",
+      "javascript&colon;alert(1)",
+      "&#106;avascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+      "blob:https://x.test/1",
+      "//evil.test/x",
+      "\\\\evil.test\\x",
+    ]) {
+      const html = formatSafeMarkdown(`[clique](${url})`)
+      assert.ok(!html.includes("<a"), `${url} → ${html}`)
+      assert.ok(html.includes("clique"))
+      assert.strictEqual(checkUrl(url), null, url)
+    }
+  })
+
+  test("caracteres de controle e espaços no esquema não escapam da checagem", () => {
+    assert.strictEqual(checkUrl("java\u0000script:alert(1)"), null)
+    assert.strictEqual(checkUrl(" jav\u0001ascript:alert(1)"), null)
+    assert.strictEqual(checkUrl("java\nscript:alert(1)"), null)
+    assert.strictEqual(isSafeHref("java\tscript:alert(1)"), false)
+    assert.strictEqual(isSafeHref("//evil.test"), false)
+    assert.strictEqual(isSafeHref("./resolucoes/2026/res-2814.html"), true)
+  })
+
+  test("asterisco ou sublinhado na URL não entram no href como <em>", () => {
+    const html = formatInline("[pág](https://exemplo.org/a*b*c) e **negrito** [**Res. 1**](resolucoes/2020/res-1)")
+    assert.ok(html.includes('href="https://exemplo.org/a*b*c"'), html)
+    assert.ok(html.includes("<strong>negrito</strong>"))
+    assert.ok(html.includes('data-slug="resolucoes/2020/res-1"><strong>Res. 1</strong></a>'), html)
+  })
+
+  test("regressão: links internos da wiki, âncora de artigo e http(s) externos", () => {
+    assert.strictEqual(
+      formatInline("[Res. 2.814](resolucoes/2026/res-2814.html)"),
+      '<a href="./resolucoes/2026/res-2814.html" class="internal" data-slug="resolucoes/2026/res-2814">Res. 2.814</a>',
+    )
+    assert.strictEqual(
+      formatInline("[Art. 35](referencia-base/ref-lc-rj-106-2003.html#art-35)"),
+      '<a href="./referencia-base/ref-lc-rj-106-2003.html#art-35" class="internal" data-slug="referencia-base/ref-lc-rj-106-2003">Art. 35</a>',
+    )
+    assert.strictEqual(
+      formatInline("[CNMP](https://www.cnmp.mp.br/portal/x?a=1&b=2)"),
+      '<a href="https://www.cnmp.mp.br/portal/x?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">CNMP</a>',
+    )
+    assert.strictEqual(
+      formatInline("[antigo](http://exemplo.org/p)"),
+      '<a href="http://exemplo.org/p" target="_blank" rel="noopener noreferrer">antigo</a>',
+    )
+    // caminho com ".." no meio ou esquema dentro do slug não vira link interno
+    assert.strictEqual(checkUrl("resolucoes/../../x"), null)
+  })
+
+  test("regressão: subtítulo, tabela, lista e bloco ```text com Copiar seguem iguais", () => {
+    const html = formatSafeMarkdown("## Título\n\n| A |\n|---|\n| 1 |\n\n- um\n- dois\n\n```text\nOFÍCIO\n```")
+    assert.match(html, /<h2 class="ai-md-h ai-md-h2">Título<\/h2>/)
+    assert.match(html, /<table class="ai-md-table">/)
+    assert.match(html, /<ul><li>um<\/li><li>dois<\/li><\/ul>/)
+    assert.match(html, /class="ai-code-copy"/)
+    assert.match(html, /<code>OFÍCIO<\/code>/)
   })
 })

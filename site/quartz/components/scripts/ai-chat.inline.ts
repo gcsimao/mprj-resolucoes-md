@@ -79,7 +79,7 @@ import { aiIcon } from "./ai-chat-icons"
 import { bindResizeHandle, refreshPanelLayout, syncCompactClasses } from "./ai-chat-resize"
 import { createVoiceInput } from "./ai-chat-voice"
 import { createConversationList } from "./ai-chat-conversations"
-import { escapeHtml, formatSafeMarkdown, type SafeLink } from "./ai-chat-markdown"
+import { checkUrl, escapeHtml, formatSafeMarkdown, type SafeLink } from "./ai-chat-markdown"
 import {
   bindMessageActions,
   buildAssistantActions,
@@ -333,38 +333,21 @@ function normalizeGeminiModelId(raw: string): string {
   return (raw || "").trim().replace(/^models\//i, "")
 }
 
+/**
+ * Links da resposta da IA: mesma allowlist de ai-chat-markdown.ts (`checkUrl`: só http(s):// ou caminho
+ * interno da wiki, já sem entidades e caracteres de controle no esquema) + correção do slug da referencia-base/.
+ */
 function sanitizeHref(rawHref: string, baseDir: string): SafeLink | null {
-  const trimmed = rawHref.trim()
-  if (!trimmed) return null
-  if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null
-
-  if (/^https:\/\//i.test(trimmed)) {
-    return { href: trimmed, external: true }
-  }
-
-  if (
-    trimmed.startsWith("./") ||
-    trimmed.startsWith("../") ||
-    /^(?:resolucoes|conjuntas|cnmp|referencia-base|areas|indice)\b/i.test(trimmed)
-  ) {
-    // Mantém a âncora de artigo (ex.: referencia-base/ref-cf-1988.html#art-5); descarta âncora estranha
-    const hashAt = trimmed.indexOf("#")
-    const rawHash = hashAt >= 0 ? trimmed.slice(hashAt) : ""
-    const hash = /^#[a-z0-9-]+$/i.test(rawHash) ? rawHash : ""
-    const cleanSlug = (hashAt >= 0 ? trimmed.slice(0, hashAt) : trimmed)
-      .replace(/^(?:\.\.\/)+/, "")
-      .replace(/^\.\//, "")
-      .replace(/\.(?:md|html)$/i, "")
-    if (!cleanSlug) return null
-    // Diploma da referencia-base/ inexistente (slug "quase certo" escrito pela IA): corrige ou tira o link
-    const refs = cachedIndex?.referencias
-    const finalSlug = refs && refs.length > 0 ? resolveRefSlug(cleanSlug, refs) : cleanSlug
-    if (!finalSlug) return null
-    const href = `${resolveSiteUrl(baseDir, `${finalSlug}.html`)}${hash}`
-    return { href, external: false, slug: finalSlug }
-  }
-
-  return null
+  const checked = checkUrl(rawHref)
+  if (!checked) return null
+  if (checked.kind === "external") return { href: checked.href, external: true }
+  // Mantém a âncora de artigo (ex.: referencia-base/ref-cf-1988.html#art-5); âncora estranha já saiu
+  // Diploma da referencia-base/ inexistente (slug "quase certo" escrito pela IA): corrige ou tira o link
+  const refs = cachedIndex?.referencias
+  const finalSlug = refs && refs.length > 0 ? resolveRefSlug(checked.slug, refs) : checked.slug
+  if (!finalSlug) return null
+  const href = `${resolveSiteUrl(baseDir, `${finalSlug}.html`)}${checked.hash}`
+  return { href, external: false, slug: finalSlug }
 }
 
 /** Markdown seguro da resposta (ai-chat-markdown.ts) com os links conferidos pelo índice da wiki. */
@@ -1695,6 +1678,20 @@ function initAiChat() {
     bubble.appendChild(details)
   }
 
+  /** Texto do usuário como no Markdown (parágrafos e quebras de linha), mas só por textContent. */
+  function fillPlainText(bubble: HTMLElement, text: string) {
+    bubble.textContent = ""
+    for (const block of text.replace(/\r\n?/g, "\n").split(/\n\s*\n/)) {
+      if (!block.trim()) continue
+      const p = document.createElement("p")
+      block.trim().split("\n").forEach((line, i) => {
+        if (i > 0) p.appendChild(document.createElement("br"))
+        p.appendChild(document.createTextNode(line))
+      })
+      bubble.appendChild(p)
+    }
+  }
+
   // ---- Streaming: bolha ao vivo com o texto parcial ----
   /** Texto parcial (markdown seguro) + cursor discreto no fim do último bloco. */
   function fillLiveBubble(bubble: HTMLElement, text: string) {
@@ -1795,7 +1792,9 @@ function initAiChat() {
             '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
             "</span>"
       } else {
-        bubble.innerHTML = renderMarkdown(msg.content, baseDir)
+        // Pergunta do usuário: texto puro (textContent); só a resposta da IA passa pelo Markdown seguro
+        if (msg.role === "user") fillPlainText(bubble, msg.content)
+        else bubble.innerHTML = renderMarkdown(msg.content, baseDir)
         if (msg.role === "user" && msg.quote) bubble.prepend(buildQuoteEcho(msg.quote))
         if (partialAborted) {
           const note = document.createElement("p")
