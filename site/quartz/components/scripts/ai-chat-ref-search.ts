@@ -7,6 +7,7 @@
  */
 import { expandQuery, normalizeText, PT_STOPWORDS, type PreparedIndex } from "./ai-chat-search"
 import { isStemmable, stemPt } from "./pt-stemmer"
+import { stripConversational } from "./query-conversational"
 
 /** [índice do diploma em `slugs`, âncora exata (art-35, adct-art-2), índice da seção em `secs`, palavras] */
 export type AiRefIndexRow = [number, string, number, string]
@@ -102,6 +103,8 @@ export function buildRefTerms(
 ): RefTerm[] {
   const exclude = opts.exclude ?? new Set<string>()
   const terms = new Map<string, RefTerm>()
+  // Conversa ("eu preciso…", "durante o curso de") não é assunto do artigo
+  query = stripConversational(query)
   for (const tok of queryTokens(query)) {
     if (exclude.has(tok)) continue
     const stem = refStem(tok)

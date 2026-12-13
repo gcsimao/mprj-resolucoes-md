@@ -6,6 +6,7 @@
 import type { AiRefDiploma } from "./ai-chat-referencia"
 import { normalizeSlug } from "./acervo-filter"
 import { isStemmable, stemPt, stemSet } from "./pt-stemmer"
+import { stripConversational } from "./query-conversational"
 
 export interface AiIndexItem {
   slug: string
@@ -499,6 +500,8 @@ export function searchIndex(
   opts: SearchOptions = {},
 ): SearchResult {
   const prepared = getPreparedIndex(index)
+  // Conversa ("eu preciso…", "em algum momento", "durante o curso de") não é assunto da busca
+  query = stripConversational(query)
   // FEAT-014: recorte do Filtro Global do Acervo (null = sem recorte)
   const inScope = (slug: string) => !allowedSlugs || allowedSlugs.has(normalizeSlug(slug))
   const sq = analyzeScopeQuery(query, prepared.acronymKeys)

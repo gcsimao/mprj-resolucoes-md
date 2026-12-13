@@ -4,6 +4,7 @@
 // Funções puras (sem DOM) para poderem ser testadas em Node.
 import { buildIdf, REF_STEM_FALLBACK_FACTOR, scoreArticle, stemCount, tokenCounts, type ArticleTokens, type RefTerm } from "./ai-chat-ref-search"
 import { isStemmable, stemPt } from "./pt-stemmer"
+import { stripConversational } from "./query-conversational"
 
 /** [nível do heading (2–4), título, 1º artigo, último artigo] */
 export type RefOutlineEntry = [number, string, string, string]
@@ -176,7 +177,7 @@ export function pickOutlineHeading(ref: AiRefDiploma, query: string): RefOutline
   for (const s of [...ref.siglas, ...ref.aliases, ref.apelido]) {
     for (const t of norm(s).split(/[^a-z0-9]+/)) if (t) exclude.add(t)
   }
-  const qTokens = [...new Set(contentTokens(query, exclude))]
+  const qTokens = [...new Set(contentTokens(stripConversational(query), exclude))]
   if (qTokens.length === 0) return null
   let best: RefOutlineEntry | null = null
   let bestScore = 0
