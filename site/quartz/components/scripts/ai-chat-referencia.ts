@@ -2,7 +2,8 @@
 // O ai-index.json traz só metadados + sumário estrutural de cada diploma; o texto vem sob demanda do HTML
 // da própria wiki, recortado por artigo (#art-X) ou pelo Título/Capítulo/Seção que casou com a pergunta.
 // Funções puras (sem DOM) para poderem ser testadas em Node.
-import { buildIdf, scoreArticle, stemCount, tokenCounts, type ArticleTokens, type RefTerm } from "./ai-chat-ref-search"
+import { buildIdf, REF_STEM_FALLBACK_FACTOR, scoreArticle, stemCount, tokenCounts, type ArticleTokens, type RefTerm } from "./ai-chat-ref-search"
+import { isStemmable, stemPt } from "./pt-stemmer"
 
 /** [nível do heading (2–4), título, 1º artigo, último artigo] */
 export type RefOutlineEntry = [number, string, string, string]
@@ -151,13 +152,16 @@ function stem(tok: string): string {
   return tok
 }
 
-function tokensMatch(a: string, b: string): boolean {
+/** Força do casamento entre duas palavras: 1 = plural/prefixo; 0,65 = só pelo radical; 0 = não casa. */
+function tokensMatch(a: string, b: string): number {
   const sa = stem(a)
   const sb = stem(b)
-  if (sa === sb) return true
+  if (sa === sb) return 1
   const short = sa.length <= sb.length ? sa : sb
   const long = sa.length <= sb.length ? sb : sa
-  return short.length >= 5 && long.startsWith(short)
+  if (short.length >= 5 && long.startsWith(short)) return 1
+  // Reforço por radical ("execução" ↔ "executar"), só para palavras de 5+ letras e com peso menor
+  return isStemmable(a) && isStemmable(b) && stemPt(a) === stemPt(b) ? REF_STEM_FALLBACK_FACTOR : 0
 }
 
 function contentTokens(text: string, exclude: Set<string>): string[] {
@@ -181,7 +185,7 @@ export function pickOutlineHeading(ref: AiRefDiploma, query: string): RefOutline
     const name = entry[1].replace(/^[^—–-]*[—–-]\s*/, "")
     const hTokens = norm(name).split(/[^a-z0-9]+/).filter((t) => t.length >= 4)
     let score = 0
-    for (const qt of qTokens) if (hTokens.some((ht) => tokensMatch(qt, ht))) score++
+    for (const qt of qTokens) score += Math.max(0, ...hTokens.map((ht) => tokensMatch(qt, ht)))
     // Empate: fica o mais abrangente (Título antes de Capítulo) e o primeiro na ordem do texto
     if (score > bestScore || (score === bestScore && score > 0 && best && entry[0] < best[0])) {
       best = entry

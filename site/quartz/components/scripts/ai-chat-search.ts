@@ -5,6 +5,7 @@
  */
 import type { AiRefDiploma } from "./ai-chat-referencia"
 import { normalizeSlug } from "./acervo-filter"
+import { isStemmable, stemPt, stemSet } from "./pt-stemmer"
 
 export interface AiIndexItem {
   slug: string
@@ -363,6 +364,60 @@ export const PHRASE_WEIGHTS: Record<SearchFieldKey, number> = {
   excerto: 5,
 }
 
+/** Radical vale menos que o termo exato: só reforça quando a palavra da pergunta não casou no campo. */
+export const STEM_FALLBACK_FACTOR = 0.65
+
+type DocStems = Record<SearchFieldKey, Set<string>>
+const docStemsCache = new WeakMap<PreparedDoc, DocStems>()
+
+/** Radicais de cada campo da norma, calculados uma vez e guardados (mesmo padrão do normalizePadded). */
+export function getDocStems(doc: PreparedDoc): DocStems {
+  const cached = docStemsCache.get(doc)
+  if (cached) return cached
+  const stems = {} as DocStems
+  for (const key of FIELD_KEYS) stems[key] = stemSet(doc.fields[key])
+  docStemsCache.set(doc, stems)
+  return stems
+}
+
+/** Radical de cada palavra da pergunta (null = curta, sigla ou com número: só vale o casamento exato). */
+export function conceptTokenStems(concept: QueryConcept, protectedKeys?: ReadonlySet<string>): (string | null)[] {
+  return concept.originalTokens.map((tok) => (isStemmable(tok) && !protectedKeys?.has(tok) ? stemPt(tok) : null))
+}
+
+/**
+ * Reforço por radical ("arquivar" ↔ "arquivamento") para quando o conceito não casou nada na norma pelo
+ * termo exato, frase ou sinônimo. Vale só o melhor campo, a 0,65× do peso exato, e não entra no bônus de
+ * "casou vários conceitos"; assim nunca supera um casamento exato no mesmo campo.
+ */
+export function stemScoreOnDoc(
+  concept: QueryConcept,
+  doc: PreparedDoc,
+  tokenStems: (string | null)[] = conceptTokenStems(concept),
+): number {
+  if (!tokenStems.some(Boolean)) return 0
+  const stems = getDocStems(doc)
+  let best = 0
+  for (const fieldKey of FIELD_KEYS) {
+    const fieldPadded = doc.fields[fieldKey]
+    const fieldStems = stems[fieldKey]
+    let usedStem = false
+    const allMatch = concept.originalTokens.every((tok, i) => {
+      if (matchTokenInPadded(fieldPadded, tok)) return true
+      const st = tokenStems[i]
+      if (st && fieldStems.has(st)) {
+        usedStem = true
+        return true
+      }
+      return false
+    })
+    if (!allMatch || !usedStem) continue
+    const base = concept.originalTokens.length === 1 ? LITERAL_WEIGHTS[fieldKey] : PHRASE_WEIGHTS[fieldKey] * 0.85
+    best = Math.max(best, base * STEM_FALLBACK_FACTOR)
+  }
+  return best
+}
+
 export function scoreConceptOnDoc(concept: QueryConcept, doc: PreparedDoc): number {
   let conceptScore = 0
   let matchedLiteral = false
@@ -481,6 +536,7 @@ export function searchIndex(
   const lexicalQuery = sq.temporal ? sq.thematicQuery || query : query
   const qNorm = normalizeText(lexicalQuery)
   const { concepts, allOriginalTokens, expansions } = expandQuery(lexicalQuery, prepared)
+  const conceptStems = concepts.map((c) => conceptTokenStems(c, prepared.acronymKeys))
   const qNumbers = extractQueryNumbers(query)
   const asksCnmp = /\bcnmp\b/.test(qNorm)
   const asksConjunta = /\bconjunta|\bcgmp\b/.test(qNorm)
@@ -507,16 +563,20 @@ export function searchIndex(
 
     if (concepts.length > 0) {
       let matchedConcepts = 0
-      for (const concept of concepts) {
+      let stemScore = 0
+      concepts.forEach((concept, ci) => {
         const conceptScore = scoreConceptOnDoc(concept, doc)
         if (conceptScore > 0) {
           matchedConcepts++
           score += conceptScore
+        } else {
+          stemScore += stemScoreOnDoc(concept, doc, conceptStems[ci])
         }
-      }
+      })
       if (matchedConcepts > 1) {
         score *= 1 + (matchedConcepts / concepts.length) * 0.75
       }
+      score += stemScore
       // Bônus de fidelidade literal quando a consulta tem >= 2 termos originais e todos aparecem literalmente
       if (
         allOriginalTokens.length >= 2 &&

@@ -6,6 +6,7 @@
  * escolher artigos dentro de uma página já baixada (rankArticles, em ai-chat-referencia.ts).
  */
 import { expandQuery, normalizeText, PT_STOPWORDS, type PreparedIndex } from "./ai-chat-search"
+import { isStemmable, stemPt } from "./pt-stemmer"
 
 /** [índice do diploma em `slugs`, âncora exata (art-35, adct-art-2), índice da seção em `secs`, palavras] */
 export type AiRefIndexRow = [number, string, number, string]
@@ -22,6 +23,8 @@ export interface RefTerm {
   /** 1 = palavra da pergunta; < 1 = sinônimo vindo de synonyms.json */
   weight: number
   literal: boolean
+  /** radical conservador em português (pt-stemmer), usado só como reforço quando o prefixo não casa */
+  pt?: string
 }
 
 export interface RefHit {
@@ -102,7 +105,9 @@ export function buildRefTerms(
   for (const tok of queryTokens(query)) {
     if (exclude.has(tok)) continue
     const stem = refStem(tok)
-    if (!terms.has(stem)) terms.set(stem, { stem, weight: termWeight(stem), literal: true })
+    if (terms.has(stem)) continue
+    const pt = isStemmable(tok) ? stemPt(tok) : undefined
+    terms.set(stem, { stem, weight: termWeight(stem), literal: true, ...(pt ? { pt } : {}) })
   }
   if (opts.prepared) {
     let added = 0
@@ -143,6 +148,22 @@ export function stemCount(counts: Map<string, number>, stem: string): number {
   return n
 }
 
+/** Radical vale menos que o prefixo/termo exato: só reforça a palavra da pergunta que não casou no artigo. */
+export const REF_STEM_FALLBACK_FACTOR = 0.65
+
+// Radicais das palavras do artigo, calculados uma vez por mapa de contagem (mesmo padrão de cache por WeakMap)
+const ptStemCache = new WeakMap<Map<string, number>, Set<string>>()
+
+function ptStemsOf(counts: Map<string, number>): Set<string> {
+  let set = ptStemCache.get(counts)
+  if (!set) {
+    set = new Set<string>()
+    for (const tok of counts.keys()) if (isStemmable(tok)) set.add(stemPt(tok))
+    ptStemCache.set(counts, set)
+  }
+  return set
+}
+
 export interface ArticleTokens {
   /** contagem de ocorrências por palavra (vale 1 quando só se conhece o conjunto) */
   counts: Map<string, number>
@@ -175,7 +196,14 @@ export function scoreArticle(
     if (term.literal) literalTotal += term.weight
     const tf = stemCount(doc.counts, term.stem)
     const inSec = stemCount(doc.sec, term.stem) > 0
-    if (tf === 0 && !inSec) continue
+    if (tf === 0 && !inSec) {
+      // Reforço por radical ("execução" ↔ "executar"), com peso menor e cobertura parcial
+      if (term.literal && term.pt && ptStemsOf(doc.counts).has(term.pt)) {
+        score += REF_STEM_FALLBACK_FACTOR * term.weight * (idf.get(term.stem) ?? 1)
+        literalHit += REF_STEM_FALLBACK_FACTOR * term.weight
+      }
+      continue
+    }
     const w = term.weight * (idf.get(term.stem) ?? 1)
     if (tf > 0) score += w * (1 + 0.3 * Math.log(tf))
     if (inSec) score += 0.6 * w
