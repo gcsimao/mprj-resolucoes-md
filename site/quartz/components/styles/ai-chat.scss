@@ -667,6 +667,232 @@
 }
 
 /* =========================================================
+   Markdown da resposta (ai-chat-markdown.ts): subtítulos, divisores, tabelas e blocos com Copiar.
+   Escopo .ai-msg: nada herda os h2/h3 da wiki (tarja, tamanho grande).
+   ========================================================= */
+.ai-msg {
+  .ai-md-h {
+    margin: 0.75rem 0 0.35rem;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--ds-text);
+    font-family: inherit;
+    line-height: 1.35;
+    letter-spacing: normal;
+    text-transform: none;
+
+    &:first-child {
+      margin-top: 0;
+    }
+
+    &::before,
+    &::after {
+      content: none;
+    }
+  }
+
+  .ai-md-h2 {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+
+  .ai-md-h3 {
+    font-size: 0.98rem;
+    font-weight: 700;
+  }
+
+  .ai-md-h4 {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--ds-text-2);
+  }
+
+  .ai-md-hr {
+    height: 0;
+    margin: 0.7rem 0;
+    border: none;
+    border-top: 1px solid var(--ds-line-warm);
+    background: none;
+  }
+
+  ul + .ai-md-h,
+  p + .ai-md-h {
+    margin-top: 0.85rem;
+  }
+
+  code {
+    padding: 0.05em 0.3em;
+    border-radius: 4px;
+    background: var(--ds-surface-2);
+    color: var(--ds-text);
+    font-family: var(--codeFont);
+    font-size: 0.86em;
+  }
+}
+
+.ai-table-wrap {
+  max-width: 100%;
+  margin: 0.45rem 0 0.6rem;
+  overflow-x: auto;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-control);
+  -webkit-overflow-scrolling: touch;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.ai-msg .ai-md-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+  line-height: 1.45;
+
+  th,
+  td {
+    padding: 0.35rem 0.55rem;
+    border: none;
+    border-bottom: 1px solid var(--ds-line-warm);
+    vertical-align: top;
+    text-align: left;
+    color: var(--ds-text);
+  }
+
+  th {
+    background: var(--ds-surface-2);
+    font-size: 0.8rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  tbody tr:nth-child(even) td {
+    background: var(--ds-zebra);
+  }
+
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  a {
+    color: var(--ds-petroleo);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.ai-code-block {
+  margin: 0.45rem 0 0.6rem;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-subtle);
+  overflow: hidden;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+}
+
+.ai-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 1.9rem;
+  padding: 0.1rem 0.25rem 0.1rem 0.65rem;
+  border-bottom: 1px solid var(--ds-line-warm);
+  background: var(--ds-surface-2);
+}
+
+.ai-code-lang {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.ai-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.6rem;
+  padding: 0 0.45rem;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+
+  svg {
+    display: block;
+    flex-shrink: 0;
+  }
+
+  &:hover {
+    background: var(--ds-surface-3);
+    color: var(--ds-brand);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--ds-brand);
+    box-shadow: var(--ds-focus-halo);
+  }
+
+  &.is-copied {
+    color: var(--ds-success-tx);
+  }
+
+  &.is-error {
+    color: var(--ds-error-tx);
+  }
+}
+
+.ai-msg .ai-code-pre {
+  margin: 0;
+  padding: 0.6rem 0.7rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  max-height: 28rem;
+  overflow: auto;
+
+  code {
+    display: block;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--ds-text);
+    font-family: var(--codeFont);
+    font-size: 0.8rem;
+    line-height: 1.55;
+    white-space: pre;
+  }
+}
+
+/* Texto corrido (modelos de ofício/notificação): quebra linha no balão, sem rolagem lateral */
+.ai-msg .ai-code-block.is-prose .ai-code-pre code {
+  font-family: var(--bodyFont);
+  font-size: 0.84rem;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+@media print {
+  .ai-code-copy {
+    display: none;
+  }
+}
+
+/* =========================================================
    Streaming (ai-chat-stream.ts): cursor na bolha ao vivo e resposta interrompida com texto
    ========================================================= */
 .ai-stream-cursor {

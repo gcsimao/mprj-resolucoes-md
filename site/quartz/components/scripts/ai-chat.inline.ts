@@ -53,6 +53,7 @@ import { aiIcon } from "./ai-chat-icons"
 import { bindResizeHandle, refreshPanelLayout, syncCompactClasses } from "./ai-chat-resize"
 import { createVoiceInput } from "./ai-chat-voice"
 import { createConversationList } from "./ai-chat-conversations"
+import { escapeHtml, formatSafeMarkdown, type SafeLink } from "./ai-chat-markdown"
 import {
   bindMessageActions,
   buildAssistantActions,
@@ -300,16 +301,7 @@ function normalizeGeminiModelId(raw: string): string {
   return (raw || "").trim().replace(/^models\//i, "")
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
-}
-
-function sanitizeHref(rawHref: string, baseDir: string): { href: string; external: boolean; slug?: string } | null {
+function sanitizeHref(rawHref: string, baseDir: string): SafeLink | null {
   const trimmed = rawHref.trim()
   if (!trimmed) return null
   if (/^(?:javascript|data|vbscript):/i.test(trimmed)) return null
@@ -343,36 +335,30 @@ function sanitizeHref(rawHref: string, baseDir: string): { href: string; externa
   return null
 }
 
-function formatSafeMarkdown(rawText: string, baseDir: string): string {
-  let safe = escapeHtml(rawText)
+/** Markdown seguro da resposta (ai-chat-markdown.ts) com os links conferidos pelo índice da wiki. */
+function renderMarkdown(rawText: string, baseDir: string): string {
+  return formatSafeMarkdown(rawText, (url) => sanitizeHref(url, baseDir))
+}
 
-  safe = safe.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, rawUrl: string) => {
-    const decodedUrl = rawUrl.replace(/&amp;/g, "&")
-    const checked = sanitizeHref(decodedUrl, baseDir)
-    if (!checked) return label
-    if (checked.external) {
-      return `<a href="${escapeHtml(checked.href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    }
-    return `<a href="${escapeHtml(checked.href)}" class="internal" data-slug="${escapeHtml(checked.slug ?? "")}">${label}</a>`
-  })
+const CODE_COPY_IDLE = `${aiIcon("copy", 14)}<span class="ai-code-copy-label">Copiar</span>`
+const CODE_COPY_FLASH_MS = 1800
 
-  safe = safe.replace(/`([^`]+)`/g, "<code>$1</code>")
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-  safe = safe.replace(/\*([^*]+)\*/g, "<em>$1</em>")
-  safe = safe.replace(/(^|\s)_([^_\n]+)_(?=[\s.,;:!?)]|$)/g, "$1<em>$2</em>")
-
-  const blocks = safe.split(/\n{2,}/)
-  return blocks
-    .map((block) => {
-      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean)
-      if (lines.length === 0) return ""
-      if (lines.every((l) => /^[-*•]\s+/.test(l))) {
-        const items = lines.map((l) => `<li>${l.replace(/^[-*•]\s+/, "")}</li>`).join("")
-        return `<ul>${items}</ul>`
-      }
-      return `<p>${lines.join("<br>")}</p>`
-    })
-    .join("")
+/** Feedback do Copiar do bloco: ✓ "Copiado!" (ou o erro) por ~1,8 s e volta ao normal. */
+function flashCodeCopy(btn: HTMLButtonElement, ok: boolean): void {
+  const prev = Number(btn.dataset.flashTimer)
+  if (prev) window.clearTimeout(prev)
+  btn.classList.toggle("is-copied", ok)
+  btn.classList.toggle("is-error", !ok)
+  btn.innerHTML = ok
+    ? `${aiIcon("check", 14)}<span class="ai-code-copy-label" role="status">Copiado!</span>`
+    : `<span class="ai-code-copy-label" role="status">Não foi possível copiar</span>` // texto estático
+  btn.dataset.flashTimer = String(
+    window.setTimeout(() => {
+      btn.classList.remove("is-copied", "is-error")
+      btn.innerHTML = CODE_COPY_IDLE // SVG estático
+      delete btn.dataset.flashTimer
+    }, CODE_COPY_FLASH_MS),
+  )
 }
 
 function extractApiErrorMessage(bodyText: string): string {
@@ -1653,14 +1639,16 @@ function initAiChat() {
   // ---- Streaming: bolha ao vivo com o texto parcial ----
   /** Texto parcial (markdown seguro) + cursor discreto no fim do último bloco. */
   function fillLiveBubble(bubble: HTMLElement, text: string) {
-    bubble.innerHTML = formatSafeMarkdown(text, baseDir)
+    bubble.innerHTML = renderMarkdown(text, baseDir)
     const cursor = document.createElement("span")
     cursor.className = "ai-stream-cursor"
     cursor.setAttribute("aria-hidden", "true")
     let target: Element = bubble
     const last = bubble.lastElementChild
     if (last) target = last.matches("ul, ol") ? (last.lastElementChild ?? last) : last
-    if (target.matches("pre, table, hr")) target = bubble
+    // Bloco cercado ainda aberto: o cursor fica no fim do texto do bloco
+    if (target.matches(".ai-code-block")) target = target.querySelector("code") ?? bubble
+    else if (target.matches("pre, table, hr, .ai-table-wrap")) target = bubble
     target.appendChild(cursor)
   }
 
@@ -1748,7 +1736,7 @@ function initAiChat() {
             '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>' +
             "</span>"
       } else {
-        bubble.innerHTML = formatSafeMarkdown(msg.content, baseDir)
+        bubble.innerHTML = renderMarkdown(msg.content, baseDir)
         if (msg.role === "user" && msg.quote) bubble.prepend(buildQuoteEcho(msg.quote))
         if (partialAborted) {
           const note = document.createElement("p")
@@ -3023,6 +3011,14 @@ ${outline}`)
   }
 
   // Ações por mensagem (delegação única em #ai-chat-messages: sem listeners duplicados a cada render)
+  // Botão Copiar dos blocos cercados (delegação: sobrevive aos redesenhos do streaming e ao SPA)
+  on(messagesEl, "click", (e: Event) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(".ai-code-copy")
+    if (!btn || !messagesEl!.contains(btn)) return
+    const codeEl = btn.closest(".ai-code-block")?.querySelector("code")
+    void copyToClipboard(codeEl?.textContent ?? "").then((ok) => flashCodeCopy(btn, ok))
+  })
+
   bindMessageActions(messagesEl, on, {
     onEdit(index) {
       if (currentAbort || history[index]?.role !== "user") return

@@ -1,0 +1,146 @@
+import test, { describe } from "node:test"
+import assert from "node:assert"
+import { formatInline, formatSafeMarkdown } from "./ai-chat-markdown"
+
+// Textos 100% sintéticos.
+
+describe("Markdown do chat — subtítulos e divisores", () => {
+  test("## / ### / #### viram h2/h3/h4 escopados, com negrito e link interno", () => {
+    const html = formatSafeMarkdown(
+      "## Prazo **legal**\n### Ver [Res. 9.999](resolucoes/2020/res-9999)\n#### Nota `art. 1º`",
+    )
+    assert.match(html, /<h2 class="ai-md-h ai-md-h2">Prazo <strong>legal<\/strong><\/h2>/)
+    assert.match(
+      html,
+      /<h3 class="ai-md-h ai-md-h3">Ver <a href="\.\/resolucoes\/2020\/res-9999\.html" class="internal" data-slug="resolucoes\/2020\/res-9999">Res\. 9\.999<\/a><\/h3>/,
+    )
+    assert.match(html, /<h4 class="ai-md-h ai-md-h4">Nota <code>art\. 1º<\/code><\/h4>/)
+  })
+
+  test("# vira h2 (nunca h1) e ##### não vira título", () => {
+    assert.match(formatSafeMarkdown("# Título"), /^<h2 class="ai-md-h ai-md-h2">Título<\/h2>$/)
+    assert.strictEqual(formatSafeMarkdown("##### x"), "<p>##### x</p>")
+    assert.strictEqual(formatSafeMarkdown("#sem espaço"), "<p>#sem espaço</p>")
+  })
+
+  test("---, *** e ___ isolados viram divisor", () => {
+    for (const hr of ["---", "***", "___", "- - -"]) {
+      assert.strictEqual(formatSafeMarkdown(`antes\n\n${hr}\n\ndepois`), '<p>antes</p><hr class="ai-md-hr"><p>depois</p>')
+    }
+  })
+})
+
+describe("Markdown do chat — tabelas GFM", () => {
+  test("cabeçalho, alinhamento e inline nas células", () => {
+    const md = [
+      "| Norma | Situação | Artigos |",
+      "| :--- | :---: | ---: |",
+      "| [Res. 1](resolucoes/2020/res-0001) | **vigente** | 12 |",
+      "| Res. 2 | *revogada* | 3 |",
+    ].join("\n")
+    const html = formatSafeMarkdown(md)
+    assert.ok(html.startsWith('<div class="ai-table-wrap"><table class="ai-md-table"><thead><tr>'))
+    assert.match(html, /<th style="text-align:left">Norma<\/th><th style="text-align:center">Situação<\/th><th style="text-align:right">Artigos<\/th>/)
+    assert.match(html, /<td style="text-align:left"><a href="\.\/resolucoes\/2020\/res-0001\.html" class="internal"[^>]*>Res\. 1<\/a><\/td>/)
+    assert.match(html, /<td style="text-align:center"><strong>vigente<\/strong><\/td>/)
+    assert.match(html, /<td style="text-align:center"><em>revogada<\/em><\/td><td style="text-align:right">3<\/td>/)
+    assert.ok(html.endsWith("</tbody></table></div>"))
+  })
+
+  test("sem pipes nas bordas, célula faltando e pipe escapado", () => {
+    const html = formatSafeMarkdown("A | B\n--- | ---\nx \\| y | z\nsó um")
+    assert.match(html, /<th>A<\/th><th>B<\/th>/)
+    assert.match(html, /<td>x \| y<\/td><td>z<\/td>/)
+    // "só um" não tem pipe: sai da tabela e vira parágrafo
+    assert.ok(html.endsWith("</table></div><p>só um</p>"))
+  })
+
+  test("linha com pipe sem separador não vira tabela (streaming no meio da tabela)", () => {
+    assert.strictEqual(formatSafeMarkdown("| A | B |"), "<p>| A | B |</p>")
+  })
+
+  test("HTML dentro da célula é escapado", () => {
+    const html = formatSafeMarkdown("| A |\n| - |\n| <img src=x onerror=alert(1)> |")
+    assert.ok(!html.includes("<img"))
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/)
+  })
+})
+
+describe("Markdown do chat — blocos cercados", () => {
+  test("```text fechado: conteúdo literal, rótulo Texto e botão Copiar", () => {
+    const md = "Segue o modelo:\n\n```text\nOFÍCIO nº **123**\n## Não é título\n[link](javascript:alert(1))\n```\n\nFim."
+    const html = formatSafeMarkdown(md)
+    assert.match(html, /^<p>Segue o modelo:<\/p><div class="ai-code-block is-prose" data-lang="text">/)
+    assert.match(html, /<span class="ai-code-lang">Texto<\/span>/)
+    assert.match(html, /<button type="button" class="ai-code-copy" aria-label="Copiar bloco" title="Copiar bloco"><svg[^>]*>.*<\/svg><span class="ai-code-copy-label">Copiar<\/span><\/button>/)
+    assert.match(html, /<pre class="ai-code-pre"><code>OFÍCIO nº \*\*123\*\*\n## Não é título\n\[link\]\(javascript:alert\(1\)\)<\/code><\/pre><\/div><p>Fim\.<\/p>$/)
+    assert.ok(!html.includes("<strong>123"))
+    assert.ok(!html.includes('href="javascript'))
+  })
+
+  test("bloco aberto (streaming): vai até o fim sem vazar crases", () => {
+    const html = formatSafeMarkdown("Modelo:\n```\nPrezado(a),\n**não negrito**")
+    assert.match(html, /<div class="ai-code-block is-prose is-open" data-lang="text">/)
+    assert.match(html, /<code>Prezado\(a\),\n\*\*não negrito\*\*<\/code><\/pre><\/div>$/)
+    assert.ok(!html.includes("```"))
+  })
+
+  test("<script> e HTML no bloco são escapados (XSS)", () => {
+    const html = formatSafeMarkdown('```html\n<script>alert("x")</script>\n<img src=x onerror=alert(1)>\n```')
+    assert.ok(!/<script|<img/i.test(html))
+    assert.match(html, /&lt;script&gt;alert\(&quot;x&quot;\)&lt;\/script&gt;/)
+    assert.match(html, /data-lang="html"/)
+    assert.match(html, /<span class="ai-code-lang">HTML<\/span>/)
+    assert.ok(!html.includes("is-prose"))
+  })
+
+  test("rótulo de linguagem é limpo (sem injeção no atributo)", () => {
+    const html = formatSafeMarkdown('```sql"><b>\nselect 1\n```')
+    assert.ok(!html.includes('"><b>'))
+    assert.match(html, /data-lang="sql"/)
+    assert.match(html, /<span class="ai-code-lang">SQL<\/span>/)
+  })
+
+  test("cerca de ~~~ e cerca de 4 crases (com ``` dentro)", () => {
+    assert.match(formatSafeMarkdown("~~~\na\n~~~"), /<code>a<\/code>/)
+    const html = formatSafeMarkdown("````md\n```\ndentro\n```\n````")
+    assert.match(html, /<code>```\ndentro\n```<\/code>/)
+    assert.match(html, /<span class="ai-code-lang">Markdown<\/span>/)
+  })
+})
+
+describe("Markdown do chat — regressão", () => {
+  test("parágrafos com quebra de linha e listas", () => {
+    assert.strictEqual(formatSafeMarkdown("linha 1\nlinha 2\n\nnovo"), "<p>linha 1<br>linha 2</p><p>novo</p>")
+    assert.strictEqual(formatSafeMarkdown("- um\n* dois\n• três"), "<ul><li>um</li><li>dois</li><li>três</li></ul>")
+    assert.strictEqual(formatSafeMarkdown("Itens:\n- a\n- b"), "<p>Itens:</p><ul><li>a</li><li>b</li></ul>")
+  })
+
+  test("negrito, itálico, código inline literal e link https", () => {
+    assert.strictEqual(
+      formatInline("**a** *b* _c_ `**d**` [site](https://exemplo.org/x)"),
+      '<strong>a</strong> <em>b</em> <em>c</em> <code>**d**</code> <a href="https://exemplo.org/x" target="_blank" rel="noopener noreferrer">site</a>',
+    )
+  })
+
+  test("javascript:, data: e http: não viram link", () => {
+    for (const url of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "vbscript:x", "http://inseguro.org"]) {
+      const html = formatSafeMarkdown(`[clique](${url})`)
+      assert.ok(!html.includes("<a"), `${url} → ${html}`)
+      assert.ok(html.includes("clique"))
+    }
+  })
+
+  test("resolvedor que devolve esquema perigoso é barrado", () => {
+    const html = formatSafeMarkdown("[x](resolucoes/2020/res-1)", () => ({ href: "javascript:alert(1)", external: false }))
+    assert.strictEqual(html, "<p>x</p>")
+  })
+
+  test("HTML solto no texto é escapado", () => {
+    assert.strictEqual(formatSafeMarkdown("<b>oi</b> & tal"), "<p>&lt;b&gt;oi&lt;/b&gt; &amp; tal</p>")
+  })
+
+  test("texto vazio", () => {
+    assert.strictEqual(formatSafeMarkdown(""), "")
+  })
+})
