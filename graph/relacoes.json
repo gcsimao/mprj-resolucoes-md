@@ -1,7 +1,7 @@
 {
-  "total_resolucoes": 3230,
+  "total_resolucoes": 3231,
   "por_colecao": {
-    "gpgj": 2811,
+    "gpgj": 2812,
     "conjuntas": 56,
     "cnmp": 363
   },
@@ -9,6 +9,23 @@
   "total_relacoes_revoga": 196,
   "total_relacoes_cruzadas": 3,
   "nos": {
+    "res-2815": {
+      "slug": "res-2815",
+      "colecao": "gpgj",
+      "tipo_ato": "Resolução GPGJ",
+      "numero": "2815",
+      "ano": 2026,
+      "data_publicacao": "2026-12-10",
+      "status": "vigente",
+      "situacao_portal": "Vigente",
+      "area": "Área Administrativa (Área-Meio)",
+      "tema": "Expediente e Plantões",
+      "assunto": "",
+      "altera": [],
+      "alterada_por": [],
+      "revoga": [],
+      "revogada_por": []
+    },
     "res-2814": {
       "slug": "res-2814",
       "colecao": "gpgj",

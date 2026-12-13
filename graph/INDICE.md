@@ -1,9 +1,10 @@
 # Índice Geral do Acervo Normativo (MPRJ + CNMP)
 
-Total de atos indexados: **3230** (Resoluções GPGJ: **2811** · Resoluções Conjuntas MPRJ: **56** · Atos do CNMP: **363**) | Relações mapeadas: **820** alterações e **196** revogações.
+Total de atos indexados: **3231** (Resoluções GPGJ: **2812** · Resoluções Conjuntas MPRJ: **56** · Atos do CNMP: **363**) | Relações mapeadas: **820** alterações e **196** revogações.
 
 | Coleção | Nº | Data | Status | Área | Tema | Assunto | Ementa | Arquivo |
 |---|---|---|---|---|---|---|---|---|
+| Resolução GPGJ | 2.815/2026 | 2026-12-10 | vigente | Área Administrativa (Área-Meio) | Expediente e Plantões | - | Disciplina a atuação do Ministério Público, durante o período de recesso forense, em relação às medidas urgentes de investigação penal submetidas ao plantão judiciário. | [res-2815.md](../resolucoes/res-2815.md) |
 | Resolução GPGJ | 2.814/2026 | 2026-12-03 | vigente | Área Finalística - Órgãos Finalísticos | Atuação Coletiva Especializada | Grupos de Acervo | Institui o Programa Promotoria 1.5 e estabelece critérios para a concessão de auxílio periódico às Promotorias de Justiça. | [res-2814.md](../resolucoes/res-2814.md) |
 | Resolução GPGJ | 2.813/2026 | 2026-12-01 | vigente | Área Administrativa (Área-Meio) | Recursos Humanos | Estágio e Residência | Altera as Res. GPGJ nº 2.538/2023 e nº 1.658/2011, que dispõe sobre o estágio no âmbito do MPRJ, para regulamentar o afastamento em razão de maternidade. | [res-2813.md](../resolucoes/res-2813.md) |
 | Resolução GPGJ | 2.812/2026 | 2026-11-26 | vigente | Área Administrativa (Área-Meio) | Secretarias e Órgãos de Apoio Técnico e Administrativo | - | Institui, no âmbito do Centro de Autocomposição do Ministério Público do Estado do Rio de Janeiro (COMPOR-MPRJ), a Câmara de Litígios Complexos e dá outras providências. | [res-2812.md](../resolucoes/res-2812.md) |
