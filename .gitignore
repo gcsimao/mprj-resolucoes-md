@@ -27,3 +27,6 @@ site/quartz/static/ai-index.json
 site/quartz/static/ai-ref-index.json
 **/.quartz-cache/
 *.tsbuildinfo
+
+# Coletor offline de sinonimos (scripts/harvest_vcb_synonyms.py): copias e candidatos locais
+scratch/
