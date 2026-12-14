@@ -52,3 +52,42 @@ export function parseCachedToken(raw: string | null, email: string | undefined, 
   const token: CachedToken = { accessToken, expiresAt, email: owner }
   return isTokenUsable(token, now) ? token : null
 }
+
+// ---------- Renovação persistente (FEAT-035) ----------
+// O Worker devolve o refresh_token do Google já cifrado ("selado"): o navegador só guarda esse
+// texto opaco e o devolve ao Worker para renovar o acesso. Mesma regra de privacidade do TOKEN_KEY:
+// chave separada, NUNCA nos dados pessoais, no backup, no arquivo do Drive nem na telemetria.
+
+export const REFRESH_KEY = "mprj_google_refresh_v1"
+
+export interface StoredRefresh {
+  sealedRefresh: string
+  email: string
+}
+
+/** Monta o registro; sem texto selado ou sem conta dona, não há o que guardar (null). */
+export function buildStoredRefresh(sealedRefresh: unknown, email: string | undefined): StoredRefresh | null {
+  if (typeof sealedRefresh !== "string" || !sealedRefresh.trim()) return null
+  if (typeof email !== "string" || !email.trim()) return null
+  return { sealedRefresh, email }
+}
+
+/**
+ * Lê o texto guardado e devolve o registro só se estiver íntegro e for da conta conectada
+ * (e-mail sem diferenciar maiúsculas). Não tem prazo: quem decide a validade é o Google, via
+ * Worker. Qualquer outro caso: null (quem chama apaga a chave).
+ */
+export function parseStoredRefresh(raw: string | null, email: string | undefined): StoredRefresh | null {
+  if (!raw || !email) return null
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null
+  const { sealedRefresh, email: owner } = data as Record<string, unknown>
+  if (typeof sealedRefresh !== "string" || !sealedRefresh.trim()) return null
+  if (typeof owner !== "string" || owner.trim().toLowerCase() !== email.trim().toLowerCase()) return null
+  return { sealedRefresh, email: owner }
+}

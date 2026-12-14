@@ -4,10 +4,15 @@
 // - O access_token vale ~1 h e fica em memória + numa chave própria (mprj_google_token_v1), para
 //   F5 e abas novas não pedirem acesso de novo. Essa chave nunca entra nos dados pessoais, no
 //   backup nem no arquivo do Drive; some no Sair, num 401 do Drive e na troca de conta.
-// - A janela do Google (requestAccessToken) só abre por clique: Entrar, Sincronizar agora,
-//   Reconectar ou Apagar cópia na nuvem. Sem token válido, os gatilhos automáticos viram "pendente".
+// - Com AUTH_WORKER_URL definido (FEAT-035), o login usa o fluxo de código (initCodeClient) e um
+//   Worker devolve, além do acesso, o refresh_token cifrado ("sealedRefresh"), guardado em outra
+//   chave própria (mprj_google_refresh_v1). Vencido o acesso, ele é renovado por fetch ao Worker,
+//   sem janela e sem clique. Com AUTH_WORKER_URL vazio vale o fluxo antigo (initTokenClient).
+// - A janela do Google só abre por clique: Entrar, Sincronizar agora, Reconectar ou Apagar cópia
+//   na nuvem. Sem acesso válido e sem renovação possível, os gatilhos automáticos viram "pendente".
 // - Trabalho em andamento vive no escopo do módulo: navegar pelo site (SPA) não o interrompe.
 import {
+  AUTH_WORKER_URL,
   DRIVE_APPDATA_SCOPE,
   DRIVE_FILE_NAME,
   GIS_SCRIPT_URL,
@@ -24,7 +29,23 @@ import {
   type UserDataSource,
 } from "./user-data-store"
 import { decideRefresh, planSync } from "./sync-plan"
-import { TOKEN_KEY, TOKEN_MARGIN_MS, buildCachedToken, parseCachedToken } from "./google-token-cache"
+import {
+  REFRESH_KEY,
+  TOKEN_KEY,
+  TOKEN_MARGIN_MS,
+  buildCachedToken,
+  buildStoredRefresh,
+  parseCachedToken,
+  parseStoredRefresh,
+  type StoredRefresh,
+} from "./google-token-cache"
+import {
+  createSingleFlight,
+  exchangeCode,
+  refreshAccess,
+  revokeRefresh,
+  type WorkerFetch,
+} from "./google-auth-worker"
 
 const PROFILE_KEY = "mprj_google_profile_v1"
 /** { lastSyncAt, syncedUpdatedAt }: sabe, após recarregar, se há alteração local ainda não enviada. */
@@ -46,6 +67,16 @@ interface TokenClient {
   requestAccessToken(overrides?: { prompt?: string; hint?: string }): void
 }
 
+interface CodeResponse {
+  code?: string
+  scope?: string
+  error?: string
+}
+
+interface CodeClient {
+  requestCode(): void
+}
+
 interface GisOauth2 {
   initTokenClient(config: {
     client_id: string
@@ -53,6 +84,16 @@ interface GisOauth2 {
     callback: (resp: TokenResponse) => void
     error_callback?: (err: { type?: string }) => void
   }): TokenClient
+  initCodeClient(config: {
+    client_id: string
+    scope: string
+    ux_mode: "popup"
+    select_account?: boolean
+    hint?: string
+    login_hint?: string
+    callback: (resp: CodeResponse) => void
+    error_callback?: (err: { type?: string }) => void
+  }): CodeClient
   revoke(token: string, done?: () => void): void
   hasGrantedAllScopes(resp: TokenResponse, ...scopes: string[]): boolean
 }
@@ -116,6 +157,18 @@ export function installGoogleAuth(): MprjAuth {
   const store = browserUserDataStore()
   const listeners = new Set<(auth: MprjAuth) => void>()
   const configured = GOOGLE_CLIENT_ID.trim().length > 0
+  /** Worker de login configurado: fluxo de código + renovação sem janela (FEAT-035). */
+  const workerOn = configured && AUTH_WORKER_URL.trim().length > 0
+  const workerFetch: WorkerFetch = (url, init) => fetch(url, init)
+
+  /**
+   * Geração da sessão: sobe a cada Entrar e a cada Sair. Quem volta de um await (Worker) confere
+   * se ela não mudou antes de gravar qualquer token, para um Sair no meio não ser desfeito.
+   */
+  let authGen = 0
+  let pendingCode: { resolve: (c: string) => void; reject: (e: Error) => void; timer: number } | null = null
+  /** sealedRefresh recebido durante o login, à espera de saber de qual conta ele é. */
+  let loginSealed: string | null = null
 
   let token: string | null = null
   let tokenExpiresAt = 0
@@ -221,6 +274,64 @@ export function installGoogleAuth(): MprjAuth {
   /** Há token utilizável sem abrir janela nenhuma (memória ou cache)? */
   const hasUsableToken = () => memoryTokenValid() || adoptCachedToken()
 
+  // ----- Renovação persistente: sealedRefresh numa chave própria (só com o Worker ligado) -----
+
+  /** Registro desta conta; corrompido ou de outra conta é apagado. Nunca fica em memória. */
+  function readRefresh(): StoredRefresh | null {
+    if (!workerOn) return null
+    let raw: string | null = null
+    try {
+      raw = local().getItem(REFRESH_KEY)
+    } catch {
+      return null
+    }
+    if (raw === null) return null
+    const stored = parseStoredRefresh(raw, auth.user?.email)
+    if (!stored) writeJson(local, REFRESH_KEY, null)
+    return stored
+  }
+
+  function persistRefresh(sealed: string | null | undefined, email: string | undefined) {
+    const record = buildStoredRefresh(sealed, email)
+    if (record) writeJson(local, REFRESH_KEY, record)
+  }
+
+  const forgetRefresh = () => writeJson(local, REFRESH_KEY, null)
+
+  /** Dá para conseguir acesso sem janela: token válido ou renovação pelo Worker? */
+  const hasSilentPath = () => hasUsableToken() || readRefresh() !== null
+
+  function adoptGrant(accessToken: string, expiresIn: number) {
+    const grant = buildCachedToken(accessToken, expiresIn, "", Date.now())
+    token = grant.accessToken
+    tokenExpiresAt = grant.expiresAt - TOKEN_MARGIN_MS
+  }
+
+  /**
+   * Renova o acesso pelo Worker, sem janela. Uma chamada em voo por vez (as demais esperam a
+   * mesma resposta). Revogado no Google: apaga tudo e pede clique (NeedsUserError → "pendente").
+   * Falha passageira (rede/5xx): mantém o sealedRefresh e sobe como TypeError (→ "offline"),
+   * sem tentar de novo sozinho.
+   */
+  const silentRefresh = createSingleFlight(async (): Promise<string> => {
+    const gen = authGen
+    const stored = readRefresh()
+    if (!stored) throw new NeedsUserError("no-refresh")
+    const result = await refreshAccess(workerFetch, AUTH_WORKER_URL, stored.sealedRefresh)
+    // Saiu ou trocou de conta enquanto o Worker respondia: a resposta não vale mais
+    if (gen !== authGen || auth.status !== "signed-in") throw new NeedsUserError("superseded")
+    if (result.kind === "revoked") {
+      forgetToken()
+      forgetRefresh()
+      throw new NeedsUserError("revoked")
+    }
+    if (result.kind === "transient") throw new TypeError("auth-worker-unavailable")
+    adoptGrant(result.accessToken, result.expiresIn)
+    persistToken(stored.email)
+    if (result.sealedRefresh) persistRefresh(result.sealedRefresh, stored.email)
+    return token!
+  })
+
   // ----- GIS sob demanda -----
 
   function loadGis(): Promise<GisOauth2> {
@@ -316,20 +427,99 @@ export function installGoogleAuth(): MprjAuth {
     })
   }
 
-  /** Token da memória ou do cache; sem eles, só um clique (interactive) pode abrir a janela do Google. */
+  function settleCode(result: { code?: string; error?: Error }) {
+    const p = pendingCode
+    if (!p) return
+    pendingCode = null
+    window.clearTimeout(p.timer)
+    if (result.code) p.resolve(result.code)
+    else p.reject(result.error ?? new NeedsUserError("code"))
+  }
+
+  /**
+   * Fluxo de código (só por clique): a janela do Google devolve um código de uso único, que o
+   * Worker troca por tokens. Em pop-up o GIS já pede acesso offline (com tela de consentimento),
+   * o que faz o Google emitir o refresh_token.
+   */
+  async function requestCode(): Promise<string> {
+    const oauth2 = await loadGis()
+    if (pendingCode) settleCode({ error: new NeedsUserError("superseded") })
+    const knownEmail = auth.user?.email
+    const client = oauth2.initCodeClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: GOOGLE_SCOPES,
+      ux_mode: "popup",
+      select_account: !knownEmail,
+      ...(knownEmail ? { hint: knownEmail, login_hint: knownEmail } : {}),
+      callback: (resp) => {
+        if (resp.error || !resp.code) {
+          settleCode({ error: new NeedsUserError(resp.error || "no-code") })
+          return
+        }
+        // Consentimento granular: o usuário pode ter desmarcado a pasta de dados do Drive
+        if (typeof resp.scope === "string" && !resp.scope.split(/\s+/).includes(DRIVE_APPDATA_SCOPE)) {
+          settleCode({ error: new NoDriveScopeError("no-drive-scope") })
+          return
+        }
+        settleCode({ code: resp.code })
+      },
+      error_callback: (err) => settleCode({ error: new NeedsUserError(err?.type || "popup") }),
+    })
+    return new Promise<string>((resolve, reject) => {
+      const timer = window.setTimeout(() => settleCode({ error: new NeedsUserError("timeout") }), 180000)
+      pendingCode = { resolve, reject, timer }
+      client.requestCode()
+    })
+  }
+
+  /**
+   * Acesso pedido por clique (abre a janela do Google). Com o Worker: código → troca → tokens.
+   * Fora do login a conta já é conhecida, então o acesso e o sealedRefresh são gravados na hora
+   * (quem veio do fluxo antigo ou de um acesso revogado ganha a renovação persistente no
+   * primeiro "Reconectar"). No login, signIn() grava depois de ler o perfil.
+   */
+  async function interactiveToken(): Promise<string> {
+    if (!workerOn) return requestToken(true)
+    const gen = authGen
+    const code = await requestCode()
+    const grant = await exchangeCode(workerFetch, AUTH_WORKER_URL, code)
+    if (gen !== authGen) throw new NeedsUserError("superseded")
+    adoptGrant(grant.accessToken, grant.expiresIn)
+    if (signingInNow) loginSealed = grant.sealedRefresh
+    else {
+      const email = auth.user?.email
+      persistToken(email)
+      persistRefresh(grant.sealedRefresh, email)
+    }
+    return token!
+  }
+
+  /**
+   * Token da memória ou do cache; vencido, renova pelo Worker sem janela (se houver sealedRefresh).
+   * Só um clique (interactive) pode abrir a janela do Google.
+   */
   async function ensureToken(interactive: boolean): Promise<string> {
     if (memoryTokenValid()) return token!
     token = null
     if (adoptCachedToken()) return token!
+    if (readRefresh()) {
+      try {
+        return await silentRefresh()
+      } catch (err) {
+        // Falha passageira não abre janela; acesso revogado só segue para a janela se houve clique
+        if (!interactive || !(err instanceof NeedsUserError)) throw err
+      }
+    }
     if (!interactive) throw new NeedsUserError("no-token")
-    return requestToken(true)
+    return interactiveToken()
   }
 
   // ----- Drive (appDataFolder) -----
 
   /**
-   * fetch autenticado. Em 401 o token é esquecido (memória e cache): vindo de um clique, pede
-   * acesso de novo uma vez; sem clique, vira "pendente" sem abrir janela nenhuma.
+   * fetch autenticado. Em 401 o token é esquecido (memória e cache) e pede-se acesso de novo uma
+   * vez: primeiro pela renovação sem janela (Worker); a janela do Google só se veio de um clique.
+   * Sem clique e sem renovação possível, vira "pendente" sem abrir janela nenhuma.
    */
   async function driveFetch(url: string, init: RequestInit, interactive: boolean): Promise<Response> {
     const call = async (t: string) =>
@@ -337,8 +527,7 @@ export function installGoogleAuth(): MprjAuth {
     let res = await call(await ensureToken(interactive))
     if (res.status === 401) {
       forgetToken()
-      if (!interactive) throw new NeedsUserError("unauthorized")
-      res = await call(await requestToken(true))
+      res = await call(await ensureToken(interactive))
       if (res.status === 401) {
         forgetToken()
         throw new NeedsUserError("unauthorized")
@@ -494,8 +683,8 @@ export function installGoogleAuth(): MprjAuth {
     cancelDebounce()
     debounceTimer = window.setTimeout(() => {
       debounceTimer = null
-      // Acesso vencido: os dados ficam aqui e sobem no próximo clique em Sincronizar/Reconectar
-      if (!hasUsableToken()) {
+      // Sem acesso e sem renovação: os dados ficam aqui e sobem no próximo clique em Sincronizar/Reconectar
+      if (!hasSilentPath()) {
         if (navigator.onLine === false) setState("offline")
         else setState("pending")
         return
@@ -508,14 +697,18 @@ export function installGoogleAuth(): MprjAuth {
 
   async function signIn(): Promise<void> {
     if (!configured) throw new Error("not-configured")
-    // Troca de conta (ou novo login): o token antigo não vale para a conta que vai entrar
+    // Troca de conta (ou novo login): o acesso antigo não vale para a conta que vai entrar
+    const gen = ++authGen
     forgetToken()
+    forgetRefresh()
+    loginSealed = null
     signingInNow = true
     try {
-      const t = await requestToken(true)
+      const t = await interactiveToken()
       const res = await fetch(USERINFO_URL, { headers: { Authorization: `Bearer ${t}` } })
       if (!res.ok) throw new Error(`userinfo-${res.status}`)
       const info = (await res.json()) as { email?: string; name?: string; picture?: string }
+      if (gen !== authGen) throw new NeedsUserError("superseded") // clicou em Sair no meio do login
       const user: MprjAuthUser = {
         name: info.name || info.email || "Conta Google",
         email: info.email,
@@ -527,9 +720,16 @@ export function installGoogleAuth(): MprjAuth {
       firstSyncDone = false
       fileId = null
       persistToken(user.email)
+      persistRefresh(loginSealed, user.email)
+      loginSealed = null
       setState("idle")
     } catch (err) {
-      forgetToken()
+      loginSealed = null
+      // Se outro Entrar/Sair já assumiu, o que está guardado é dele: não apagar
+      if (gen === authGen) {
+        forgetToken()
+        forgetRefresh()
+      }
       if (err instanceof NeedsUserError) throw new Error("cancelled")
       if (err instanceof NoDriveScopeError) throw new Error("no-drive-scope")
       throw new Error(err instanceof TypeError || navigator.onLine === false ? "offline" : "failed")
@@ -541,11 +741,17 @@ export function installGoogleAuth(): MprjAuth {
 
   async function signOut(): Promise<void> {
     cancelDebounce()
+    authGen++ // respostas do Worker ainda em voo deixam de valer
     const revoked = token
+    // Lido antes da limpeza: é o que o Worker precisa para revogar o refresh_token no Google
+    const sealed = readRefresh()?.sealedRefresh ?? null
     forgetToken()
+    forgetRefresh()
+    loginSealed = null
     fileId = null
     firstSyncDone = false
     settleToken({ error: new NeedsUserError("signed-out") })
+    settleCode({ error: new NeedsUserError("signed-out") })
     writeJson(local, PROFILE_KEY, null)
     writeJson(local, META_KEY, null)
     meta.lastSyncAt = undefined
@@ -561,6 +767,8 @@ export function installGoogleAuth(): MprjAuth {
         // a sessão local já foi encerrada; a revogação é o melhor esforço
       }
     }
+    // Melhor esforço, sem esperar: offline ou com o Worker fora do ar, o Sair local já valeu
+    if (sealed) void revokeRefresh(workerFetch, AUTH_WORKER_URL, sealed)
   }
 
   async function syncNow(): Promise<void> {
@@ -609,37 +817,38 @@ export function installGoogleAuth(): MprjAuth {
   window.addEventListener("online", () => {
     if (auth.status !== "signed-in" || auth.syncState !== "offline") return
     if (isDirty() || !firstSyncDone) {
-      // Sem acesso válido: nada de janela do Google; espera o clique em Sincronizar/Reconectar
-      if (hasUsableToken()) void run(() => pushLocal(false))
+      // Sem acesso nem renovação: nada de janela do Google; espera o clique em Sincronizar/Reconectar
+      if (hasSilentPath()) void run(() => pushLocal(false))
       else setState(isDirty() ? "pending" : "idle")
     } else setState("synced")
   })
 
-  // Outra aba renovou o acesso ou saiu: o token em memória acompanha, sem abrir janela
+  // Outra aba renovou o acesso, reconectou ou saiu: o token em memória acompanha, sem abrir janela.
+  // O sealedRefresh não é copiado para a memória: é sempre lido da chave própria na hora de usar.
   window.addEventListener("storage", (e) => {
-    if (e.key !== TOKEN_KEY && e.key !== null) return // key null = localStorage.clear()
+    if (e.key !== TOKEN_KEY && e.key !== REFRESH_KEY && e.key !== null) return // key null = localStorage.clear()
     if (auth.status !== "signed-in") return
-    const cached = e.newValue === null ? null : parseCachedToken(e.newValue, auth.user?.email, Date.now())
-    if (!cached) {
-      token = null
-      tokenExpiresAt = 0
-      return
+    if (e.key !== REFRESH_KEY) {
+      const cached = e.newValue === null ? null : parseCachedToken(e.newValue, auth.user?.email, Date.now())
+      token = cached ? cached.accessToken : null
+      tokenExpiresAt = cached ? cached.expiresAt - TOKEN_MARGIN_MS : 0
     }
-    token = cached.accessToken
-    tokenExpiresAt = cached.expiresAt - TOKEN_MARGIN_MS
-    // Estava esperando um clique por falta de acesso: o acesso chegou pela outra aba
-    if (auth.syncState === "pending" && (isDirty() || !firstSyncDone)) void run(() => pushLocal(false))
+    // Estava esperando um clique por falta de acesso: o acesso (ou a renovação) chegou pela outra aba
+    if (auth.syncState === "pending" && hasSilentPath() && (isDirty() || !firstSyncDone)) {
+      void run(() => pushLocal(false))
+    }
   })
 
-  // Voltou para a aba depois de um tempo: busca o que mudou em outro aparelho, mas só se o acesso
-  // em memória ainda vale. Renovar aqui abriria a janela do Google sem clique (o navegador barra).
+  // Voltou para a aba depois de um tempo: busca o que mudou em outro aparelho, se houver acesso
+  // válido ou renovação sem janela (Worker). Sem isso, abrir a janela do Google aqui seria sem
+  // clique (o navegador barra): fica "pendente".
   document.addEventListener("visibilitychange", () => {
     const decision = decideRefresh({
       signedIn: auth.status === "signed-in",
       visible: document.visibilityState === "visible",
       online: navigator.onLine !== false,
       busy: auth.syncState === "syncing" || debounceTimer !== null || cloudDeleted,
-      tokenValid: auth.status === "signed-in" && hasUsableToken(),
+      tokenValid: auth.status === "signed-in" && hasSilentPath(),
       lastSyncAt: auth.lastSyncAt,
       now: Date.now(),
     })
@@ -651,11 +860,12 @@ export function installGoogleAuth(): MprjAuth {
 
   window.__mprjAuth = auth
 
-  // Sessão já conectada: com acesso válido no cache, busca o que mudou em outro computador por
-  // fetch silencioso. Sem acesso válido, nada de carregar o script do Google nem abrir janela:
-  // fica conectado e calmo, esperando o clique. Visitante sem perfil salvo: zero chamadas ao Google.
+  // Sessão já conectada: com acesso válido no cache (ou renovação pelo Worker), busca o que mudou
+  // em outro computador por fetch silencioso. Sem nenhum dos dois, nada de carregar o script do
+  // Google nem abrir janela: fica conectado e calmo, esperando o clique. Visitante sem perfil
+  // salvo: zero chamadas ao Google e ao Worker.
   if (savedUser) {
-    if (adoptCachedToken()) void run(() => fullSync(false))
+    if (hasSilentPath()) void run(() => fullSync(false))
     else if (isDirty()) auth.syncState = "pending"
   }
 

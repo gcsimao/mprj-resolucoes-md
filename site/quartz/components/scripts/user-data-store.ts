@@ -110,7 +110,7 @@ const MAX_CONTEXT = 64
 /** Tombstones mais velhos que isto são expurgados ao juntar (ver ADR-013). */
 export const TOMBSTONE_TTL_MS = 180 * 24 * 60 * 60 * 1000
 // Defesa extra: nada com cara de credencial entra num item, venha de onde vier.
-const FORBIDDEN_FIELD = /api.?key|token|secret|password|senha|credential/i
+const FORBIDDEN_FIELD = /api.?key|token|secret|sealed|refresh|password|senha|credential/i
 
 /** Estado virgem: updatedAt vazio, para nunca vencer dados mais antigos que já estejam na nuvem. */
 export function emptyUserData(): UserData {
