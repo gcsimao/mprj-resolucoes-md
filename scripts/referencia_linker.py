@@ -28,6 +28,23 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from referencia import fold_text, normalize_planalto_fragment
 
+# PDF de lei hospedado no site do MPRJ (ex.: .../lei_estadual_5891_2011.pdf, .../lei_complementar_estadual_106_2003.pdf)
+MPRJ_LAW_PDF_RE = re.compile(
+    r"(?:^|/)(?P<tipo>lei_complementar|lei|decreto)(?:_(?P<esfera>estadual|federal))?_(?P<num>\d+)_(?P<ano>\d{4})\.pdf$"
+)
+
+
+def mprj_law_pdf_ident(url: str) -> tuple[str, int, str | None, int] | None:
+    """(tipo_chave, número, esfera ou None, ano) de um PDF de lei no site do MPRJ; None se não for um."""
+    parsed = urlparse((url or "").strip().lower())
+    if "mprj.mp.br" not in parsed.netloc:
+        return None
+    m = MPRJ_LAW_PDF_RE.search(unquote(parsed.path))
+    if not m:
+        return None
+    tipo = {"lei_complementar": "lc", "lei": "lei", "decreto": "dec"}[m.group("tipo")]
+    return tipo, int(m.group("num")), m.group("esfera"), int(m.group("ano"))
+
 ANCHOR_ID_RE = re.compile(r'<span id="((?:adct-)?art-\d+(?:-[a-z])?)" class="mgp-ref-art-anchor"></span>')
 ALERJ_DOC_ID_RE = re.compile(r"([0-9a-f]{32})(?:\?|$|/)")
 
@@ -124,9 +141,16 @@ class ReferenciaLinker:
     # URLs
     # ------------------------------------------------------------------
     def resolve_url(self, url: str) -> tuple[str, str | None] | None:
-        """Mapeia URL oficial (Planalto/ALERJ) para (slug, âncora do fragmento normalizada)."""
+        """Mapeia URL oficial (Planalto/ALERJ/PDF de lei no site do MPRJ) para (slug, âncora do fragmento normalizada)."""
         raw = (url or "").strip()
         low = raw.lower()
+        law_pdf = mprj_law_pdf_ident(raw)
+        if law_pdf:
+            tipo, num, esfera, ano = law_pdf
+            for d in self.by_num.get((tipo, num), []):
+                if (esfera is None or d.get("esfera") == esfera) and str(d.get("ano") or ano) == str(ano):
+                    return d["slug"], None
+            return None
         if "planalto.gov.br" in low:
             parsed = urlparse(raw)
             host = (parsed.netloc or "").lower().removeprefix("www.")

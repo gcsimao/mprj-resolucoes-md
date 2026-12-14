@@ -45,9 +45,9 @@ from common import (
     referencia_enabled,
     state_path_for,
 )
-from referencia import load_catalog
+from referencia import fold_text, load_catalog
 from link_reanchor import LinkReanchor
-from referencia_linker import ReferenciaLinker
+from referencia_linker import ART_PREFIX_RE, ReferenciaLinker
 from wiki_referencia import build_referencia_pages
 from wiki_art_anchors import inject_article_anchors, link_article_fragments
 from wiki_areas import (
@@ -1195,8 +1195,14 @@ def trim_bleeding_link(
                 stats["bleeding_links_trimmed"] += 1
                 return f"{prefix}[{cit}]({target_url}){suffix}"
 
-    prefix = label[: chosen.start()]
-    cit = label[chosen.start() : chosen.end()]
+    cit_start = chosen.start()
+    # Link oficial que aponta para um artigo (#art105a): "art. 105-A da" fica dentro do link
+    if not is_resolution_link and "#art" in target_url.lower():
+        am = ART_PREFIX_RE.search(fold_text(label[:cit_start]))
+        if am:
+            cit_start = am.start()
+    prefix = label[:cit_start]
+    cit = label[cit_start : chosen.end()]
     suffix = label[chosen.end() :]
 
     # Só recorta se houver texto real vazado antes ou depois (além de pontuação simples)
@@ -1224,6 +1230,7 @@ def rewrite_body_links_to_internal(
     # 1. Mescla links quebrados em múltiplas linhas apontando para a mesma URL e corrige 'AAAA.Palavra'
     body = merge_split_same_url_links(body, stats)
     body = fix_year_dot_spacing(body)
+    body = split_trailing_article_prefix(body, stats)
     # 1b. Recoloca links externos de leis sobre a citação do diploma apontado (span-bleed do PDF)
     if _REANCHOR is not None:
         body = _REANCHOR.process(body, stats)
@@ -1402,6 +1409,192 @@ def rewrite_body_links_to_internal(
             for idx, tok in enumerate(ref_tokens)
         )
     return result
+
+
+# "[… ao art.](url1)\n[105-A da Lei nº 9.504…](url2#art105a)": o PDF partiu a citação do artigo entre
+# dois links. O "art." sai do primeiro link para o reposicionador (link_reanchor) ligar
+# "art. 105-A da Lei nº 9.504…" inteiro ao segundo.
+_TRAILING_ART_LINK_RE = re.compile(
+    r"\[(?P<lbl>[^\]\n]*?\S)\s+(?P<art>arts?\.|artigos?)\]\((?P<url>[^)\s]+)\)"
+    r"(?P<ws>\s+)(?=\[?\d{1,4}[º°o]?(?:-[A-Za-z])?\s+d[aoe]s?\s+\[?(?:Lei|Decreto|Constitui|C[óo]digo|Medida|Emenda))"
+)
+
+
+def split_trailing_article_prefix(body: str, stats: Counter[str]) -> str:
+    def _rep(m: re.Match[str]) -> str:
+        stats["art_prefix_split_from_link"] += 1
+        return f"[{m.group('lbl')}]({m.group('url')}) {m.group('art')}{m.group('ws')}"
+
+    return _TRAILING_ART_LINK_RE.sub(_rep, body)
+
+
+def _fix_emphasis_segment(seg: str) -> tuple[str, int]:
+    """'**TEXTO **' e '~~TEXTO ~~' (espaço colado no marcador, comum nas tabelas do PDF) não viram
+    negrito/tachado no Markdown e aparecem com os asteriscos/tis à vista. Leva o espaço para fora
+    do marcador. Só mexe quando os marcadores do trecho formam pares (contagem par)."""
+    fixed = 0
+    # "**(art. 8º,****_caput_) **": dois negritos colados viram um só
+    merged = re.sub(r"(?<!\*)\*\*\*\*(?!\*)", "", seg)
+    if merged != seg:
+        fixed += 1
+        seg = merged
+    for d in ("**", "~~"):
+        if d not in seg or d[0] * 3 in seg:
+            continue
+        idx: list[int] = []
+        i = seg.find(d)
+        while i != -1:
+            idx.append(i)
+            i = seg.find(d, i + 2)
+        if len(idx) % 2:
+            continue
+        out: list[str] = []
+        last = 0
+        for a, b in zip(idx[0::2], idx[1::2]):
+            inner = seg[a + 2 : b]
+            core = inner.strip(" \t")
+            before = seg[a - 1] if a > 0 else ""
+            after = seg[b + 2] if b + 2 < len(seg) else ""
+            # "**1818/13;**Res." / "**1. CLASSE:**a": pontuação na borda colada em letra do lado de
+            # fora também impede o Markdown de fechar/abrir o negrito; falta o espaço do PDF
+            glued_after = bool(core) and not core[-1].isalnum() and after.isalnum()
+            glued_before = bool(core) and not core[0].isalnum() and before.isalnum()
+            if not core or (core == inner and not glued_after and not glued_before):
+                continue
+            lead = inner[: len(inner) - len(inner.lstrip(" \t"))] or (" " if glued_before else "")
+            trail = inner[len(inner.rstrip(" \t")) :] or (" " if glued_after else "")
+            out.append(seg[last:a])
+            out.append(f"{lead}{d}{core}{d}{trail}")
+            last = b + 2
+            fixed += 1
+        if out:
+            out.append(seg[last:])
+            seg = "".join(out)
+    return seg, fixed
+
+
+def fix_emphasis_spacing(body: str, stats: Counter[str]) -> str:
+    lines = body.split("\n")
+    for n, line in enumerate(lines):
+        if "**" not in line and "~~" not in line:
+            continue
+        if line.lstrip().startswith("|"):
+            cells = line.split("|")
+            total = 0
+            for c_idx, cell in enumerate(cells):
+                cells[c_idx], k = _fix_emphasis_segment(cell)
+                total += k
+            if total:
+                lines[n] = "|".join(cells)
+                stats["emphasis_spacing_fixed"] += total
+        else:
+            parts = MD_TOKEN_RE.split(line)
+            # Links e código ficam intactos; o resto da linha é tratado como um trecho só
+            if len(parts) == 1:
+                new, k = _fix_emphasis_segment(line)
+                if k:
+                    lines[n] = new
+                    stats["emphasis_spacing_fixed"] += k
+    return "\n".join(lines)
+
+
+# Notas de rodapé do PDF: chamada "[1]" no texto e a nota "1 Lei nº …" no pé da página, que a conversão
+# despeja no meio do texto (onde a página virou). Viram notas de rodapé do Markdown ([^1] / [^1]: …),
+# que o Quartz mostra no fim da página ("Notas de Rodapé") com link de ida e volta.
+_FN_MARK_RE = re.compile(r"(?<![\[!\]^])[ \t]*(?P<u>_?)\[(?P<n>\d{1,2})\](?P=u)(?![(\[:])")
+_FN_START_RE = re.compile(
+    r"^(?P<pre>(?:~~)?)(?:_(?P<a>\d{1,2})_|_(?P<b>\d{1,2})|(?P<c>\d{1,2}))[ \t]+(?=[A-ZÀ-Ý“\"\[_*])"
+)
+_FN_STOP_RE = re.compile(
+    r"^(?:~~)?[_*]{0,3}(?:Art\.?\s*\d|Artigo\s+\d|§\s*\d|Par[áa]grafo\s+[úu]nico\b|CONSIDERANDO\b|R\s*E\s*S\s*O\s*L\s*V\s*E|#)",
+    flags=re.IGNORECASE,
+)
+
+
+def _looks_like_numbered_heading(text: str) -> bool:
+    letters = [ch for ch in re.sub(r"\[[^\]]*\]", "", text) if ch.isalpha()]
+    return len(text) <= 120 and len(letters) >= 4 and sum(ch.isupper() for ch in letters) / len(letters) >= 0.8
+
+
+def _footnote_markers(body: str) -> dict[str, int]:
+    """Número → posição da primeira chamada "[N]" fora de links e código."""
+    first: dict[str, int] = {}
+    pos = 0
+    for idx, tok in enumerate(MD_TOKEN_RE.split(body)):
+        if idx % 2 == 0:
+            for m in _FN_MARK_RE.finditer(tok):
+                first.setdefault(m.group("n"), pos + m.start())
+        pos += len(tok)
+    return first
+
+
+def convert_pdf_footnotes(body: str, stats: Counter[str]) -> tuple[str, list[str]]:
+    """Tira do meio do texto as notas de rodapé que têm chamada "[N]" antes delas e devolve
+    (corpo, definições "[^N]: …"). Chamada sem nota, ou nota sem chamada, fica como está."""
+    marks = _footnote_markers(body)
+    if not marks:
+        return body, []
+    paragraphs = re.split(r"(\n[ \t]*\n)", body)
+    defs: dict[str, str] = {}
+    offset = 0
+    for p_idx in range(0, len(paragraphs), 2):
+        para = paragraphs[p_idx]
+        start = offset
+        offset += len(para) + (len(paragraphs[p_idx + 1]) if p_idx + 1 < len(paragraphs) else 0)
+        lines = para.split("\n")
+        head = lines[0].strip()
+        if not head or head[0] in "|>#<":
+            continue
+        current: str | None = None
+        found: list[tuple[str, list[str]]] = []
+        stop_at = len(lines)
+        for l_idx, raw in enumerate(lines):
+            ln = raw.strip()
+            m = _FN_START_RE.match(ln)
+            num = (m.group("a") or m.group("b") or m.group("c")) if m else None
+            if num and _looks_like_numbered_heading(ln[m.end() :]):
+                num = None  # "6 AMBIENTE FÍSICO E INFRAESTRUTURA": título numerado, não nota
+            if num and num in marks and num not in defs and not any(n == num for n, _ in found) and marks[num] < start:
+                pre = m.group("pre")
+                rest = ln[m.end() :]
+                text = f"{pre}_{rest}" if m.group("b") else f"{pre}{rest}"
+                found.append((num, [text]))
+                current = num
+                continue
+            if l_idx == 0:
+                break
+            if current is None or not ln or _FN_STOP_RE.match(ln):
+                stop_at = l_idx
+                break
+            found[-1][1].append(ln)
+        if not found:
+            continue
+        for num, parts in found:
+            text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+            if text:
+                defs[num] = text
+                stats["pdf_footnotes_moved"] += 1
+        kept = lines[stop_at:]
+        paragraphs[p_idx] = "\n".join(kept)
+    if not defs:
+        return body, []
+    new_body = "".join(paragraphs)
+    new_body = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", new_body).strip("\n")
+
+    out: list[str] = []
+    for idx, tok in enumerate(MD_TOKEN_RE.split(new_body)):
+        if idx % 2 == 1:
+            out.append(tok)
+            continue
+
+        def _rep(m: re.Match[str]) -> str:
+            if m.group("n") not in defs:
+                return m.group(0)
+            stats["pdf_footnote_refs_linked"] += 1
+            return f"[^{m.group('n')}]"
+
+        out.append(_FN_MARK_RE.sub(_rep, tok))
+    return "".join(out), [f"[^{n}]: {t}" for n, t in defs.items()]
 
 
 def clean_inline_italic_paragraph(para: str) -> str:
@@ -1880,6 +2073,11 @@ def build_wiki_content() -> int:
         if title_fn_html and title_fn_plain:
             link_stats["title_footnotes_linked"] += 1
 
+        # Negrito/tachado com espaço colado no marcador (tabelas do PDF) e notas de rodapé do PDF
+        # despejadas no meio do texto viram Markdown válido
+        remaining_body = fix_emphasis_spacing(remaining_body, link_stats)
+        remaining_body, pdf_fn_defs = convert_pdf_footnotes(remaining_body, link_stats)
+
         # Monta classificação clicável (Área › Tema › Assunto) para atos do MPRJ (omitida no CNMP).
         # Destinos na árvore única: areas/<area>/index.md, areas/<area>/<tema>.md e #assunto-<slug>.
         classificacao_md = ""
@@ -2105,6 +2303,8 @@ def build_wiki_content() -> int:
                 det_lines.append(f"> - **Fonte oficial:** [{tipo_versao}]({fonte_url})")
 
         parts.append("## Detalhes do Ato Normativo\n\n" + "\n".join(det_lines))
+        if pdf_fn_defs:
+            parts.append("\n\n".join(pdf_fn_defs))
 
         page_body = "\n\n".join(parts)
 

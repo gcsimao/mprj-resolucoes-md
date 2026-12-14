@@ -26,7 +26,7 @@ from typing import Any, Iterable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from referencia import fold_text
-from referencia_linker import ART_PREFIX_RE
+from referencia_linker import ART_PREFIX_RE, mprj_law_pdf_ident
 
 MD_LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]+)\)")
 MD_TOKEN_RE = re.compile(r"\[[^\]]*\]\([^)]*\)|`[^`]*`")
@@ -137,6 +137,10 @@ def url_key(url: str) -> str | None:
             return "cf"
         if "constituicao_estado_rj_1989" in path:
             return "ce"
+        law_pdf = mprj_law_pdf_ident(url)
+        if law_pdf:
+            kind = {"lc": "lc", "lei": "lei", "dec": "dec"}[law_pdf[0]]
+            return f"mprj:{kind}:{law_pdf[1]}"
         return None
     if "alerj" in host:
         if "constest" in ul or "/constituicoes/" in path:
@@ -161,7 +165,7 @@ def url_key(url: str) -> str | None:
 def _static_ident(key: str, catalog_alerj: dict[str, Ident]) -> Ident | None:
     if key in ("cf", "ce"):
         return (key, 0)
-    if key.startswith("planalto:"):
+    if key.startswith(("planalto:", "mprj:")):
         _, kind, num = key.split(":")
         return (kind, int(num))
     if key.startswith("alerj:"):
@@ -307,7 +311,9 @@ class LinkReanchor:
                     stats["reanchor_mismatch_kept"] += 1
                 return None
             cs, ce = l0 + len(bm.group(0)) - len(bm.group(0).lstrip()), l0 + bm.end()
-        if self._is_ref_target(url):
+        # "art. 105-A da Lei nº 9.504…": o artigo entra no link quando o alvo tem âncora de artigo
+        # (diploma da Legislação Estruturante ou URL oficial com fragmento #art…)
+        if self._is_ref_target(url) or re.search(r"#art", url, flags=re.IGNORECASE):
             win_start = max(0, cs - _WINDOW)
             am = ART_PREFIX_RE.search(fs[win_start:cs])
             if am:

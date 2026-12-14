@@ -676,10 +676,18 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
   const slug = e.detail.url
   addToVisited(simplifySlug(slug))
 
+  // Tamanho de cada quadro no momento do desenho: o canvas e o centro da física usam essa medida
+  const renderedSize = new WeakMap<Element, string>()
+  const sizeKey = (el: Element) => {
+    const box = el as HTMLElement
+    return `${box.offsetWidth}x${box.offsetHeight}`
+  }
+
   async function renderLocalGraph() {
     cleanupLocalGraphs()
     const localGraphContainers = document.getElementsByClassName("graph-container")
     for (const container of localGraphContainers) {
+      renderedSize.set(container, sizeKey(container))
       const outer = container.closest(".graph-outer")
       const captionEl = outer?.querySelector(".graph-hover-caption") as HTMLElement | null
       localGraphCleanups.push(
@@ -695,6 +703,27 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
   const handleThemeChange = () => {
     void renderLocalGraph()
   }
+
+  // A coluna lateral pode mudar de largura depois do desenho (layout compacto, painel da IA,
+  // tabela larga, janela redimensionada ou quadro antes oculto): sem redesenhar, o grafo fica
+  // descentralizado e cortado. Redesenha quando o quadro muda de tamanho de verdade.
+  let resizeTimer: number | null = null
+  const resizeObserver = new ResizeObserver((entries) => {
+    const changed = entries.some((entry) => renderedSize.get(entry.target) !== sizeKey(entry.target))
+    if (!changed) return
+    if (resizeTimer !== null) window.clearTimeout(resizeTimer)
+    resizeTimer = window.setTimeout(() => {
+      resizeTimer = null
+      void renderLocalGraph()
+    }, 200)
+  })
+  for (const container of document.getElementsByClassName("graph-container")) {
+    resizeObserver.observe(container)
+  }
+  window.addCleanup(() => {
+    resizeObserver.disconnect()
+    if (resizeTimer !== null) window.clearTimeout(resizeTimer)
+  })
 
   document.addEventListener("themechange", handleThemeChange)
   window.addCleanup(() => {
