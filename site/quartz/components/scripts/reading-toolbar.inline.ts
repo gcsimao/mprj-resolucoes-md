@@ -93,6 +93,8 @@ interface CardState {
   draft: string
   /** Texto original ao entrar em edição: decide se há algo não salvo. */
   baseline: string
+  /** Grifo aberto por clique num link grifado: o cartão oferece "Abrir link" (o clique não navega). */
+  link?: HTMLAnchorElement
 }
 
 function setupReading(article: HTMLElement, slug: string) {
@@ -570,12 +572,12 @@ function setupReading(article: HTMLElement, slug: string) {
     closeCard(returnFocus)
   }
 
-  function openCard(id: string, mode: "view" | "edit" = "view") {
+  function openCard(id: string, mode: "view" | "edit" = "view", link?: HTMLAnchorElement) {
     if (!findHighlight(id) || !firstMark(id)) return
     hideBar()
     noteTip.hide()
     const noteText = String(findNote(id)?.text ?? "")
-    cardState = { id, mode, draft: noteText, baseline: noteText }
+    cardState = { id, mode, draft: noteText, baseline: noteText, link }
     if (!card) {
       card = el("div", "mgp-read-card")
       card.setAttribute("role", "dialog")
@@ -753,6 +755,18 @@ function setupReading(article: HTMLElement, slug: string) {
         askAi(quote, node)
       }),
     )
+    const link = state.link
+    if (link?.isConnected && link.getAttribute("href")) {
+      // Só copia o destino do link da própria norma (href/target/rel); o texto é fixo
+      const open = el("a", "mgp-btn-tertiary mgp-read-card-link", "Abrir link")
+      open.setAttribute("href", link.getAttribute("href") ?? "")
+      if (link.target) open.target = link.target
+      const rel = link.getAttribute("rel")
+      if (rel) open.setAttribute("rel", rel)
+      if (link.classList.contains("internal")) open.classList.add("internal")
+      open.addEventListener("click", () => closeCard())
+      actions.appendChild(open)
+    }
     const remove = button("mgp-btn-danger mgp-read-card-remove", "Remover grifo", () => {
       if (findNote(state.id)) {
         state.mode = "confirm-remove"
@@ -852,16 +866,26 @@ function setupReading(article: HTMLElement, slug: string) {
   on(article, "click", (e) => {
     const target = e.target instanceof Element ? e.target : null
     const mark = target?.closest<HTMLElement>("mark.mgp-hl")
-    if (!mark || target?.closest("a, button")) return
+    if (!mark || target?.closest("button")) return
+    // Grifo sobre link: o clique abre o grifo e o cartão oferece "Abrir link". Ctrl/Shift/Cmd ou o
+    // botão do meio continuam abrindo o link direto
+    const link = target?.closest<HTMLAnchorElement>("a[href]") ?? null
+    if (link && !link.contains(mark)) return // link dentro do grifo? não acontece: o grifo envolve só texto
+    const event = e as MouseEvent
+    if (link && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0)) return
     const selection = window.getSelection()
     if (selection && !selection.isCollapsed) return // está selecionando texto: a barra cuida disso
     const id = mark.dataset.hlId
     if (!id) return
+    if (link) {
+      event.preventDefault()
+      event.stopPropagation() // o roteador do Quartz (SPA) não navega
+    }
     if (cardState?.id === id) return
     // Há edição ou confirmação em curso em outro grifo: resolve aquela primeiro
     if (cardState && cardState.mode !== "view") return
-    openCard(id)
-  })
+    openCard(id, "view", link ?? undefined)
+  }, true)
 
   let layoutFrame = 0
   const relayout = () => {

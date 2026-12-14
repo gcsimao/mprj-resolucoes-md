@@ -1215,6 +1215,31 @@ def trim_bleeding_link(
     return f"{prefix}[{cit}]({target_url}){suffix}"
 
 
+# Domínios que deixaram de existir (DNS sem resposta, conferido em 14/12/2026): o link vira texto
+# simples em vez de levar a uma página de erro. Para conferir de novo, resolver os hosts dos links do acervo.
+DEAD_LINK_HOSTS = frozenset({"sjurpesquisa.tse.jus.br", "www.silep.planejamento.rj.gov.br"})
+_MD_LINK_RE = re.compile(r"\[(?P<lbl>[^\[\]]*)\]\((?P<url>[^)\s]+)\)")
+_DOUBLE_SCHEME_RE = re.compile(r"^https?://(?P<s>https?)/+", re.I)
+
+
+def drop_dead_links(body: str, stats: Counter[str]) -> str:
+    """Tira o link (mantém o texto) de domínios extintos e conserta URL com esquema duplicado."""
+
+    def _fix(m: re.Match[str]) -> str:
+        url = m.group("url")
+        fixed = _DOUBLE_SCHEME_RE.sub(lambda d: d.group("s").lower() + "://", url)
+        if fixed != url:
+            stats["link_double_scheme_fixed"] += 1
+            return f"[{m.group('lbl')}]({fixed})"
+        host = urlparse(url).hostname or ""
+        if host.lower() in DEAD_LINK_HOSTS:
+            stats["dead_link_unlinked"] += 1
+            return m.group("lbl")
+        return m.group(0)
+
+    return _MD_LINK_RE.sub(_fix, body)
+
+
 def rewrite_body_links_to_internal(
     body: str,
     current_doc: dict[str, Any],
@@ -1229,6 +1254,7 @@ def rewrite_body_links_to_internal(
 
     # 1. Mescla links quebrados em múltiplas linhas apontando para a mesma URL e corrige 'AAAA.Palavra'
     body = merge_split_same_url_links(body, stats)
+    body = drop_dead_links(body, stats)
     body = fix_year_dot_spacing(body)
     body = split_trailing_article_prefix(body, stats)
     # 1b. Recoloca links externos de leis sobre a citação do diploma apontado (span-bleed do PDF)

@@ -349,6 +349,11 @@ textarea.mgp-read-card-text {
     padding: 0.36rem 0.5rem;
   }
 
+  // "Abrir link" é um <a>: sem sublinhado nem cor de link, igual aos outros botões do cartão
+  a.mgp-read-card-link {
+    text-decoration: none;
+  }
+
   // Ação destrutiva separada das demais, à direita da linha
   .mgp-read-card-remove {
     margin-left: auto;
