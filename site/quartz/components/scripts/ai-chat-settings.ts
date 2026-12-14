@@ -111,7 +111,8 @@ export interface SettingsModal {
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
-export function createSettingsModal(backdropEl: HTMLElement, on: OnFn): SettingsModal {
+/** `onClose` roda a cada fechamento (Fechar, Esc ou clique na película): é o "salvar" da modal. */
+export function createSettingsModal(backdropEl: HTMLElement, on: OnFn, onClose?: () => void): SettingsModal {
   const dialog = backdropEl.querySelector<HTMLElement>('[role="dialog"]')
   const initialFocus = backdropEl.querySelector<HTMLElement>("[data-modal-initial-focus]")
   let returnFocusTo: HTMLElement | null = null
@@ -180,6 +181,11 @@ export function createSettingsModal(backdropEl: HTMLElement, on: OnFn): Settings
       returnFocusTo.focus({ preventScroll: true })
     }
     returnFocusTo = null
+    try {
+      onClose?.()
+    } catch (err) {
+      console.warn("[ai-chat] falha ao gravar as Configurações:", err)
+    }
   }
 
   on(backdropEl, "mousedown", (e: Event) => {

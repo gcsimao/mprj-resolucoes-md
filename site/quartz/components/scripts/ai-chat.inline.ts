@@ -1,4 +1,5 @@
 import { bindMaxTokensField, createSettingsModal, getEffectiveStrictMode, readCustomMaxTokens } from "./ai-chat-settings"
+import { bindCustomInstructions, type CustomInstructionsField } from "./ai-chat-custom-instructions"
 import {
   forgetApiKey,
   getSavedApiKey,
@@ -1160,8 +1161,12 @@ function initAiChat() {
     }
   })
 
+  // Instruções personalizadas: gravadas (e enviadas, se permitido) ao fechar a modal
+  let customInstructionsField: CustomInstructionsField | null = null
   const settings = settingsBackdrop
-    ? trySetup("as Configurações", () => createSettingsModal(settingsBackdrop, on))
+    ? trySetup("as Configurações", () =>
+        createSettingsModal(settingsBackdrop, on, () => customInstructionsField?.commit()),
+      )
     : null
 
   // Ditado por voz (pt-BR): ao vivo pelo navegador ou gravação + transcrição pela API configurada
@@ -1201,7 +1206,24 @@ function initAiChat() {
     : null
   function openSettings(trigger?: HTMLElement | null, tab?: string | null) {
     maxTokensField?.refresh()
+    customInstructionsField?.refresh()
     settings?.open(trigger ?? null, tab ?? null)
+  }
+  const customBlock = document.getElementById("ai-custom-block")
+  if (customBlock) {
+    customInstructionsField = trySetup("as instruções personalizadas", () =>
+      bindCustomInstructions({
+        root: customBlock,
+        badge: document.getElementById("ai-custom-badge"),
+        store: browserUserDataStore(),
+        getStrict: () =>
+          getEffectiveStrictMode(providerSel.value, Boolean(browserUserDataStore().get().preferences.aiStrictMode))
+            .strict,
+        isModalOpen: () => Boolean(settings?.isOpen()),
+        openSettings: (trigger) => openSettings(trigger, "api"),
+        on,
+      }),
+    )
   }
   if (settingsBackdrop) trySetup("a aba Conta e Dados", () => setupAccountSettings(settingsBackdrop, on))
 
@@ -2937,6 +2959,7 @@ ${outline}`)
         scopeSection: scopeLinesForPrompt(allowedSlugs, search.mode),
         refTopicRole,
         noNormsFound: nothingFound,
+        customInstructions: browserUserDataStore().get().preferences.aiCustomInstructions,
       })
 
       let priorTurns = cleanTurnsForContext(msgs)

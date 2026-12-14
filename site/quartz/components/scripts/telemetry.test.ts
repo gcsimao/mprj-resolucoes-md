@@ -1,11 +1,23 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
 import {
+  DEV_EMAIL_SHA256,
+  LAST_SENT_CUSTOM_INSTRUCTIONS_KEY,
   REDACTED,
+  SHARE_CUSTOM_INSTRUCTIONS_KEY,
   createSearchTelemetry,
+  isCustomInstructionsShareEnabled,
+  isDevTelemetry,
+  sha256Hex,
   isSearchTelemetryEnabled,
   redactPII,
+  resolveDevTelemetry,
+  sanitizeCustomInstructions,
   sanitizeSearchTerm,
+  sendCustomInstructionsTelemetry,
+  sendTelemetry,
+  sendTelemetryAsync,
+  setCustomInstructionsShareEnabled,
 } from "./telemetry"
 import { buildFeedbackPayload, type TurnMeta } from "./ai-chat-feedback"
 
@@ -207,4 +219,257 @@ describe("createSearchTelemetry (sem timer: envia só ao terminar a busca)", () 
 
 test("isSearchTelemetryEnabled: sem localStorage (Node) vale o padrão ativo", () => {
   assert.strictEqual(isSearchTelemetryEnabled(), true)
+})
+
+// ---------- Modo desenvolvedor e instruções personalizadas ----------
+// E-mails sintéticos (domínio reservado .test); o hash esperado é calculado no próprio teste.
+
+const DEV_EMAIL = "dev.sintetico@exemplo.test"
+const OTHER_EMAIL = "outra.pessoa@exemplo.test"
+
+async function sha256(text: string): Promise<string> {
+  const buf = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data: Record<string, string> = { ...initial }
+  return {
+    data,
+    getItem: (k: string) => (k in data ? data[k] : null),
+    setItem: (k: string, v: string) => {
+      data[k] = v
+    },
+    removeItem: (k: string) => {
+      delete data[k]
+    },
+  }
+}
+
+/** Instala window/localStorage/fetch falsos em globalThis e devolve a função que desfaz. */
+function installBrowser(opts: { hostname: string; auth?: unknown; storage?: Record<string, string> }) {
+  const g = globalThis as Record<string, unknown>
+  const saved = { window: g.window, localStorage: g.localStorage, fetch: g.fetch }
+  const bodies: string[] = []
+  g.window = { location: { hostname: opts.hostname }, __mprjAuth: opts.auth }
+  g.localStorage = memoryStorage(opts.storage)
+  g.fetch = async (_url: string, init: { body: string }) => {
+    bodies.push(init.body)
+    return new Response(null)
+  }
+  const restore = () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete g[k]
+      else g[k] = v
+    }
+  }
+  return { bodies, restore }
+}
+
+describe("resolveDevTelemetry", () => {
+  test("localhost, 127.0.0.1 e ::1 ligam o modo dev", async () => {
+    for (const host of ["localhost", "127.0.0.1", "::1"]) {
+      assert.strictEqual(await resolveDevTelemetry(host, null, "hash-qualquer"), true, host)
+    }
+  })
+
+  test("domínio público deslogado: false", async () => {
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", null, await sha256(DEV_EMAIL)), false)
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", "", await sha256(DEV_EMAIL)), false)
+  })
+
+  test("domínio público com outro e-mail: false", async () => {
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", OTHER_EMAIL, await sha256(DEV_EMAIL)), false)
+  })
+
+  test("domínio público com o e-mail do dev (maiúsculas e espaços): true", async () => {
+    const hash = await sha256(DEV_EMAIL)
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", "  Dev.Sintetico@EXEMPLO.test ", hash), true)
+  })
+
+  test("hash configurado tem formato válido e não casa com e-mail sintético", async () => {
+    assert.match(DEV_EMAIL_SHA256, /^[0-9a-f]{64}$/)
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", DEV_EMAIL), false)
+  })
+
+  test("hash não configurado (placeholder) nunca liga o modo dev", async () => {
+    assert.strictEqual(await resolveDevTelemetry("site.exemplo.test", DEV_EMAIL, "COLE_O_HASH_SHA256_AQUI"), false)
+  })
+
+  test("sha256Hex: vetor conhecido", async () => {
+    assert.strictEqual(await sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  })
+
+  test("isDevTelemetry (síncrono): false em Node, true em localhost", () => {
+    assert.strictEqual(isDevTelemetry(), false)
+    const env = installBrowser({ hostname: "127.0.0.1" })
+    try {
+      assert.strictEqual(isDevTelemetry(), true)
+    } finally {
+      env.restore()
+    }
+  })
+
+  test("Node sem argumentos: false", async () => {
+    assert.strictEqual(await resolveDevTelemetry(), false)
+  })
+
+  test("lê a sessão Google: __mprjAuth e, sem ele, o perfil salvo", async () => {
+    const hash = await sha256(DEV_EMAIL)
+    let env = installBrowser({ hostname: "site.exemplo.test", auth: { status: "signed-in", user: { email: DEV_EMAIL } } })
+    try {
+      assert.strictEqual(await resolveDevTelemetry(undefined, undefined, hash), true)
+    } finally {
+      env.restore()
+    }
+    env = installBrowser({ hostname: "site.exemplo.test", auth: { status: "signed-out", user: { email: DEV_EMAIL } } })
+    try {
+      assert.strictEqual(await resolveDevTelemetry(undefined, undefined, hash), false)
+    } finally {
+      env.restore()
+    }
+    env = installBrowser({
+      hostname: "site.exemplo.test",
+      storage: { mprj_google_profile_v1: JSON.stringify({ connected: true, email: DEV_EMAIL }) },
+    })
+    try {
+      assert.strictEqual(await resolveDevTelemetry(undefined, undefined, hash), true)
+    } finally {
+      env.restore()
+    }
+    env = installBrowser({
+      hostname: "site.exemplo.test",
+      storage: { mprj_google_profile_v1: JSON.stringify({ connected: false, email: DEV_EMAIL }) },
+    })
+    try {
+      assert.strictEqual(await resolveDevTelemetry(undefined, undefined, hash), false)
+    } finally {
+      env.restore()
+    }
+  })
+})
+
+describe("sendTelemetry injeta dev sem vazar e-mail nem hash", () => {
+  test("localhost: os 3 tipos de evento saem com dev: true", async () => {
+    const env = installBrowser({ hostname: "localhost", auth: { status: "signed-in", user: { email: DEV_EMAIL } } })
+    try {
+      await sendTelemetryAsync({ type: "feedback", rating: "up" })
+      await sendTelemetryAsync({ type: "search", term: "lei", zeroResults: false })
+      await sendTelemetryAsync({ type: "custom_instructions", instructions: "Tópicos", strictMode: false })
+      assert.strictEqual(env.bodies.length, 3)
+      for (const body of env.bodies) assert.strictEqual(JSON.parse(body).dev, true)
+    } finally {
+      env.restore()
+    }
+  })
+
+  test("domínio público com outro e-mail: dev: false", async () => {
+    const env = installBrowser({ hostname: "site.exemplo.test", auth: { status: "signed-in", user: { email: OTHER_EMAIL } } })
+    try {
+      await sendTelemetryAsync({ type: "search", term: "lei", zeroResults: false })
+      assert.strictEqual(JSON.parse(env.bodies[0]).dev, false)
+    } finally {
+      env.restore()
+    }
+  })
+
+  test("dev explícito não é sobrescrito", async () => {
+    const env = installBrowser({ hostname: "localhost" })
+    try {
+      await sendTelemetryAsync({ type: "search", term: "lei", dev: false })
+      assert.strictEqual(JSON.parse(env.bodies[0]).dev, false)
+    } finally {
+      env.restore()
+    }
+  })
+
+  test("o corpo enviado não contém e-mail nem hash", async () => {
+    const env = installBrowser({ hostname: "localhost", auth: { status: "signed-in", user: { email: DEV_EMAIL } } })
+    try {
+      sendTelemetry({ type: "feedback", rating: "down" }) // fire-and-forget
+      await sendTelemetryAsync({ type: "feedback", rating: "up" })
+      await new Promise((r) => setTimeout(r, 10))
+      const hash = await sha256(DEV_EMAIL)
+      assert.strictEqual(env.bodies.length, 2)
+      for (const body of env.bodies) {
+        assert.ok(!body.includes(DEV_EMAIL))
+        assert.ok(!body.includes("@"))
+        assert.ok(!body.includes(hash))
+        assert.deepStrictEqual(Object.keys(JSON.parse(body)).sort(), ["dev", "rating", "type"])
+      }
+    } finally {
+      env.restore()
+    }
+  })
+})
+
+describe("sanitizeCustomInstructions", () => {
+  test("\\r\\n vira \\n, trim e corte em 600 preservando quebras internas", () => {
+    assert.strictEqual(sanitizeCustomInstructions("  a\r\nb\r\n\r\nc  "), "a\nb\n\nc")
+    assert.strictEqual(sanitizeCustomInstructions("w".repeat(650)).length, 600)
+    assert.strictEqual(sanitizeCustomInstructions(123), "")
+  })
+})
+
+describe("sendCustomInstructionsTelemetry", () => {
+  function setup(initial: Record<string, string> = {}) {
+    const sent: Record<string, unknown>[] = []
+    const storage = memoryStorage(initial)
+    const run = (instructions: string, strictMode = false) =>
+      sendCustomInstructionsTelemetry({ instructions, strictMode }, { send: (p) => sent.push(p), storage })
+    return { sent, storage, run }
+  }
+
+  test("payload exato do Code.gs (dev entra no sendTelemetry)", () => {
+    const { sent, run } = setup()
+    assert.strictEqual(run("Responda em tópicos curtos.", true), true)
+    assert.deepStrictEqual(sent, [
+      { type: "custom_instructions", instructions: "Responda em tópicos curtos.", strictMode: true },
+    ])
+  })
+
+  test("redige CPF, CNPJ, CNJ, MGP, e-mail, chave e telefone", () => {
+    const { sent, run } = setup()
+    run(
+      `CPF 123.456.789-09; CNPJ 12.345.678/0001-95; processo 0001234-56.2026.8.19.0001; ` +
+        `MGP 2026.00123456; e-mail fulano.teste@exemplo.com.br; chave ${FAKE_GROQ_KEY}; tel (21) 99999-8888`,
+    )
+    assert.strictEqual(
+      sent[0].instructions,
+      `CPF ${REDACTED}; CNPJ ${REDACTED}; processo ${REDACTED}; MGP ${REDACTED}; e-mail ${REDACTED}; chave ${REDACTED}; tel ${REDACTED}`,
+    )
+  })
+
+  test("menos de 3 caracteres (inclusive depois da redação) não envia", () => {
+    const { sent, run } = setup()
+    assert.strictEqual(run("ok"), false)
+    assert.strictEqual(run("   "), false)
+    assert.strictEqual(sent.length, 0)
+  })
+
+  test("deduplica texto repetido (normalizado) e envia texto novo", () => {
+    const { sent, run } = setup()
+    run("Responda em tópicos.")
+    run("  responda   EM tópicos. ")
+    run("Responda\nem tópicos.")
+    assert.strictEqual(sent.length, 1)
+    run("Linguagem simples.")
+    assert.strictEqual(sent.length, 2)
+  })
+
+  test("opt-out (\"0\") não envia; ausente vale ligado", () => {
+    const off = setup({ [SHARE_CUSTOM_INSTRUCTIONS_KEY]: "0" })
+    assert.strictEqual(off.run("Responda em tópicos."), false)
+    assert.strictEqual(off.sent.length, 0)
+    assert.strictEqual(isCustomInstructionsShareEnabled(memoryStorage()), true)
+  })
+
+  test("marcar o compartilhamento depois envia o texto já salvo", () => {
+    const { sent, storage, run } = setup({ [SHARE_CUSTOM_INSTRUCTIONS_KEY]: "0" })
+    run("Responda em tópicos.")
+    setCustomInstructionsShareEnabled(true, storage)
+    run("Responda em tópicos.")
+    assert.strictEqual(sent.length, 1)
+    assert.ok(storage.data[LAST_SENT_CUSTOM_INSTRUCTIONS_KEY])
+  })
 })

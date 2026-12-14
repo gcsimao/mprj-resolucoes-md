@@ -269,7 +269,8 @@
   input[type="text"],
   input[type="password"],
   input[type="url"],
-  input[type="number"] {
+  input[type="number"],
+  textarea {
     width: 100%;
     box-sizing: border-box;
     padding: 0.45rem 0.6rem;
@@ -445,6 +446,105 @@
   &:hover:not(:disabled) {
     background: var(--ds-error-bg);
     border-color: var(--ds-error-bd);
+  }
+}
+
+/* Terciário (ghost, sem borda): ações leves dentro de um bloco, ex.: "Restaurar padrão" */
+.ai-btn-tertiary {
+  padding: 0.28rem 0.5rem;
+  border: none;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--ds-text-2);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+
+  &:hover:not(:disabled) {
+    background: var(--ds-surface-2);
+    color: var(--ds-text);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--ds-focus-halo);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+/* Instruções personalizadas (aba API das Configurações) */
+.ai-custom-instructions {
+  gap: 0.4rem;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--ds-line-warm);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-subtle);
+
+  .ai-checkbox-row {
+    font-size: 0.78rem;
+    font-weight: 400;
+    color: var(--ds-text-2);
+  }
+}
+
+.ai-custom-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ai-custom-counter {
+  font-size: 0.69rem;
+  color: var(--ds-text-muted);
+  font-variant-numeric: tabular-nums;
+
+  &.is-full {
+    color: var(--ds-warning-tx);
+    font-weight: 600;
+  }
+}
+
+.ai-field textarea.ai-custom-textarea {
+  min-height: 4.6rem;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.ai-custom-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ai-custom-reset {
+  margin-left: auto;
+}
+
+/* Selo "Personalizado" no cabeçalho do chat (clicável: abre a aba API) */
+.ai-custom-badge {
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+
+  &:hover {
+    border-color: var(--ds-brand);
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--ds-focus-halo);
+  }
+
+  &[hidden] {
+    display: none !important;
   }
 }
 

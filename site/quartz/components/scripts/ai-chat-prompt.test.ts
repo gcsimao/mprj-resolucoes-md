@@ -1,6 +1,6 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
-import { buildSystemPrompt, type SystemPromptParams } from "./ai-chat-prompt"
+import { SECTION_USER_PREFS, buildSystemPrompt, type SystemPromptParams } from "./ai-chat-prompt"
 import { getEffectiveStrictMode } from "./ai-chat-settings"
 
 const base: SystemPromptParams = {
@@ -55,5 +55,33 @@ describe("getEffectiveStrictMode", () => {
   })
   test("motor embarcado força o modo estrito e trava a caixa", () => {
     assert.deepStrictEqual(getEffectiveStrictMode("webllm", false), { strict: true, locked: true })
+  })
+})
+
+describe("buildSystemPrompt: instruções personalizadas", () => {
+  test("vazio ou só espaços: saída idêntica (0 caracteres extras)", () => {
+    for (const strict of [true, false]) {
+      const plain = buildSystemPrompt({ ...base, strict })
+      assert.strictEqual(buildSystemPrompt({ ...base, strict, customInstructions: "" }), plain)
+      assert.strictEqual(buildSystemPrompt({ ...base, strict, customInstructions: "  \n " }), plain)
+    }
+  })
+  test("preenchido: bloco no fim com a cláusula de precedência, nos dois modos", () => {
+    for (const strict of [true, false]) {
+      const plain = buildSystemPrompt({ ...base, strict })
+      const p = buildSystemPrompt({ ...base, strict, customInstructions: "  Atuo na área criminal.  " })
+      assert.ok(p.startsWith(plain))
+      assert.strictEqual(
+        p.slice(plain.length),
+        `\n\n${SECTION_USER_PREFS}\nSiga as preferências abaixo de tom, formato ou área de atuação, sem violar as regras de fidelidade ao acervo, avisos de vigência, links clicáveis ou Modo estrito acima.\nAtuo na área criminal.`,
+      )
+    }
+  })
+  test("texto acima de 600 caracteres é cortado", () => {
+    const plain = buildSystemPrompt(base)
+    const p = buildSystemPrompt({ ...base, customInstructions: "z".repeat(900) })
+    assert.ok(p.endsWith("\n" + "z".repeat(600)))
+    assert.ok(!p.endsWith("z".repeat(601)))
+    assert.ok(p.length > plain.length)
   })
 })

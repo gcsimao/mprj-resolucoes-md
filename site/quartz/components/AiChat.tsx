@@ -87,6 +87,16 @@ export default (() => {
               >
                 Configure sua chave
               </button>
+              <button
+                type="button"
+                id="ai-custom-badge"
+                class="ai-context-badge ai-custom-badge"
+                title="Instruções personalizadas ativas — clique para editar"
+                aria-label="Instruções personalizadas ativas. Abrir para editar"
+                hidden
+              >
+                Personalizado
+              </button>
             </div>
             <button
               type="button"
@@ -459,6 +469,62 @@ export default (() => {
                     também redige minutas e modelos (ofícios, recomendações, despachos) e usa o direito em geral.
                   </span>
                 </label>
+
+                {/* Ligado por ai-chat-custom-instructions.ts; grava ao fechar a modal */}
+                <div id="ai-custom-block" class="ai-field ai-custom-instructions">
+                  <div class="ai-custom-head">
+                    <label for="ai-custom-instructions">Instruções personalizadas (opcional)</label>
+                    <span id="ai-custom-counter" class="ai-custom-counter" aria-live="polite">
+                      0 / 600
+                    </span>
+                  </div>
+                  <textarea
+                    id="ai-custom-instructions"
+                    class="ai-custom-textarea"
+                    maxLength={600}
+                    rows={3}
+                    placeholder="Ex.: Atuo na área criminal. Responda de forma direta em tópicos curtos e destaque prazos logo no início."
+                  />
+                  <div class="ai-custom-chips" role="group" aria-label="Pontos de partida">
+                    <button
+                      type="button"
+                      class="ai-feedback-chip"
+                      data-custom-chip="Responda de forma objetiva, usando tópicos curtos e destacando prazos e artigos logo no início."
+                    >
+                      Direto em tópicos
+                    </button>
+                    <button
+                      type="button"
+                      class="ai-feedback-chip"
+                      data-custom-chip="Explique em linguagem simples e acessível, evitando juridiquês, mantendo os links das normas no final."
+                    >
+                      Linguagem simples
+                    </button>
+                    <button
+                      type="button"
+                      class="ai-feedback-chip"
+                      data-custom-chip="Ao redigir minutas e ofícios, use tom formal institucional, estruture em itens numerados e sinalize campos a preencher entre colchetes."
+                    >
+                      Foco em minutas
+                    </button>
+                    <button
+                      type="button"
+                      id="ai-custom-reset"
+                      class="ai-btn-tertiary ai-custom-reset"
+                      title="O campo já está vazio"
+                      disabled
+                    >
+                      Restaurar padrão
+                    </button>
+                  </div>
+                  <p class="ai-privacy-note">
+                    Para ajudar a aprimorar o prompt do assistente, sua instrução personalizada será enviada de forma anônima ao desenvolvedor ao salvar. Não informe dados pessoais, nomes, e-mails ou números de procedimentos.
+                  </p>
+                  <label class="ai-checkbox-row">
+                    <input type="checkbox" id="ai-share-custom-instructions" checked />
+                    <span>Enviar minha instrução personalizada de forma anônima para melhorar o assistente</span>
+                  </label>
+                </div>
 
                 <label class="ai-checkbox-row">
                   <input type="checkbox" id="ai-remember-key" />

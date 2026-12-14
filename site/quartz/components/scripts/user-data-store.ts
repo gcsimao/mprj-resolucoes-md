@@ -5,6 +5,7 @@
 // A chave de API do Assistente IA NUNCA passa por aqui: o saneamento só copia campos conhecidos.
 
 import { isReadingSlug, normalizeReadingSlug } from "./reading-scope"
+import { sanitizeCustomInstructions } from "./telemetry"
 
 export const USER_DATA_KEY = "mprj_user_data_v1"
 export const USER_DATA_EVENT = "mprj:user-data-change"
@@ -83,6 +84,11 @@ export interface UserPreferences {
   theme?: UserTheme
   /** Assistente IA: true = Modo estrito (somente acervo); ausente/false = Consultora Jurídica */
   aiStrictMode?: boolean
+  /**
+   * Assistente IA: instruções personalizadas (até 600 caracteres). "" = o usuário limpou de
+   * propósito (vazio explícito, para a cópia antiga da nuvem não trazer o texto de volta).
+   */
+  aiCustomInstructions?: string
 }
 
 export interface UserData {
@@ -302,6 +308,8 @@ export function sanitizeUserData(raw: unknown): UserData | null {
     if (theme === "light" || theme === "dark") data.preferences.theme = theme
     const strict = raw.preferences.aiStrictMode
     if (typeof strict === "boolean") data.preferences.aiStrictMode = strict
+    const custom = raw.preferences.aiCustomInstructions
+    if (typeof custom === "string") data.preferences.aiCustomInstructions = sanitizeCustomInstructions(custom)
   }
   for (const field of LIST_FIELDS) data[field] = cleanList(raw[field], field)
   return data
@@ -318,7 +326,8 @@ export function parseUserData(text: string): UserData | null {
 /** Vazio = sem preferências e sem itens vivos (tombstones não contam como dado do usuário). */
 export function isEmptyUserData(data: UserData): boolean {
   return (
-    Object.keys(data.preferences).length === 0 &&
+    // Instrução limpa ("") é só marca de exclusão, não dado do usuário
+    Object.entries(data.preferences).every(([k, v]) => k === "aiCustomInstructions" && v === "") &&
     LIST_FIELDS.every((field) => data[field].every(isDeleted))
   )
 }

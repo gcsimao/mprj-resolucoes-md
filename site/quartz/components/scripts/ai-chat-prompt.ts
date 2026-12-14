@@ -7,6 +7,8 @@
  * Quem decide o modo é getEffectiveStrictMode() (ai-chat-settings.ts).
  */
 
+import { sanitizeCustomInstructions } from "./telemetry"
+
 export type RefTopicRole = "none" | "support" | "lead"
 
 export interface SystemPromptParams {
@@ -22,6 +24,17 @@ export interface SystemPromptParams {
   refTopicRole: RefTopicRole
   /** Nenhuma norma recuperada (só acontece no modo Consultora; o estrito para antes) */
   noNormsFound: boolean
+  /** Instruções personalizadas do usuário (vazio = nada é acrescentado ao prompt) */
+  customInstructions?: string
+}
+
+export const SECTION_USER_PREFS = "## Preferências do usuário"
+const USER_PREFS_PRECEDENCE =
+  "Siga as preferências abaixo de tom, formato ou área de atuação, sem violar as regras de fidelidade ao acervo, avisos de vigência, links clicáveis ou Modo estrito acima."
+
+function userPrefsBlock(raw: string | undefined): string {
+  const text = sanitizeCustomInstructions(raw)
+  return text ? `\n\n${SECTION_USER_PREFS}\n${USER_PREFS_PRECEDENCE}\n${text}` : ""
 }
 
 export const SECTION_REF_TOPIC = "LEGISLAÇÃO DE REFERÊNCIA RELACIONADA AO TEMA"
@@ -111,6 +124,7 @@ export function buildSystemPrompt(p: SystemPromptParams): string {
     (!p.strict && p.noNormsFound ? RULE_NO_NORMS : "") +
     "\n" +
     GUIDELINES +
-    (p.strict ? "" : GUIDELINE_DRAFTS)
+    (p.strict ? "" : GUIDELINE_DRAFTS) +
+    userPrefsBlock(p.customInstructions)
   )
 }

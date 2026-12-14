@@ -604,3 +604,40 @@ describe("mergeUserData: favoritos entre aparelhos", () => {
     assert.strictEqual(activeItems(mergeUserData(removido, refeito, NOW).bookmarks).length, 1)
   })
 })
+
+describe("preferences.aiCustomInstructions", () => {
+  const prefs = (v: unknown) => sanitizeUserData({ version: 1, preferences: { aiCustomInstructions: v } })?.preferences
+
+  test("até 600 caracteres é preservado (quebras de linha internas também)", () => {
+    const text = "Responda em tópicos.\nDestaque prazos."
+    assert.strictEqual(prefs(`  ${text}  `)?.aiCustomInstructions, text)
+    assert.strictEqual(prefs("x".repeat(600))?.aiCustomInstructions, "x".repeat(600))
+  })
+
+  test("acima de 600 é truncado; \\r\\n vira \\n", () => {
+    assert.strictEqual(prefs("y".repeat(700))?.aiCustomInstructions, "y".repeat(600))
+    assert.strictEqual(prefs("a\r\nb")?.aiCustomInstructions, "a\nb")
+  })
+
+  test("vazio fica como \"\" explícito; não-string é descartado", () => {
+    assert.strictEqual(prefs("   ")?.aiCustomInstructions, "")
+    assert.strictEqual(prefs(42)?.aiCustomInstructions, undefined)
+    assert.strictEqual(prefs(null)?.aiCustomInstructions, undefined)
+  })
+
+  test("\"\" sozinho não conta como dado do usuário", () => {
+    assert.strictEqual(isEmptyUserData(doc({ preferences: { aiCustomInstructions: "" } })), true)
+    assert.strictEqual(isEmptyUserData(doc({ preferences: { aiCustomInstructions: "texto" } })), false)
+  })
+
+  test("limpar no aparelho (mais novo) vence o texto antigo da nuvem", () => {
+    const local = doc({ updatedAt: "2026-12-13T12:00:00.000Z", preferences: { aiCustomInstructions: "" } })
+    const remote = doc({ updatedAt: "2026-12-10T12:00:00.000Z", preferences: { aiCustomInstructions: "antigo" } })
+    assert.strictEqual(mergeUserData(local, remote).preferences.aiCustomInstructions, "")
+  })
+
+  test("backup exportado/importado preserva a instrução", () => {
+    const d = doc({ updatedAt: "2026-12-13T12:00:00.000Z", preferences: { aiCustomInstructions: "Linguagem simples" } })
+    assert.strictEqual(parseUserData(serializeUserData(d))?.preferences.aiCustomInstructions, "Linguagem simples")
+  })
+})
