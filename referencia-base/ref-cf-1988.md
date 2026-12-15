@@ -7,7 +7,7 @@ status: vigente
 ementa: Constituição da República Federativa do Brasil, promulgada em 5 de outubro de 1988.
 texto_compilado: true
 fonte_url: https://www.planalto.gov.br/ccivil_03/constituicao/constituicaocompilado.htm
-hash_origem: a09d15bde869e68da5f668f62c6d74bcfaa8b4ab437a3d9c7aea6a150123601f
+hash_origem: e96e61e18a0c6e6adba6d3ada690a2ee558f7812e014a80e430af2f76832f375
 titulo: Constituição da República Federativa do Brasil de 1988
 apelido: CF/88
 esfera: federal
@@ -7207,13 +7207,19 @@ a) (revogada); (Redação dada pela Emenda Constitucional nº 143, de 2026)
 
 b) (revogada); (Redação dada pela Emenda Constitucional nº 143, de 2026)
 
-II – serão extintas as contribuições previstas na alínea ‘b’ do inciso I e no inciso IV do caput do art. 195 e a contribuição para o Programa de Integração Social de que trata o art. 239, todos da Constituição Federal, desde que instituída a contribuição referida no inciso I deste caput; (Redação dada pela Emenda Constitucional nº 143, de 2026)
+II – serão extintas as contribuições previstas na alínea ‘b’ do inciso I e no inciso IV do caput do art. 195 e a contribuição para o Programa de Integração Social de que trata o
 
-III – o imposto previsto no inciso IV do caput do art. 153 da Constituição Federal terá suas alíquotas reduzidas a 0 (zero), exceto em relação aos produtos: (Redação dada pela Emenda Constitucional nº 143, de 2026)
+art. 239, todos da Constituição Federal, desde que instituída a contribuição referida no inciso I deste caput; (Redação dada pela Emenda Constitucional nº 143, de 2026)
+
+III – o imposto previsto no
+
+inciso IV do caput do art. 153 da Constituição Federal terá suas alíquotas reduzidas a 0 (zero), exceto em relação aos produtos: (Redação dada pela Emenda Constitucional nº 143, de 2026)
 
 a) que tenham industrialização incentivada na Zona Franca de Manaus, conforme critérios estabelecidos em lei complementar; e (Redação dada pela Emenda Constitucional nº 143, de 2026)
 
-b) enquadrados nas hipóteses de bens considerados prejudiciais à saúde ou ao meio ambiente para fins de incidência do imposto previsto no inciso VIII do caput do art. 153 da Constituição Federal, nos termos da lei complementar que o instituiu, observado o disposto no inciso II do caput do art. 126-A deste Ato das Disposições Constitucionais Transitórias. (Redação dada pela Emenda Constitucional nº 143, de 2026)
+b) enquadrados nas hipóteses de bens considerados prejudiciais à saúde ou ao meio ambiente para fins de incidência do imposto previsto no
+
+inciso VIII do caput do art. 153 da Constituição Federal, nos termos da lei complementar que o instituiu, observado o disposto no inciso II do caput do art. 126-A deste Ato das Disposições Constitucionais Transitórias. (Redação dada pela Emenda Constitucional nº 143, de 2026)
 
 <span id="adct-art-126-a" class="mgp-ref-art-anchor"></span>Art. 126-A. A partir da produção de efeito das alíquotas a que se refere o inciso VI do § 6º do art. 153 da Constituição Federal: (Incluído pela Emenda Constitucional nº 143, de 2026)
 
