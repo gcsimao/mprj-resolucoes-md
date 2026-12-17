@@ -7,7 +7,7 @@ status: vigente
 ementa: Constituição da República Federativa do Brasil, promulgada em 5 de outubro de 1988.
 texto_compilado: true
 fonte_url: https://www.planalto.gov.br/ccivil_03/constituicao/constituicaocompilado.htm
-hash_origem: e96e61e18a0c6e6adba6d3ada690a2ee558f7812e014a80e430af2f76832f375
+hash_origem: 7b0cfd35accd1e7a3c63bb8783aab5bc67cc5044bc12b63ea128ddd0897386d2
 titulo: Constituição da República Federativa do Brasil de 1988
 apelido: CF/88
 esfera: federal
@@ -149,7 +149,7 @@ XXXI - a sucessão de bens de estrangeiros situados no País será regulada pela
 
 XXXII - o Estado promoverá, na forma da lei, a defesa do consumidor;
 
-XXXIII - todos têm direito a receber dos órgãos públicos informações de seu interesse particular, ou de interesse coletivo ou geral, que serão prestadas no prazo da lei, sob pena de responsabilidade, ressalvadas aquelas cujo sigilo seja imprescindível à segurança da sociedade e do Estado; (Regulamento) (Vide Lei nº 12.527, de 2011)
+XXXIII - todos têm direito a receber dos órgãos públicos informações de seu interesse particular, ou de interesse coletivo ou geral, que serão prestadas no prazo da lei, sob pena de responsabilidade, ressalvadas aquelas cujo sigilo seja imprescindível à segurança da sociedade e do Estado; (Regulamento)(Vide Lei nº 12.527, de 2011)
 
 XXXIV - são a todos assegurados, independentemente do pagamento de taxas:
 
@@ -351,7 +351,7 @@ XIII - duração do trabalho normal não superior a 8 (oito) horas diárias e 40
 
 XIV - jornada de seis horas para o trabalho realizado em turnos ininterruptos de revezamento, salvo negociação coletiva;
 
-XV - repouso semanal remunerado, preferencialmente aos domingos; (Vide Emenda Constitucional nº 141, de 2026) (Vigência)
+XV - repouso semanal remunerado de 2 (dois) dias, um dos quais preferencialmente aos domingos; (Redação dada pela Emenda Constitucional nº 141, de 2026) (Vigência)
 
 XVI - remuneração do serviço extraordinário superior, no mínimo, em cinqüenta por cento à do normal; (Vide Del 5.452, art. 59 § 1º)
 
