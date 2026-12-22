@@ -1,14 +1,50 @@
 {
-  "total_resolucoes": 3231,
+  "total_resolucoes": 3233,
   "por_colecao": {
-    "gpgj": 2812,
+    "gpgj": 2814,
     "conjuntas": 56,
     "cnmp": 363
   },
-  "total_relacoes_altera": 820,
+  "total_relacoes_altera": 821,
   "total_relacoes_revoga": 196,
   "total_relacoes_cruzadas": 3,
   "nos": {
+    "res-2817": {
+      "slug": "res-2817",
+      "colecao": "gpgj",
+      "tipo_ato": "Resolução GPGJ",
+      "numero": "2817",
+      "ano": 2026,
+      "data_publicacao": "2026-12-21",
+      "status": "vigente",
+      "situacao_portal": "Vigente",
+      "area": "Área Finalística - Temas Jurídicos (Atividades Finalísticas Temáticas)",
+      "tema": "Direito Penal e Processual Penal",
+      "assunto": "Acordos de Não Persecução Penal (ANPP)",
+      "altera": [
+        "2493"
+      ],
+      "alterada_por": [],
+      "revoga": [],
+      "revogada_por": []
+    },
+    "res-2816": {
+      "slug": "res-2816",
+      "colecao": "gpgj",
+      "tipo_ato": "Resolução GPGJ",
+      "numero": "2816",
+      "ano": 2026,
+      "data_publicacao": "2026-12-18",
+      "status": "vigente",
+      "situacao_portal": "Vigente",
+      "area": "Área Finalística - Órgãos Finalísticos",
+      "tema": "Órgãos de Execução em 1º Grau",
+      "assunto": "Criação, Extinção, Renomeação e Atribuições",
+      "altera": [],
+      "alterada_por": [],
+      "revoga": [],
+      "revogada_por": []
+    },
     "res-2815": {
       "slug": "res-2815",
       "colecao": "gpgj",
@@ -5962,13 +5998,15 @@
       "numero": "2493",
       "ano": 2022,
       "data_publicacao": "2022-10-13",
-      "status": "vigente",
+      "status": "alterada",
       "situacao_portal": "Vigente",
       "area": "Área Finalística - Temas Jurídicos (Atividades Finalísticas Temáticas)",
       "tema": "Direito Penal e Processual Penal",
       "assunto": "Acordos de Não Persecução Penal (ANPP)",
       "altera": [],
-      "alterada_por": [],
+      "alterada_por": [
+        "2817"
+      ],
       "revoga": [],
       "revogada_por": []
     },
@@ -58531,6 +58569,15 @@
     }
   },
   "arestas": [
+    {
+      "origem_slug": "res-2817",
+      "destino_slug": "res-2493",
+      "origem_colecao": "gpgj",
+      "destino_colecao": "gpgj",
+      "origem": "2817",
+      "destino": "2493",
+      "tipo": "altera"
+    },
     {
       "origem_slug": "res-2813",
       "destino_slug": "res-1658",
