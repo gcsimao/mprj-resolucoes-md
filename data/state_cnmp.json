@@ -1,4 +1,44 @@
 {
+  "cnmp-res-0343-2026": {
+    "id": "13475",
+    "slug": "cnmp-res-0343-2026",
+    "colecao": "cnmp",
+    "tipo_ato": "Resolução CNMP",
+    "numero": "343",
+    "ano": 2026,
+    "titulo": "RESOLUÇÃO N° 343, DE 30 DE NOVEMBRO DE 2026.",
+    "titulo_listagem": "RESOLUÇÃO N° 343, DE 30 DE NOVEMBRO DE 2026.",
+    "ementa": "Altera a Resolução CNMP nº 170, de 13 de junho de 2017, para adequá-la à Lei nº 15.142, de 3 de junho de 2025, e ao Decreto nº 12.536, de 27 de junho de 2025, que dispõem sobre a reserva de vagas para pessoas pretas, pardas, indígenas e quilombolas em concursos públicos e revoga dispositivos em desconformidade com a nova legislação.",
+    "resumo_listagem": "Altera a Resolução CNMP nº 170, de 13 de junho de 2017, para adequá-la à Lei nº 15.142, de 3 de junho de 2025, e ao Decreto nº 12.536, de 27 de junho de 2025, que dispõem sobre a reserva de vagas para pessoas pretas, pardas, indígenas e quilombolas em...",
+    "data_ato": "2026-11-30",
+    "data_publicacao": "2027-06-18",
+    "publicacao": "Diário Eletrônico do CNMP, Caderno Processual, edição de 18/06/2027",
+    "categoria": "Resoluções",
+    "status_cnmp": "Vigente",
+    "situacao_cnmp": "Não consta revogação expressa",
+    "situacao_portal": "Vigente",
+    "area": "Resoluções",
+    "tema": "",
+    "assunto": "",
+    "origem": "Conselho Nacional do Ministério Público (CNMP)",
+    "detail_url": "https://www.cnmp.mp.br/portal/atos-e-normas/norma/13475/",
+    "documentos_cnmp": [
+      {
+        "nome": "RESOLUÇÃO N° 343, DE 30 DE NOVEMBRO DE 2026. - Arquivo digitalizado com assinatura",
+        "tipo": "Texto",
+        "formato": "pdf",
+        "tamanho": "390 KB",
+        "url": "https://www.cnmp.mp.br/portal/images/CALJ/resolucoes/Resoluo-n-343.pdf"
+      }
+    ],
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/CALJ/resolucoes/Resoluo-n-343.pdf",
+    "texto_compilado": false,
+    "formato": "pdf",
+    "raw_file": "cnmp-res-0343-2026.pdf",
+    "sha256": "8c144f6022d6d0df211a9488d4c983e7fa1b371256089289f77415a0d5ba894b",
+    "data_coleta": "2026-12-24T09:01:02-03:00",
+    "erro": null
+  },
   "cnmp-res-0342-2026": {
     "id": "13432",
     "slug": "cnmp-res-0342-2026",
@@ -7534,16 +7574,16 @@
         "nome": "RESOLUÇÃO N° 170, DE 13 DE JUNHO DE 2017. - Arquivo digitalizado com assinatura",
         "tipo": "Texto",
         "formato": "pdf",
-        "tamanho": "110 KB",
-        "url": "https://www.cnmp.mp.br/portal/images/Resolucoes/Resolução-170.pdf"
+        "tamanho": "240 KB",
+        "url": "https://www.cnmp.mp.br/portal/images/CALJ/resolucoes/Resoluo-170-alt-res-343-completa.pdf"
       }
     ],
-    "fonte_url": "https://www.cnmp.mp.br/portal/images/Resolucoes/Resolução-170.pdf",
+    "fonte_url": "https://www.cnmp.mp.br/portal/images/CALJ/resolucoes/Resoluo-170-alt-res-343-completa.pdf",
     "texto_compilado": false,
     "formato": "pdf",
     "raw_file": "cnmp-res-0170-2017.pdf",
-    "sha256": "25feee65cb07cc42bdf43c259c870c208e0eb503903045631291a87c8a2c1a4c",
-    "data_coleta": "2026-12-06T18:24:06-03:00",
+    "sha256": "d5333afec7fc450952b10a6fc7953ab46feb99d3b246a1fe53c71a78f99c51f2",
+    "data_coleta": "2026-12-24T09:01:04-03:00",
     "erro": null
   },
   "cnmp-res-0169-2017": {

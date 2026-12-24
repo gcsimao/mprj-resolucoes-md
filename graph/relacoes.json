@@ -1,11 +1,11 @@
 {
-  "total_resolucoes": 3233,
+  "total_resolucoes": 3234,
   "por_colecao": {
     "gpgj": 2814,
     "conjuntas": 56,
-    "cnmp": 363
+    "cnmp": 364
   },
-  "total_relacoes_altera": 821,
+  "total_relacoes_altera": 822,
   "total_relacoes_revoga": 196,
   "total_relacoes_cruzadas": 3,
   "nos": {
@@ -51695,6 +51695,25 @@
       "revoga": [],
       "revogada_por": []
     },
+    "cnmp-res-0343-2026": {
+      "slug": "cnmp-res-0343-2026",
+      "colecao": "cnmp",
+      "tipo_ato": "Resolução CNMP",
+      "numero": "343",
+      "ano": 2026,
+      "data_publicacao": "2027-06-18",
+      "status": "vigente",
+      "situacao_portal": "Vigente",
+      "area": "Resoluções",
+      "tema": "",
+      "assunto": "",
+      "altera": [
+        "cnmp-res-0170-2017"
+      ],
+      "alterada_por": [],
+      "revoga": [],
+      "revogada_por": []
+    },
     "cnmp-res-0342-2026": {
       "slug": "cnmp-res-0342-2026",
       "colecao": "cnmp",
@@ -55188,13 +55207,15 @@
       "numero": "170",
       "ano": 2017,
       "data_publicacao": "2017-06-29",
-      "status": "vigente",
+      "status": "alterada",
       "situacao_portal": "Vigente",
       "area": "Resoluções",
       "tema": "",
       "assunto": "",
       "altera": [],
-      "alterada_por": [],
+      "alterada_por": [
+        "cnmp-res-0343-2026"
+      ],
       "revoga": [],
       "revogada_por": []
     },
@@ -65893,6 +65914,15 @@
       "destino_colecao": "conjuntas",
       "origem": "3",
       "destino": "1",
+      "tipo": "altera"
+    },
+    {
+      "origem_slug": "cnmp-res-0343-2026",
+      "destino_slug": "cnmp-res-0170-2017",
+      "origem_colecao": "cnmp",
+      "destino_colecao": "cnmp",
+      "origem": "343",
+      "destino": "170",
       "tipo": "altera"
     },
     {
