@@ -165,10 +165,10 @@
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm",
     "fonte_orgao": "Planalto",
     "content_type": "text/html",
-    "etag": "\"826a9-663af7bd2fa01\"",
-    "hash_conteudo": "15db1f8c3157c07ddc7cd00955836d6a77aeb0fe764b299cf58b515697e39c9b",
+    "etag": "\"829e8-663d8a9a62662\"",
+    "hash_conteudo": "f4eb5df4005f85cc05c623eadcfacffc3c7e7b1731ac357f26253934473d0299",
     "artigos": 328,
-    "data_coleta": "2026-12-28T09:01:18-03:00"
+    "data_coleta": "2026-12-30T09:01:19-03:00"
   },
   "ref-lei-8112-1990": {
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/l8112compilado.htm",
