@@ -57,10 +57,10 @@
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/leis/2003/l10.741compilado.htm",
     "fonte_orgao": "Planalto",
     "content_type": "text/html",
-    "etag": "\"25eb5-65028bffb8073\"",
-    "hash_conteudo": "84a4770ca0dde65545668371d4396d6ba08f787b1e82da832fb33a8f94fa4d84",
-    "artigos": 118,
-    "data_coleta": "2026-12-07T17:55:12-03:00"
+    "etag": "\"26603-663d8ebc8bc1d\"",
+    "hash_conteudo": "ce3b1391cc8e471eb863aa2f41de01d42a9cd4de380eec65065dc357e1294123",
+    "artigos": 119,
+    "data_coleta": "2026-12-31T09:01:27-03:00"
   },
   "ref-lei-11340-2006": {
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11340.htm",
@@ -93,10 +93,10 @@
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13146.htm",
     "fonte_orgao": "Planalto",
     "content_type": "text/html",
-    "etag": "\"3b3e8-663c3ee86e4f1\"",
-    "hash_conteudo": "bb578e0447c9b9e792f0702909e9eeeeba23f073f3c238c49209d97eccb5c21a",
-    "artigos": 129,
-    "data_coleta": "2026-12-29T09:01:38-03:00"
+    "etag": "\"3ba77-663d8f343ff82\"",
+    "hash_conteudo": "2c7362c75cc7a5f6db0db22c5bedc7abc3e06f46f9e6df9ad663ddcec333da01",
+    "artigos": 130,
+    "data_coleta": "2026-12-31T09:01:25-03:00"
   },
   "ref-lei-13431-2017": {
     "fonte_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13431.htm",
